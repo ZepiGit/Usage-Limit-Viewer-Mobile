@@ -346,6 +346,26 @@ class CodexUsageParserTest {
     }
 
     @Test
+    fun `an unusable reset_at falls back to reset_after_seconds`() {
+        // "1e30" is no instant. It must not replace the valid offset with a reset in the year 292
+        // million.
+        val payload = JsonSupport.parseObject(
+            """
+            {
+              "rate_limit": {
+                "primary_window": {
+                  "used_percent": 4.0, "limit_window_seconds": 18000,
+                  "reset_at": "1e30", "reset_after_seconds": 3600
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(now + 3_600_000L, CodexUsageParser.parse(payload, now).single().resetAt)
+    }
+
+    @Test
     fun `a window with no reset information keeps a null resetAt`() {
         val payload = JsonSupport.parseObject(
             """

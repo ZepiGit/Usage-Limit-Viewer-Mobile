@@ -82,6 +82,18 @@ class InstantsTest {
     }
 
     @Test
+    fun `an epoch past the year 2286 is no instant`() {
+        // A finite number too large for a Long saturates to Long.MAX_VALUE on its way through a
+        // Double. Read as millis, that is a reset in the year 292 million.
+        assertEquals(9_999_999_999_999L, Instants.fromEpochNumber(9_999_999_999_999L))
+        assertNull(Instants.fromEpochNumber(10_000_000_000_000L))
+        assertNull(Instants.fromEpochNumber(Long.MAX_VALUE))
+        assertNull(Instants.parse("1e30"))
+        assertNull(Instants.parse("9223372036854775808"))
+        assertNull(Instants.parse("9223372036854775807"))
+    }
+
+    @Test
     fun `a non-positive epoch number is unusable`() {
         assertNull(Instants.fromEpochNumber(0L))
         assertNull(Instants.fromEpochNumber(-1L))

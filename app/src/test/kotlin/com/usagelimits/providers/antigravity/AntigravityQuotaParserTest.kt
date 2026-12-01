@@ -253,6 +253,22 @@ class AntigravityQuotaParserTest {
     }
 
     @Test
+    fun `an unusable resetTime does not make a fractionless bucket exhausted`() {
+        // Only a reset the app can read proves the omitted zero. A number out of range proves nothing.
+        val payload = """
+            { "groups": [ { "displayName": "Gemini Pro", "buckets": [
+                { "bucketId": "gemini-5h", "window": "5h", "resetTime": "1e30" }
+            ] } ] }
+        """.trimIndent()
+
+        val windows = AntigravityQuotaParser.parseRows(JsonSupport.parseObject(payload)).map { it.window }
+
+        assertNull(windows[0].resetAt)
+        assertNull(windows[0].usedPercent)
+        assertFalse(windows[0].exhausted)
+    }
+
+    @Test
     fun `buckets sort five hour first then weekly then the rest alphabetically`() {
         val payload = """
             {
