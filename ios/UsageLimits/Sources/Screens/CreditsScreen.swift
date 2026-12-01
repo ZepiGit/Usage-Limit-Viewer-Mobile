@@ -234,6 +234,7 @@ struct AddCreditSheet: View {
     @State private var threshold = ""
     @State private var isWorking = false
     @State private var failure: String?
+    @State private var adding: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -248,9 +249,17 @@ struct AddCreditSheet: View {
             .navigationTitle("Add credit balance")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        // The user has abandoned the key being checked; left running, the add
+                        // would still store it after the sheet closed.
+                        adding?.cancel()
+                        dismiss()
+                    }
+                }
             }
         }
+        .onDisappear { adding?.cancel() }
     }
 
     /// The providers as ledger rows in one card, 56pt apart, with the ones that cannot be added
@@ -378,9 +387,10 @@ struct AddCreditSheet: View {
             failure = String(localized: "Enter the low-balance figure as a positive number, or leave it empty.")
             return
         }
+        adding?.cancel()
         isWorking = true
         failure = nil
-        Task {
+        adding = Task {
             defer { isWorking = false }
             do {
                 try await store.addCreditAccount(
@@ -391,6 +401,7 @@ struct AddCreditSheet: View {
                 key = ""
                 dismiss()
             } catch is CancellationError {
+                // The sheet was closed.
             } catch {
                 failure = error.localizedDescription
             }
