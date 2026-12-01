@@ -213,6 +213,22 @@ public actor NotificationLedger {
         return claimed.filter { !$0.line.isEmpty } + changed
     }
 
+    /// Forgets that these standing findings were posted, so the next evaluation offers them again.
+    ///
+    /// For the ones the system refused, for instance while notifications are off: remembered as
+    /// said, an unchanged one was never shown once they were back on. Only the sentence posted is
+    /// withdrawn, never a newer one under the same key. Edges are not touched: a claimed edge
+    /// stays claimed whatever became of its post.
+    public func withdraw(_ refused: [NotificationEvaluator.Event]) throws {
+        var candidate = stored
+        for event in refused where event.isStanding && candidate.standing[event.key]?.line == event.line {
+            candidate.standing[event.key] = nil
+        }
+        guard candidate.standing.count != stored.standing.count else { return }
+        try write(candidate)
+        stored = candidate
+    }
+
     public func hasDelivered(_ key: String) -> Bool {
         stored.delivered[key] != nil
     }

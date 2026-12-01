@@ -58,8 +58,7 @@ enum BackgroundRefresh {
 
         let work = Task {
             try await container.refresh(automatic: true)
-            let pending = try await container.pendingNotifications(texts: LocalizedNotificationTexts())
-            await NotificationScheduler.post(pending)
+            try await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
         }
 
         // The system's warning that time is up. Cancelling lets the sync engine unwind — with

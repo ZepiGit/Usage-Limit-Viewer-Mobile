@@ -563,6 +563,36 @@ public actor UsageLimitsContainer {
             percentDisplay: settings.percentDisplay, texts: texts)
     }
 
+    /// The delivery in progress, so the next one claims only after it has posted.
+    private var delivery: Task<Void, Never>?
+
+    /// Claims what is pending and hands it to `post`, one delivery at a time.
+    ///
+    /// The one path for the foreground and the background pass, from the claim through the post.
+    /// Interleaved, the older delivery could post last: a pass holding "1 reset credit
+    /// available" suspended while posting, a newer pass claimed and posted "2", and the older
+    /// post then replaced it under the same identifier, while the ledger remembered "2" and so
+    /// never corrected it.
+    ///
+    /// `post` returns the events the system refused. A refused standing finding is withdrawn
+    /// from the ledger so the next delivery offers it again: with notifications off, it was
+    /// otherwise remembered as said and never shown once they were back on. A refused edge stays
+    /// claimed, as every claimed edge does.
+    public func deliverNotifications(
+        texts: any NotificationTexts = EnglishNotificationTexts(),
+        post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
+    ) async throws {
+        let previous = delivery
+        let step = Task {
+            await previous?.value
+            let pending = try await pendingNotifications(texts: texts)
+            let refused = await post(pending)
+            try? await ledger.withdraw(refused)
+        }
+        delivery = Task { _ = await step.result }
+        try await step.value
+    }
+
     /// Adds an account or reconnects one. Whether it is new is decided inside the repository's
     /// upsert, which gives a new account a new instance; a pin left for an earlier instance of
     /// the same account (removed while the settings file could not be written) does not name it.

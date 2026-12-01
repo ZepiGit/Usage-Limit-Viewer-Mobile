@@ -1,0 +1,171 @@
+import XCTest
+@testable import UsageLimitsKit
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// The one path from claiming notifications to posting them,
+/// `UsageLimitsContainer.deliverNotifications`, which the foreground and the background pass both
+/// take. The post handed in stands for Notification Center: it records what each post left
+/// showing, and can be held or made to refuse, as iOS does while notifications are off.
+final class NotificationDeliveryTests: XCTestCase {
+
+    private let now = Date(timeIntervalSince1970: 1_757_000_000)
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("delivery-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Answers the Codex usage read with the current figures and every other read with no
+    /// credit rows, so the applicable count comes from the usage payload.
+    private actor Provider: HTTPTransport {
+        private var usedPercent: Double
+        private var credits: Int
+
+        init(usedPercent: Double, credits: Int) {
+            self.usedPercent = usedPercent
+            self.credits = credits
+        }
+
+        func set(credits: Int) { self.credits = credits }
+
+        func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            let body = request.url?.lastPathComponent == "usage" ? """
+                { "plan_type": "plus",
+                  "rate_limit": { "allowed": true, "limit_reached": false,
+                    "primary_window": { "used_percent": \(usedPercent), "limit_window_seconds": 604800,
+                                        "reset_after_seconds": 469200, "reset_at": 1757469200 },
+                    "secondary_window": null },
+                  "rate_limit_reset_credits": { "available_count": \(credits),
+                                                "applicable_available_count": \(credits) } }
+                """ : #"{"credits": []}"#
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(string: "https://example.invalid")!,
+                statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+            return (Data(body.utf8), response)
+        }
+    }
+
+    /// What the posts left in Notification Center, in the order they landed.
+    private actor Shade {
+        private(set) var posted: [NotificationEvaluator.Event] = []
+
+        func post(_ events: [NotificationEvaluator.Event]) { posted += events }
+
+        /// The sentence showing under `key`: the last post with that identifier replaced the rest.
+        func showing(_ key: String) -> String? { posted.last { $0.key == key }?.line }
+    }
+
+    /// Holds a post until the test lets it land.
+    private actor Hold {
+        private var released = false
+        private var waiting: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            guard !released else { return }
+            await withCheckedContinuation { waiting = $0 }
+        }
+
+        func release() {
+            released = true
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    /// A container holding one Codex account, refreshed once.
+    private func world(usedPercent: Double = 40, credits: Int) async throws -> (UsageLimitsContainer, Provider) {
+        let provider = Provider(usedPercent: usedPercent, credits: credits)
+        let subject = UsageLimitsContainer(
+            directory: directory,
+            credentials: InMemoryCredentialStore(credentials: [
+                "ref-a": OAuthCredentials(accessToken: "synthetic-access", refreshToken: "synthetic-refresh"),
+            ]),
+            transport: provider,
+            now: { [now] in now })
+        try await subject.add(ProviderAccount(
+            id: "a", provider: .codex, externalAccountID: "ext-a", email: "a@example.com",
+            displayName: nil, plan: nil, credentialReference: "ref-a",
+            createdAt: Date(timeIntervalSince1970: 0), lastSuccessfulSync: nil))
+        _ = try await subject.refresh()
+        return (subject, provider)
+    }
+
+    /// A foreground pass still posting "1 reset credit available" when a background pass has
+    /// read two. Interleaved, the older post landed last and replaced the newer notice, and the
+    /// ledger, remembering "2", never corrected it.
+    func testTheNewerCountIsLeftShowingWhenAnOlderDeliveryIsStillPosting() async throws {
+        try await SerialScheduling.run {
+            let (subject, provider) = try await world(credits: 1)
+            let shade = Shade()
+            let hold = Hold()
+
+            let older = Task {
+                try await subject.deliverNotifications { events in
+                    await hold.wait()
+                    await shade.post(events)
+                    return []
+                }
+            }
+            await SerialScheduling.settle()
+
+            await provider.set(credits: 2)
+            _ = try await subject.refresh()
+            let newer = Task {
+                try await subject.deliverNotifications { events in
+                    await shade.post(events)
+                    return []
+                }
+            }
+            // Everything that can run does: a newer delivery not made to wait has posted by now.
+            await SerialScheduling.settle()
+
+            await hold.release()
+            try await older.value
+            try await newer.value
+
+            let showing = await shade.showing("a|credits-available")
+            XCTAssertTrue(
+                showing?.hasSuffix("2 reset credits available") == true,
+                "Notification Center shows \(showing ?? "nothing")")
+        }
+    }
+
+    /// Notifications off, then on again, with nothing about the account changed in between.
+    func testANoticeRefusedWhileNotificationsAreOffIsOfferedOnceTheyAreBackOn() async throws {
+        let (subject, _) = try await world(usedPercent: 95, credits: 2)
+        let shade = Shade()
+
+        // Off: the system refuses every request, the quota alert and the credit notice alike.
+        try await subject.deliverNotifications { events in events }
+
+        // On again. The credit notice was never seen, so it comes; the quota alert stays claimed,
+        // as a claimed edge always does.
+        try await subject.deliverNotifications { events in
+            await shade.post(events)
+            return []
+        }
+        let posted = await shade.posted.map(\.key)
+        XCTAssertEqual(posted, ["a|credits-available"])
+        let showing = await shade.showing("a|credits-available")
+        XCTAssertTrue(
+            showing?.hasSuffix("2 reset credits available") == true,
+            "Notification Center shows \(showing ?? "nothing")")
+
+        // Shown once, it is not repeated.
+        try await subject.deliverNotifications { events in
+            await shade.post(events)
+            return []
+        }
+        let again = await shade.posted.count
+        XCTAssertEqual(again, 1)
+    }
+}
