@@ -40,12 +40,17 @@ final class DeviceLoginTests: XCTestCase {
         }
     }
 
+    /// `appRetryBudget` builds the client as the app does, with its default retry budget, so a
+    /// test sees requests the app would retry.
     private func client(
-        _ replies: [(status: Int, body: String)], headers: [String: String] = [:]
+        _ replies: [(status: Int, body: String)], headers: [String: String] = [:],
+        appRetryBudget: Bool = false
     ) -> (UsageHTTPClient, Transport) {
         let transport = Transport(replies, headers: headers)
-        return (UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now }),
-                transport)
+        let http = appRetryBudget
+            ? UsageHTTPClient(transport: transport, now: { [now] in now })
+            : UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now })
+        return (http, transport)
     }
 
     /// A JWT whose payload carries the given claims. Header and signature are placeholders —
@@ -404,22 +409,25 @@ final class DeviceLoginTests: XCTestCase {
     func testNoWaitOfADevicePollRunsPastTheCodesExpiry() async throws {
         // A 58-second code polled every 5 seconds is polled at 0, 5, … 55 seconds, and the last
         // wait stops at 58 instead of running to 60: the sheet reports the expired code then.
-        // slow_down polls at 0, 10, 25 and 45 seconds, and its last wait of 25 stops at 13.
+        // slow_down, and Codex's 429, poll at 0, 10, 25 and 45 seconds, and the last wait of 25
+        // stops at 13. The client has the app's retry budget and every poll is one request: a
+        // retry inside the client would sleep past both the capped wait and the expiry.
         let pending: (status: Int, body: String) = (400, #"{"error":"authorization_pending"}"#)
         let slowDown: (status: Int, body: String) = (400, #"{"error":"slow_down"}"#)
         let unavailable: (status: Int, body: String) = (503, "")
         let notYet: (status: Int, body: String) = (403, "not yet")
+        let throttled: (status: Int, body: String) = (429, "")
         let steady: [TimeInterval] = Array(repeating: 5, count: 11) + [3]
         let growing: [TimeInterval] = [10, 15, 20, 13]
         let cases: [(provider: ProviderID, reply: (status: Int, body: String), waits: [TimeInterval])] = [
             (.xai, pending, steady), (.kimi, pending, steady), (.meta, pending, steady), (.codex, notYet, steady),
             (.xai, slowDown, growing), (.kimi, slowDown, growing), (.meta, slowDown, growing),
             (.xai, unavailable, steady), (.kimi, unavailable, steady), (.meta, unavailable, steady),
-            (.codex, unavailable, steady),
+            (.codex, unavailable, steady), (.codex, throttled, growing),
         ]
         for (provider, reply, expected) in cases {
             let label = "\(provider) \(reply.status) \(reply.body)"
-            let (http, _) = client([reply])
+            let (http, transport) = client([reply], appRetryBudget: true)
             let clock = MovableClock(now)
             let waits = PollWaits()
             do {
@@ -432,6 +440,9 @@ final class DeviceLoginTests: XCTestCase {
             let delays = await waits.values
             XCTAssertEqual(delays, expected, label)
             XCTAssertEqual(clock.now, now.addingTimeInterval(58), label)
+            // One request per poll, and every poll is followed by one wait.
+            let sent = await transport.requests
+            XCTAssertEqual(sent.count, expected.count, label)
         }
     }
 

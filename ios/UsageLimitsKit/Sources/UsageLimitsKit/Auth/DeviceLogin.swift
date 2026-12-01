@@ -199,6 +199,9 @@ public struct CodexDeviceLogin: DeviceLoginProvider {
         let body = try JSONSerialization.data(
             withJSONObject: ["device_auth_id": deviceAuthID, "user_code": userCode], options: [])
 
+        // Grows on a 429 as it does for the other device polls; nothing else changes it.
+        var interval = challenge.pollInterval
+
         while now() < challenge.expiresAt {
             try Task.checkCancellation()
 
@@ -208,11 +211,19 @@ public struct CodexDeviceLogin: DeviceLoginProvider {
                     httpClient,
                     url: ProviderEndpoints.Codex.deviceTokenURL,
                     method: "POST", headers: headers, body: body,
-                    endpoint: "codex device token")
+                    endpoint: "codex device token",
+                    // Sent once: the client's own retries would sleep inside the request, past
+                    // the capped wait below and past the code's expiry. Poll timing is this loop's.
+                    retries: 0)
                 payload = try? ProviderHTTP.decodeObject(
                     response.body, endpoint: "codex device token")
             } catch is CancellationError {
                 throw CancellationError()
+            } catch ProviderError.rateLimited(_, let retryAfter) {
+                try await waitForPoll(DeviceTokenPoll.throttledWait(
+                    retryAfter: retryAfter, interval: &interval,
+                    remaining: challenge.expiresAt.timeIntervalSince(now())))
+                continue
             } catch {
                 // 403 and 404 both mean "not approved yet" here, and every other failure is
                 // equally worth another poll: the deadline is what ends this loop, not one bad
@@ -228,7 +239,7 @@ public struct CodexDeviceLogin: DeviceLoginProvider {
 
             // Stops at the code's expiry, so the loop then ends as expired at the expiry.
             try await waitForPoll(DeviceLoginTiming.pollWait(
-                challenge.pollInterval, remaining: challenge.expiresAt.timeIntervalSince(now())))
+                interval, remaining: challenge.expiresAt.timeIntervalSince(now())))
         }
         throw DeviceLoginError.expired
     }
