@@ -43,21 +43,28 @@ import org.junit.Test
 class ProviderPayloadMappingVectorsTest {
 
     /**
-     * Each section and the one result form its reader checks when the read succeeds. A failed
-     * read is `error` alone in every section, and an `expect` key the reader would not look at
-     * must fail here rather than pass unchecked.
+     * What one section's reader consumes: the case fields it hands to the client, the result form
+     * it checks when the read succeeds (a failed read is `error` alone in every section) and the
+     * balance fields it compares. A field outside these would pass unchecked while the file
+     * claims behaviour neither platform shows, so the shape checks below refuse it.
      */
-    private val successForms = linkedMapOf(
-        "openrouterKeyWindow" to setOf("balances"),
-        "vercelAiGateway" to setOf("balances"),
-        "deepinfra" to setOf("balances"),
-        "tokenrouter" to setOf("balances"),
-        "ollama" to setOf("windows", "balances"),
-        "minimax" to setOf("windows"),
-        "devin" to setOf("windows"),
+    private class Shape(val inputs: Set<String>, val result: Set<String>, val balanceFields: Set<String> = emptySet())
+
+    private val shapes = linkedMapOf(
+        "openrouterKeyWindow" to Shape(
+            setOf("now", "body"), setOf("balances"), setOf("currency", "amount", "total", "resetAt", "usedPercent"),
+        ),
+        "vercelAiGateway" to Shape(
+            setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total", "resetAt"),
+        ),
+        "deepinfra" to Shape(setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total")),
+        "tokenrouter" to Shape(setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total")),
+        "ollama" to Shape(setOf("status", "body"), setOf("windows", "balances"), setOf("currency", "amount", "total")),
+        "minimax" to Shape(setOf("status", "body"), setOf("windows")),
+        "devin" to Shape(setOf("status", "body"), setOf("windows")),
     )
 
-    private val sections = successForms.keys.toList()
+    private val sections = shapes.keys.toList()
 
     private val file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -106,20 +113,18 @@ class ProviderPayloadMappingVectorsTest {
     }
 
     @Test
-    fun `every case carries a name, a status, a body and one expect form`() {
+    fun `every case carries a name, the inputs its reader consumes and one expect form`() {
         for (section in sections) {
             for ((index, case) in cases(section).withIndex()) {
                 val where = "$section[$index]"
-                val allowed = setOf("name", "status", "body", "expect", "now")
-                val required = setOf("name", "status", "body", "expect")
-                assertTrue("$where has unexpected keys ${case.keys - allowed}", allowed.containsAll(case.keys))
-                assertTrue("$where is missing ${required - case.keys}", case.keys.containsAll(required))
+                assertEquals("$where: fields", setOf("name", "expect") + shapes.getValue(section).inputs, case.keys)
                 assertTrue("$where name must not be blank", string("$where.name", case["name"]).isNotBlank())
-                val status = case["status"]
-                assertTrue(
-                    "$where.status must be a JSON integer",
-                    status is JsonPrimitive && !status.isString && status.content.toIntOrNull() != null,
-                )
+                case["status"]?.let { status ->
+                    assertTrue(
+                        "$where.status must be a JSON integer",
+                        status is JsonPrimitive && !status.isString && status.content.toIntOrNull() != null,
+                    )
+                }
                 case["now"]?.let { instant("$where.now", it) }
                 val expect = case["expect"]
                 assertTrue("$where.expect must be a JSON object", expect is JsonObject)
@@ -137,7 +142,7 @@ class ProviderPayloadMappingVectorsTest {
                     val where = "$section[$index].expect.balances[$row]"
                     assertTrue("$where must be a JSON object", element is JsonObject)
                     val balance = element as JsonObject
-                    val allowed = setOf("currency", "amount", "total", "resetAt", "usedPercent")
+                    val allowed = shapes.getValue(section).balanceFields
                     assertTrue("$where has unexpected keys ${balance.keys - allowed}", allowed.containsAll(balance.keys))
                     assertTrue("$where is missing ${setOf("currency", "amount") - balance.keys}",
                         balance.keys.containsAll(setOf("currency", "amount")))
@@ -594,7 +599,7 @@ class ProviderPayloadMappingVectorsTest {
                 string("$where.error", expect["error"]) in setOf("invalidKey", "forbidden", "unknown"),
             )
         } else {
-            assertEquals("$where: a $section read states exactly", successForms.getValue(section), expect.keys)
+            assertEquals("$where: a $section read states exactly", shapes.getValue(section).result, expect.keys)
         }
         expect["balances"]?.let { assertTrue("$where.balances must be an array", it is JsonArray) }
         expect["windows"]?.let { assertTrue("$where.windows must be an array", it is JsonArray) }

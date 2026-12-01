@@ -16,20 +16,36 @@ import FoundationNetworking
 /// through its parser.
 final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
-    /// Each section and the one result form its reader checks when the read succeeds. A failed
-    /// read is `error` alone in every section, and an `expect` key the reader would not look at
-    /// must fail here rather than pass unchecked.
-    private let successForms: KeyValuePairs<String, Set<String>> = [
-        "openrouterKeyWindow": ["balances"],
-        "vercelAiGateway": ["balances"],
-        "deepinfra": ["balances"],
-        "tokenrouter": ["balances"],
-        "ollama": ["windows", "balances"],
-        "minimax": ["windows"],
-        "devin": ["windows"],
+    /// What one section's reader consumes: the case fields it hands to the client, the result form
+    /// it checks when the read succeeds (a failed read is `error` alone in every section) and the
+    /// balance fields it compares. A field outside these would pass unchecked while the file
+    /// claims behaviour neither platform shows, so the shape checks below refuse it.
+    private struct Shape {
+        let inputs: Set<String>
+        let result: Set<String>
+        var balanceFields: Set<String> = []
+    }
+
+    private let shapes: KeyValuePairs<String, Shape> = [
+        "openrouterKeyWindow": Shape(inputs: ["now", "body"], result: ["balances"],
+                                     balanceFields: ["currency", "amount", "total", "resetAt", "usedPercent"]),
+        "vercelAiGateway": Shape(inputs: ["status", "body"], result: ["balances"],
+                                 balanceFields: ["currency", "amount", "total", "resetAt"]),
+        "deepinfra": Shape(inputs: ["status", "body"], result: ["balances"],
+                           balanceFields: ["currency", "amount", "total"]),
+        "tokenrouter": Shape(inputs: ["status", "body"], result: ["balances"],
+                             balanceFields: ["currency", "amount", "total"]),
+        "ollama": Shape(inputs: ["status", "body"], result: ["windows", "balances"],
+                        balanceFields: ["currency", "amount", "total"]),
+        "minimax": Shape(inputs: ["status", "body"], result: ["windows"]),
+        "devin": Shape(inputs: ["status", "body"], result: ["windows"]),
     ]
 
-    private var sections: [String] { successForms.map { $0.key } }
+    private var sections: [String] { shapes.map { $0.key } }
+
+    private func shape(_ section: String) throws -> Shape {
+        try XCTUnwrap(shapes.first { $0.key == section }?.value, "\(section) has no shape")
+    }
 
     private static let file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -79,19 +95,17 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         XCTAssertFalse(try string("description", root["description"]).isEmpty)
     }
 
-    func testEveryCaseCarriesANameAStatusABodyAndOneExpectForm() throws {
+    func testEveryCaseCarriesANameTheInputsItsReaderConsumesAndOneExpectForm() throws {
         for section in sections {
             for (index, vector) in try cases(section).enumerated() {
                 let where_ = "\(section)[\(index)]"
-                let allowed: Set<String> = ["name", "status", "body", "expect", "now"]
-                let required: Set<String> = ["name", "status", "body", "expect"]
-                XCTAssertTrue(allowed.isSuperset(of: vector.keys), "\(where_) has unexpected keys \(vector.keys)")
-                XCTAssertTrue(Set(vector.keys).isSuperset(of: required),
-                              "\(where_) is missing \(required.subtracting(vector.keys))")
+                XCTAssertEqual(Set(vector.keys), Set(["name", "expect"]).union(try shape(section).inputs),
+                               "\(where_): fields")
                 XCTAssertFalse(try string("\(where_).name", vector["name"]).isEmpty)
-                let status = try XCTUnwrap(vector["status"], "\(where_).status is missing")
-                XCTAssertNotNil(Int(try XCTUnwrap(jsonText(status), "\(where_).status is not a number")),
-                                "\(where_).status must be a JSON integer")
+                if let status = vector["status"] {
+                    XCTAssertNotNil(Int(try XCTUnwrap(jsonText(status), "\(where_).status is not a number")),
+                                    "\(where_).status must be a JSON integer")
+                }
                 if let now = vector["now"] { try instant("\(where_).now", now) }
                 let expect = try XCTUnwrap(vector["expect"] as? [String: Any],
                                            "\(where_).expect must be a JSON object")
@@ -108,7 +122,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                     for (row, element) in balances.enumerated() {
                         let where_ = "\(section)[\(index)].expect.balances[\(row)]"
                         let balance = try XCTUnwrap(element as? [String: Any], "\(where_) must be a JSON object")
-                        let allowed: Set<String> = ["currency", "amount", "total", "resetAt", "usedPercent"]
+                        let allowed = try shape(section).balanceFields
                         XCTAssertTrue(allowed.isSuperset(of: balance.keys),
                                       "\(where_) has unexpected keys \(balance.keys)")
                         XCTAssertTrue(Set(balance.keys).isSuperset(of: ["currency", "amount"]),
@@ -397,7 +411,11 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 let balance = balances[row]
                 XCTAssertEqual(balance.currency, try string("\(at).currency", expected["currency"]), at)
                 XCTAssertEqual(balance.amount, Self.decimal(try string("\(at).amount", expected["amount"])), at)
-                XCTAssertNil(balance.total, "\(at): the purchased balance states no cap")
+                if let total = expected["total"], !(total is NSNull) {
+                    XCTAssertEqual(balance.total, Self.decimal(try string("\(at).total", total)), at)
+                } else {
+                    XCTAssertNil(balance.total, "\(at): the purchased balance states no cap")
+                }
                 XCTAssertNil(balance.remainingPercent, "\(at): a row without a cap draws no bar")
             }
         }
@@ -569,7 +587,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
             XCTAssertTrue(["invalidKey", "forbidden", "unknown"].contains(try string("\(where_).error", expect["error"])),
                           "\(where_).error must be invalidKey, forbidden or unknown")
         } else {
-            let form = try XCTUnwrap(successForms.first { $0.key == section }?.value, "\(section) has no result form")
+            let form = try shape(section).result
             XCTAssertEqual(Set(expect.keys), form, "\(where_): a \(section) read states exactly \(form)")
         }
         if let balances = expect["balances"] { XCTAssertTrue(balances is [Any], "\(where_).balances must be an array") }
