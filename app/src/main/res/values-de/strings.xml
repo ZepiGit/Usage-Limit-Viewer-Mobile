@@ -4,6 +4,7 @@
     <string name="widget_compact_description">Kompakte Zeile: 5‑Std.-Limit, Wöchentlich, nächster Reset und Status</string>
     <string name="widget_detailed_description">Verbrauchsbalken und Reset-Zeiten für deine ausgewählten Konten</string>
     <string name="widget_minimal_description">Verbrauchsringe mit Kontonamen und Reset-Zeiten</string>
+    <string name="widget_mini_rings_description">Ein kleiner Verbrauchsring pro Konto</string>
     <string name="widget_credits_description">Prepaid-API-Guthaben, niedrigstes zuerst</string>
 
     <!-- Countdown and freshness labels (core/time/Countdown.kt). Unit abbreviations take no plural. -->

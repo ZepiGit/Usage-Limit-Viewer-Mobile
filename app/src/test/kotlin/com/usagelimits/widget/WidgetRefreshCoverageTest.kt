@@ -102,6 +102,20 @@ class WidgetRefreshCoverageTest {
     }
 
     @Test
+    fun `every placeable widget has a resolvable picker description`() {
+        val strings = Regex("""<string name="(\w+)"""")
+            .findAll(File("src/main/res/values/strings.xml").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        for ((widget, xml) in providerXmls()) {
+            val description = Regex("""android:description="@string/(\w+)"""")
+                .find(xml.readText())?.groupValues?.get(1)
+            assertTrue("$widget declares no picker description", description != null)
+            assertTrue("$widget references missing string '$description'", description != null && description in strings)
+        }
+    }
+
+    @Test
     fun `every placeable widget uses the receiver that turns the system tick into a sync`() {
         // A plain GlanceAppWidgetReceiver repaints the cache on the system's tick and stops
         // there — the same old number, thirty minutes later. UsageWidgetReceiver also asks
