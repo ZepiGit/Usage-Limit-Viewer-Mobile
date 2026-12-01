@@ -201,6 +201,44 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
         }
     }
 
+    func testAReadingTakenAfterItsReportedResetDoesNotAskForARefresh() throws {
+        // Read a minute ago; the provider still reports the weekly reset of two minutes ago.
+        let weekly = GlanceRow(label: "Weekly", category: .weekly, remainingPercent: 5,
+            resetAt: now.addingTimeInterval(-120), severity: .low)
+        let fiveHour = GlanceRow(label: "5h", category: .fiveHour, remainingPercent: 80,
+            resetAt: now.addingTimeInterval(7200), severity: .healthy)
+        let account = GlanceAccount(id: "codex", title: "OpenAI Codex", subtitle: "codex@example.invalid",
+            rows: [fiveHour, weekly], severity: .low, fetchedAt: now.addingTimeInterval(-60),
+            providerID: "codex", connectionStatus: .connected)
+        let snapshot = GlanceSnapshot(accounts: [account], accountCount: 1, updatedAt: account.fetchedAt,
+            nextResetAt: fiveHour.resetAt, overallSeverity: .low, summaryLineShort: fiveHour,
+            summaryLineLong: weekly, staleAfter: staleAfter, percentDisplay: .left,
+            statusIconsEnabled: false, pinnedAccountIDs: [])
+        let pending = String(localized: "Reset · refresh pending")
+
+        let row = try XCTUnwrap(account.representative(at: now))
+        XCTAssertEqual(row.label, "Weekly")
+        let p = account.presentation(of: row, at: now, staleAfter: staleAfter, mode: .left)
+        let speech = WidgetRingSpeech.label(account: account, row: row, presentation: p, date: now, staleAfter: staleAfter)
+        XCTAssertTrue(speech.contains(PercentText.spoken(PercentText.figure(p), .left)), speech)
+        XCTAssertFalse(speech.contains(pending), "a fresh reading must not ask for a refresh: \(speech)")
+
+        let entry = UsageEntry(date: now, snapshot: snapshot)
+        for (name, view, size) in [
+            ("small", AnyView(UsageWidgetSmallView(entry: entry)), CGSize(width: 158, height: 158)),
+            ("home-ring", AnyView(UsageRingWidgetView(entry: entry)), CGSize(width: 158, height: 158)),
+            ("rectangular", AnyView(UsageAccessoryRectangularView(entry: entry)), CGSize(width: 160, height: 72)),
+        ] {
+            let visible = try words(render(view, size: size)).map(\.text).joined(separator: " ")
+            XCTAssertTrue(visible.contains("Codex"), "\(name) must render its account: \(visible)")
+            // "refresh pending" / "Aktualisierung steht aus", matched on a word OCR keeps whole.
+            for word in ["refresh", "Aktualisierung"] {
+                XCTAssertFalse(visible.localizedCaseInsensitiveContains(word),
+                    "\(name) must not ask for a refresh after a fresh read: \(visible)")
+            }
+        }
+    }
+
     func testSmallCreditsKeepAmountAndStatusWithinNativeBoundsAtLargeType() throws {
         for typeSize in [DynamicTypeSize.large, .accessibility5] {
             let image = try render(CreditsSmallView(entry: creditEntry()), size: CGSize(width: 158, height: 158), typeSize: typeSize)
