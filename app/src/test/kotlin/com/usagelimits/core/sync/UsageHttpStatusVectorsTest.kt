@@ -235,6 +235,38 @@ class UsageHttpStatusVectorsTest {
         }
     }
 
+    /** Ollama reads, with a renewal that asks a token endpoint answering every request with 403. */
+    private class RefusedRenewal(private val inner: UsageProvider, private val token: HttpClient) : UsageProvider by inner {
+        override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials {
+            token.request(url = "https://auth.example.invalid/oauth/token")
+            error("the token endpoint answered")
+        }
+    }
+
+    // Not a vector case: Ollama renews nothing on either platform, and iOS reads a token
+    // endpoint's 403 as a rejected credential before it reaches the stored state.
+    @Test
+    fun `a renewal refused with 403 keeps the reconnect a lost sign-in asked for`() = runTest {
+        val snapshots = RecordingSnapshotDao()
+        val credentials = MemoryCredentialStore().apply {
+            items[account.credentialReference] = OAuthCredentials("synthetic-ollama-key", null, null, null)
+        }
+        suspend fun sync(provider: UsageProvider) = SyncEngine(
+            repository = UsageRepository(OneAccountDao(), snapshots),
+            credentialStore = credentials,
+            registry = ProviderRegistry(mapOf(ProviderId.OLLAMA to provider)),
+            nowMs = { now },
+        ).syncAccount(account)
+
+        sync(OllamaProvider(http(401)))
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED.name, snapshots.written.last().connectionStatus)
+
+        // The read is rejected again, and the renewal it starts is refused: the grant is still
+        // dead, so the account still offers Reconnect.
+        sync(RefusedRenewal(OllamaProvider(http(401)), http(403)))
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED.name, snapshots.written.last().connectionStatus)
+    }
+
     @Test
     fun `an unknown key fails the suite instead of skipping the case`() {
         val renamed = """

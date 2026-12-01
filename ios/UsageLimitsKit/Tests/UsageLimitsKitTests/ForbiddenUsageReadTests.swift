@@ -104,6 +104,48 @@ final class ForbiddenUsageReadTests: XCTestCase {
         XCTAssertEqual(snapshot?.windows.map(\.usedPercent), [40])
     }
 
+    /// Meta's quota read and its key mint, the renewal, post to one URL; the body tells them apart.
+    private struct MetaTransport: HTTPTransport {
+        let quotaStatus: Int
+        let mintStatus: Int
+
+        func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            let url = request.url ?? URL(string: "https://example.invalid")!
+            let minting = request.httpBody.map { String(decoding: $0, as: UTF8.self).contains("dca_token") } ?? false
+            return (Data("{}".utf8), HTTPURLResponse(
+                url: url, statusCode: minting ? mintStatus : quotaStatus, httpVersion: "HTTP/1.1", headerFields: [:])!)
+        }
+    }
+
+    func testARenewalRefusedWithForbiddenKeepsTheReconnectALostSignInAskedFor() async throws {
+        // Meta's key mint answers 403 as a refused request, not as a refused credential. A
+        // refused renewal says the grant is dead, so it must not read as access denied, which
+        // clears the reconnect an earlier failure asked for.
+        let repository = AccountRepository(directory: directory, fileName: "accounts-meta.json")
+        try await repository.upsert(ProviderAccount(
+            id: "meta", provider: .meta, externalAccountID: "ext-meta", email: nil, displayName: nil,
+            plan: nil, credentialReference: "ref-meta", createdAt: now, lastSuccessfulSync: nil))
+        let accounts = await repository.accounts()
+        let account = try XCTUnwrap(accounts.first)
+        try await repository.record(
+            .failure(accountID: account.id, message: NotificationEvaluator.signInExpiredMessage),
+            at: now.addingTimeInterval(-1_800))
+
+        let http = UsageHTTPClient(
+            transport: MetaTransport(quotaStatus: 401, mintStatus: 403), maxRetries: 0, now: { [now] in now })
+        let credentials = OAuthCredentials(accessToken: "key-1", providerData: ["dca_token": "dca-1", "api_key": "key-1"])
+        _ = try await SyncEngine(
+            providers: [ProviderID.meta.rawValue: MetaClient(httpClient: http, now: { [now] in now })],
+            credentials: InMemoryCredentialStore(credentials: ["ref-meta": credentials]),
+            sink: RepositorySink(repository: repository),
+            now: { [now] in now }
+        ).sync(accounts: [account])
+
+        let snapshot = await repository.usage().first?.snapshot
+        XCTAssertEqual(snapshot?.connectionStatus, .reconnectRequired)
+        XCTAssertEqual(snapshot?.errorMessage, NotificationEvaluator.signInExpiredMessage)
+    }
+
     func testARejectedSignInStillRenewsOnce() async throws {
         let (snapshot, renewals) = try await sync(usageStatus: 401)
 
