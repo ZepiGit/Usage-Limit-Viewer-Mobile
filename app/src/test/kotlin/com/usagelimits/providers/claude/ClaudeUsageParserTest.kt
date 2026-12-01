@@ -1,6 +1,9 @@
 package com.usagelimits.providers.claude
 
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.SnapshotStatus
+import com.usagelimits.core.model.UsageScope
+import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.JsonSupport
 import org.junit.Assert.assertEquals
@@ -221,6 +224,43 @@ class ClaudeUsageParserTest {
     }
 
     @Test
+    fun `flat keys keep the global or model scope the provider guide gives them`() {
+        // docs/providers/claude.md: the five-hour and all-model weekly windows are global;
+        // Opus, Sonnet, Cowork and Fable allowances keep their own scope.
+        val windows = ClaudeUsageParser.parse(JsonSupport.parseObject("""
+            { "five_hour": { "utilization": 1 }, "seven_day": { "utilization": 1 },
+              "seven_day_opus": { "utilization": 1 }, "seven_day_sonnet": { "utilization": 1 },
+              "seven_day_cowork": { "utilization": 1 }, "iguana_necktie": { "utilization": 1 } }
+        """), now)
+
+        assertEquals(
+            mapOf(
+                "five-hour" to UsageScope.GLOBAL,
+                "seven-day" to UsageScope.GLOBAL,
+                "seven-day-opus" to UsageScope.MODEL,
+                "seven-day-sonnet" to UsageScope.MODEL,
+                "seven-day-cowork" to UsageScope.MODEL,
+                "iguana-necktie" to UsageScope.MODEL,
+            ),
+            windows.associate { it.id to it.scope },
+        )
+    }
+
+    @Test
+    fun `a spent flat model allowance restricts that model instead of exhausting the account`() {
+        val windows = ClaudeUsageParser.parse(JsonSupport.parseObject("""
+            { "five_hour": { "utilization": 10 }, "seven_day": { "utilization": 20 },
+              "seven_day_opus": { "utilization": 100 } }
+        """), now)
+        val snapshot = UsageSnapshot("synthetic", now, SnapshotStatus.OK, windows)
+
+        assertEquals(Severity.LIMITED, snapshot.severity)
+        assertEquals(listOf("seven-day-opus"), snapshot.restrictedWindows.map { it.id })
+        // Global windows speak for the account: the weekly one, with less left than the 5h.
+        assertEquals("seven-day", snapshot.headlineAt(now)?.id)
+    }
+
+    @Test
     fun `an unreadable scoped limit uses the valid flat measurement without duplicating the row`() {
         val payload = JsonSupport.parseObject(
             """
@@ -285,6 +325,18 @@ class ClaudeUsageParserTest {
         // Nothing documents how long this window is, and OTHER says so instead of guessing.
         assertNull(found.periodSeconds)
         assertEquals(WindowCategory.OTHER, found.category)
+    }
+
+    @Test
+    fun `a discovered window keeps an unknown scope and cannot exhaust the account`() {
+        // docs/providers/claude.md: unknown window shapes keep unknown duration and scope.
+        val windows = ClaudeUsageParser.parse(JsonSupport.parseObject("""
+            { "five_hour": { "utilization": 10, "resets_at": "2026-09-09T17:30:00Z" },
+              "thirty_day_quokka": { "utilization": 100, "resets_at": "2026-10-01T00:00:00Z" } }
+        """), now)
+
+        assertEquals(UsageScope.UNKNOWN, windows.single { it.id == "thirty-day-quokka" }.scope)
+        assertEquals(Severity.LIMITED, UsageSnapshot("synthetic", now, SnapshotStatus.OK, windows).severity)
     }
 
     @Test
