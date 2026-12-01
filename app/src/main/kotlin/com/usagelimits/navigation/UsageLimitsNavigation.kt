@@ -355,8 +355,8 @@ internal fun NavigationShell(
  * add account, add credit).
  *
  * One [ScreenClock] supplies the instant the shell passes to Overview, Resets and the account
- * detail, and the instant and zone Overview ranks, filters and heads its list for. Resets keeps
- * its own zone, and Settings reads the clock itself for its diagnostics.
+ * detail, and the zone Overview and Resets present in. Settings reads the clock itself for its
+ * diagnostics.
  */
 @Composable
 fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeClass,
@@ -466,7 +466,7 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
             }
 
             composable(Destination.Resets.route) {
-                ResetsScreen(state = state, nowMs = nowMs)
+                ResetsScreen(state = state, nowMs = nowMs, zone = clock.zoneId)
             }
 
             composable(Destination.Settings.route) {

@@ -56,14 +56,18 @@ import java.time.format.DateTimeFormatter
  * Grouped by calendar day ("Today", "Tomorrow", then a weekday name) because a flat list of
  * countdowns gives no sense of *when* — "in 19h" and "tomorrow 08:20" answer different questions.
  * One card per day, rows split by hairlines; the first reset still to come carries the data hue.
+ *
+ * Days and clock times are in [zone] as it is now: the shell passes its clock's zone, which it
+ * reads again on a zone change, so a person who lands in another zone with this tab open sees
+ * the new local times and "Today" without leaving the tab.
  */
 @Composable
 fun ResetsScreen(
     state: UsageUiState,
     nowMs: Long,
     modifier: Modifier = Modifier,
+    zone: ZoneId = ZoneId.systemDefault(),
 ) {
-    val zone = remember { ZoneId.systemDefault() }
     val resets = state.upcomingResets(nowMs)
     val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     val next = resets.firstOrNull()
@@ -116,7 +120,7 @@ fun ResetsScreen(
 
 @Composable
 private fun ResetRow(reset: UpcomingReset, nowMs: Long, zone: ZoneId, isNext: Boolean) {
-    val time = remember(reset.resetAt) {
+    val time = remember(reset.resetAt, zone) {
         Instant.ofEpochMilli(reset.resetAt).atZone(zone)
             .format(DateTimeFormatter.ofPattern("HH:mm"))
     }
