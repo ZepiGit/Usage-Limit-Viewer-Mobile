@@ -553,8 +553,9 @@ class DetailedUsageWidget : GlanceAppWidget() {
                 Text(
                     context.getString(when {
                         account.requiresReauthentication -> R.string.widget_reconnect_account
-                        account.severity == Severity.ERROR -> R.string.widget_update_failed_last_known
-                        else -> R.string.widget_data_out_of_date
+                        // Never read: there is no last known data to name, only the missing reading.
+                        account.severity == Severity.ERROR -> if (account.measured) R.string.widget_update_failed_last_known else R.string.widget_update_failed_no_data
+                        else -> if (account.measured) R.string.widget_data_out_of_date else R.string.widget_not_read_yet
                     }),
                     style = widgetText(style.textSecondary, 11),
                 )

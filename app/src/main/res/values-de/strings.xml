@@ -413,6 +413,8 @@
     <string name="widget_reconnect_account">Konto neu verbinden</string>
     <string name="widget_update_failed_last_known">Aktualisierung fehlgeschlagen · zuletzt bekannte Daten</string>
     <string name="widget_data_out_of_date">Daten sind veraltet</string>
+    <string name="widget_update_failed_no_data">Aktualisierung fehlgeschlagen · noch keine Daten</string>
+    <string name="widget_not_read_yet">Noch nicht gelesen</string>
     <string name="widget_some_limits_not_updated">Einige Limits konnten nicht aktualisiert werden</string>
     <string name="widget_ring_out_partial">Leer · Teilweise aktualisiert</string>
     <string name="widget_ring_partial">Teilweise aktualisiert</string>

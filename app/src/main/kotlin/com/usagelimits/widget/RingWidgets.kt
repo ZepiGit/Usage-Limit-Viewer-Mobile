@@ -171,8 +171,8 @@ internal fun ringDescription(resources: Resources, account: WidgetAccount, prese
     } else resources.getString(R.string.widget_ring_quota_unknown)
     val validity = when {
         account.requiresReauthentication -> R.string.widget_ring_desc_reconnect
-        account.severity == Severity.ERROR -> R.string.widget_update_failed_last_known
-        account.severity == Severity.STALE && window?.resetElapsed != true -> R.string.widget_data_out_of_date
+        account.severity == Severity.ERROR -> if (account.measured) R.string.widget_update_failed_last_known else R.string.widget_update_failed_no_data
+        account.severity == Severity.STALE && window?.resetElapsed != true -> if (account.measured) R.string.widget_data_out_of_date else R.string.widget_not_read_yet
         else -> null
     }
     return listOfNotNull(

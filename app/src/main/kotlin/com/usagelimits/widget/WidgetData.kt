@@ -87,6 +87,8 @@ data class WidgetAccount(
     val restrictions: List<String> = emptyList(),
     /** A usable quota can coexist with an unsuccessful optional endpoint. */
     val partialUpdate: Boolean = false,
+    /** False until a reading has succeeded, so a failure cannot speak of last known data. */
+    val measured: Boolean = true,
 ) {
     /**
      * Whether the cached reading itself is to be trusted: STALE or ERROR while it is not, null
@@ -349,6 +351,7 @@ object WidgetDataBuilder {
             representative = snapshot?.headlineAt(nowMs)?.toRow(fetchedAt, nowMs),
             restrictions = snapshot?.restrictedWindows.orEmpty().map { it.label },
             partialUpdate = snapshot?.status == com.usagelimits.core.model.SnapshotStatus.PARTIAL,
+            measured = measurementAt != null,
         )
     }
 
