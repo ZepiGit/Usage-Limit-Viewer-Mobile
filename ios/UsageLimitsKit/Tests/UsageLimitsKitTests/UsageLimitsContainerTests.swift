@@ -914,6 +914,10 @@ final class UsageLimitsContainerTests: XCTestCase {
 
         XCTAssertEqual(
             account.externalAccountID, UsageLimitsContainer.pastedKeyIdentity("sk-synthetic-1"))
+        // Worked out apart from the app: 64-bit FNV-1a over the key's UTF-8 bytes, unpadded
+        // lowercase hex (the leading zero digit is dropped). A changed digest would file every
+        // key-only account under a new id after an update, so the value itself is pinned.
+        XCTAssertEqual(account.externalAccountID, "key-d32f55f860827d3")
         XCTAssertFalse(
             account.externalAccountID.contains("sk-synthetic-1"),
             "the key itself must never become the account id")
