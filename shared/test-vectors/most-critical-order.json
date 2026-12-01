@@ -1,0 +1,47 @@
+{
+  "description": "The order of usage accounts in the Most Critical widget selection. Rule: (1) rank by the account's severity at now in attention order: exhausted, limited, low, medium, healthy, error, unknown, stale (a failed reading is error, whatever its windows). (2) Within one rank, take the account headline at now (the account-headline.json rule) and rank it by its percentage left: a headline that is exhausted (provider flag, or exactly 0 left) counts as 0 even if its figure is missing or positive (ADR 0004); a headline whose figure is unknown and an account without a headline come after every known figure. The figure is compared in five-point bands (0 up to but not including 5 is one band, 5 up to 10 the next, and so on), lowest band first. (3) Ties go to the stored order, never to the added time or the exact figure. Worked by hand: 'positive figure': a (flag, 42 -> 0, band 0) and b (0 left, band 0) are both exhausted and tie, so stored order a, b; c (3 left) is low and follows: a, b, c. 'no figure': a (flag, no figure -> 0) ties b (0 left): a, b. 'failed readings': all five are error; b (flag, 42 -> 0) and d (flag, no figure -> 0) are band 0 in stored order, a (30) is band 6, c (unknown figure) and e (no windows) trail in stored order: b, d, a, c, e. 'same band': all three are medium; c (30) is band 6, a (47.2) and b (46.8) are both band 9 and keep the stored order: c, a, b. Times are epoch milliseconds. Expected lists are written by hand from the rule, never generated from an implementation.",
+  "schema": "vectors: array of { name: string (unique, says what the case proves); now: number; accounts: array, in stored order, of { id: string; createdAt: number (added time; never decides this order); reading: { fetchedAt: number; status: \"ok\" | \"partial\" | \"failed\"; windows: array of { id: string; scope: \"global\" | \"model\" | \"unknown\"; remainingPercent: number or null; exhausted: boolean; resetAt: number or null } in provider order } }; expected: array of string (account ids in Most Critical order) }. Every key is present in every object, null where the value is absent.",
+  "vectors": [
+    {
+      "name": "a provider-exhausted headline with a positive figure counts as 0 and ties a real 0 in stored order, ahead of a low account",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "a", "createdAt": 1700000003000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 42, "exhausted": true, "resetAt": 1800003600000 }] } },
+        { "id": "b", "createdAt": 1700000001000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 0, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "c", "createdAt": 1700000002000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 3, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "expected": ["a", "b", "c"]
+    },
+    {
+      "name": "a provider-exhausted headline with no figure counts as 0, not after the known figures",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "a", "createdAt": 1700000002000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": null, "exhausted": true, "resetAt": 1800003600000 }] } },
+        { "id": "b", "createdAt": 1700000001000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 0, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "expected": ["a", "b"]
+    },
+    {
+      "name": "among failed readings exhausted headlines lead whatever their figure, then the lowest band, then an unknown figure and no windows in stored order",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "a", "createdAt": 1700000001000, "reading": { "fetchedAt": 1799999400000, "status": "failed", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 30, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "b", "createdAt": 1700000002000, "reading": { "fetchedAt": 1799999400000, "status": "failed", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 42, "exhausted": true, "resetAt": 1800003600000 }] } },
+        { "id": "c", "createdAt": 1700000003000, "reading": { "fetchedAt": 1799999400000, "status": "failed", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": null, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "d", "createdAt": 1700000004000, "reading": { "fetchedAt": 1799999400000, "status": "failed", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": null, "exhausted": true, "resetAt": 1800003600000 }] } },
+        { "id": "e", "createdAt": 1700000005000, "reading": { "fetchedAt": 1799999400000, "status": "failed", "windows": [] } }
+      ],
+      "expected": ["b", "d", "a", "c", "e"]
+    },
+    {
+      "name": "two figures in the same five-point band keep the stored order, not the added time or the exact figure",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "a", "createdAt": 1700000003000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 47.2, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "b", "createdAt": 1700000001000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 46.8, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "c", "createdAt": 1700000002000, "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 30, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "expected": ["c", "a", "b"]
+    }
+  ]
+}

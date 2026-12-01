@@ -21,9 +21,9 @@ extension GlanceSnapshot {
             selected = customAccountIDs.filter { seen.insert($0).inserted }.compactMap { id in accounts.first { $0.id == id } }
         case .mostCritical:
             // The same ranking `GlanceModel.build` applies for `.mostCritical`: urgency rank,
-            // then the tightest number in five-point bands, then the original order. A second
-            // copy of the comparator would be a second answer to the same question, so the
-            // kit's own is reused.
+            // then the headline's figure in five-point bands with an exhausted headline counting
+            // as 0 (`tightestRemaining`), then the stored order. A second copy of the comparator
+            // would be a second answer to the same question, so the kit's own is reused.
             // Aged at `now`, as `build` would at this instant: the export's stored verdict is
             // from write time, and an account gone stale since must not keep leading on it.
             selected = accounts.enumerated().sorted { lhs, rhs in
