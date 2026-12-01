@@ -417,9 +417,22 @@ public enum OAuthFlows {
             }
         }
 
-        // 1. Anti-CSRF first, in constant time — see `timingSafeEqual`.
-        guard let returnedState = parameters["state"],
-              stateMatches(expected: expectedState, returned: returnedState) else {
+        // Anthropic sometimes hands the code back as `code#state` in one parameter. The token
+        // endpoint rejects a code that still carries the fragment, and when the fragment is
+        // present it — not the query parameter — is a state the exchange must see checked.
+        let codeParts = (parameters["code"] ?? "")
+            .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let code = codeParts.first.map(String.init) ?? ""
+        let fragment = codeParts.count > 1 ? String(codeParts[1]) : nil
+        let fragmentState = fragment.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
+
+        // 1. Anti-CSRF first, in constant time — see `timingSafeEqual`. Every state the browser
+        //    returned, through either channel, has to be the one this attempt issued.
+        let returnedStates = [parameters["state"], fragmentState].compactMap { $0 }
+        guard !returnedStates.isEmpty,
+              returnedStates.allSatisfy({ stateMatches(expected: expectedState, returned: $0) }) else {
             throw OAuthCallbackError.stateMismatch
         }
 
@@ -436,7 +449,7 @@ public enum OAuthFlows {
         }
 
         // 3. Success shape: a code to exchange for tokens.
-        guard let code = parameters["code"], !code.isEmpty else {
+        guard !code.isEmpty else {
             throw OAuthCallbackError.missingCode
         }
         return code

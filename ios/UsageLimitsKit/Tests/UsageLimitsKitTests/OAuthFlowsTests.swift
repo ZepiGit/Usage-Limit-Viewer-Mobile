@@ -152,6 +152,28 @@ final class OAuthFlowsTests: XCTestCase {
             from: URL(string: "com.usagelimits://callback?code=abc123&state=xyzz")!, expectedState: "xyz"))
     }
 
+    /// Anthropic sometimes hands the code back as `code#state` in one parameter. The token
+    /// endpoint rejects a code that still carries the fragment, and the fragment — when present —
+    /// is a state like any other: it has to be the one this attempt issued.
+    func testACodeWithAnEmbeddedStateIsSplitAndEveryReturnedStateIsChecked() throws {
+        let combined = URL(string: "com.usagelimits://callback?code=abc123%23xyz&state=xyz")!
+        XCTAssertEqual(try OAuthFlows.code(from: combined, expectedState: "xyz"), "abc123")
+
+        // Without a `state` parameter the fragment alone is the state.
+        let fragmentOnly = URL(string: "com.usagelimits://callback?code=abc123%23xyz")!
+        XCTAssertEqual(try OAuthFlows.code(from: fragmentOnly, expectedState: "xyz"), "abc123")
+
+        // An empty fragment is no state at all.
+        let emptyFragment = URL(string: "com.usagelimits://callback?code=abc123%23&state=xyz")!
+        XCTAssertEqual(try OAuthFlows.code(from: emptyFragment, expectedState: "xyz"), "abc123")
+
+        // A fragment that names any other state fails the check, whatever the parameter says.
+        let foreign = URL(string: "com.usagelimits://callback?code=abc123%23other&state=xyz")!
+        XCTAssertThrowsError(try OAuthFlows.code(from: foreign, expectedState: "xyz")) { error in
+            XCTAssertEqual(error as? OAuthCallbackError, .stateMismatch)
+        }
+    }
+
     func testAMismatchedStateIsRejected() {
         // The whole point of `state`: without this check a crafted redirect can hand the app an
         // authorisation code belonging to somebody else's session.
