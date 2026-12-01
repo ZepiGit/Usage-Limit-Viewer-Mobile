@@ -537,6 +537,42 @@
       "status": 200,
       "body": {},
       "expect": {"error": "unknown"}
+    },
+    {
+      "name": "a fractional reset string is malformed, not a reset, so the daily window it stands alone in is dropped rather than read as exhausted",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "dailyQuotaResetAtUnix": "1789372800.5",
+            "weeklyQuotaRemainingPercent": 77,
+            "weeklyQuotaResetAtUnix": 1789891200
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-weekly", "usedPercent": 23, "resetAt": "2026-09-20T08:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a fractional reset number is malformed too, so the weekly window it stands alone in is dropped rather than read as exhausted",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "dailyQuotaRemainingPercent": 54,
+            "dailyQuotaResetAtUnix": "1789372800",
+            "weeklyQuotaResetAtUnix": 1789891200.5
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-daily", "usedPercent": 46, "resetAt": "2026-09-14T08:00:00Z"}
+        ]
+      }
     }
   ]
 }

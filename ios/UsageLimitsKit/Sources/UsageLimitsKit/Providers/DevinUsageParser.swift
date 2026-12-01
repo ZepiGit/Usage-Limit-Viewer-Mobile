@@ -72,24 +72,14 @@ public enum DevinUsageParser {
         let planStatus = JSONSupport.object(status, "planStatus", "plan_status") ?? status
         let planInfo = JSONSupport.object(planStatus, "planInfo", "plan_info")
 
-        let dailyResetAt = date(
-            JSONSupport.int64(
-                planStatus,
-                "daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
-                "dailyQuotaResetAtUnix"),
-            JSONSupport.string(
-                planStatus,
-                "daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
-                "dailyQuotaResetAtUnix"))
-        let weeklyResetAt = date(
-            JSONSupport.int64(
-                planStatus,
-                "weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
-                "weeklyQuotaResetAtUnix"),
-            JSONSupport.string(
-                planStatus,
-                "weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
-                "weeklyQuotaResetAtUnix"))
+        let dailyResetAt = resetStamp(
+            planStatus,
+            ["daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
+             "dailyQuotaResetAtUnix"])
+        let weeklyResetAt = resetStamp(
+            planStatus,
+            ["weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
+             "weeklyQuotaResetAtUnix"])
 
         return DevinUserStatus(
             email: JSONSupport.string(status, "email") ?? JSONSupport.string(payload, "email"),
@@ -276,6 +266,22 @@ public enum DevinUsageParser {
     ) -> Double? {
         if JSONSupport.field(source, names) == nil { return resetAt == nil ? nil : 0 }
         return percent(JSONSupport.double(source, in: names))
+    }
+
+    /// A quota reset in whole Unix seconds, as a JSON number or a numeric string, or an ISO
+    /// instant some gateways send instead. A fractional stamp is malformed and no reset, as on
+    /// Android: truncating it made a reset-only window, whose percentage is then read as the
+    /// omitted zero, exhausted on iOS while Android dropped it.
+    private static func resetStamp(_ source: [String: Any], _ names: [String]) -> Date? {
+        guard let value = JSONSupport.field(source, names) else { return nil }
+        if let text = value as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let seconds = Int64(trimmed) { return JSONSupport.date(epoch: seconds) }
+            return trimmed.contains(where: { $0 == "T" || $0 == "t" }) ? JSONSupport.date(trimmed) : nil
+        }
+        guard let seconds = JSONSupport.double(source, in: names),
+              seconds.rounded() == seconds, seconds >= 0, seconds < -Double(Int64.min) else { return nil }
+        return JSONSupport.date(epoch: Int64(seconds))
     }
 
     private static func percent(_ value: Double?) -> Double? {
