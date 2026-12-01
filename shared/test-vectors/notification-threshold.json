@@ -1,5 +1,5 @@
 {
-  "description": "A remaining percentage strictly below 20 starts one warning episode. New readings within it stay quiet after the warning key is claimed; a measured recovery to 20 or above re-arms it. Unknown readings prove no recovery, and a reading no newer than the last one processed (the same snapshot again, or an older one arriving late) produces no new edge. That replay guard holds only while the last processed fetch time is not later than the evaluation time: fetch times come from the device clock, so a later one was stamped while the clock ran ahead, and a new reading after the clock moved back is evaluated rather than taken for a replay. Each sequence starts with an empty ledger and state; fetchedOffsetMs is the reading's fetch time and nowOffsetMs the evaluation time, both in milliseconds from the test's fixed instant. Expected lines and episode states are handwritten.",
+  "description": "A remaining percentage strictly below 20 starts one warning episode. New readings within it stay quiet after the warning key is claimed; a measured recovery to 20 or above re-arms it. Unknown readings prove no recovery, and a reading no newer than the last one processed (the same snapshot again, or an older one arriving late) produces no new edge. That replay guard holds only while the last processed fetch time is not later than the evaluation time: fetch times come from the device clock, so a later one was stamped while the clock ran ahead, and a reading taken at or before the evaluation time after the clock moved back is evaluated rather than taken for a replay. A reading fetched later than the evaluation time was taken before the clock moved back and is still judged against the last processed fetch time, which never moves back. Each sequence starts with an empty ledger and state; fetchedOffsetMs is the reading's fetch time and nowOffsetMs the evaluation time, both in milliseconds from the test's fixed instant. Expected lines and episode states are handwritten.",
   "vectors": [
     {
       "name": "strict boundary, one warning per episode, recovery at twenty",
@@ -46,6 +46,14 @@
         {"remaining": 18, "fetchedOffsetMs": 3600000, "nowOffsetMs": 3600000, "expectedLines": [], "expectedEpisode": 1, "expectedActive": true},
         {"remaining": 18, "fetchedOffsetMs": 3600000, "nowOffsetMs": 60000, "expectedLines": [], "expectedEpisode": 1, "expectedActive": true},
         {"remaining": 8, "fetchedOffsetMs": 120000, "nowOffsetMs": 120000, "expectedLines": ["Account acct · 5h limit: less than 10% remaining"], "expectedEpisode": 1, "expectedActive": true}
+      ]
+    },
+    {
+      "name": "a copy of a reading from before the clock moved back changes nothing after a recovery read since",
+      "steps": [
+        {"remaining": 18, "fetchedOffsetMs": 3600000, "nowOffsetMs": 3600000, "expectedLines": ["Account acct · 5h limit: less than 20% remaining"], "expectedEpisode": 1, "expectedActive": true},
+        {"remaining": 50, "fetchedOffsetMs": 60000, "nowOffsetMs": 60000, "expectedLines": [], "expectedEpisode": 1, "expectedActive": false},
+        {"remaining": 18, "fetchedOffsetMs": 3600000, "nowOffsetMs": 120000, "expectedLines": [], "expectedEpisode": 1, "expectedActive": false}
       ]
     }
   ]

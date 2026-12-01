@@ -151,7 +151,8 @@ public enum NotificationEvaluator {
         /// Local receive time from the device clock, not server time: `SyncEngine` stamps the
         /// outcome with its own `now()` and the repository stores that as `fetchedAt`. A stamp
         /// later than the evaluation's `now` was therefore written while the clock ran ahead,
-        /// and `evaluate` does not treat it as a replay guard; see the guard there.
+        /// and `evaluate` does not hold a reading taken since against it; see the guard there.
+        /// It never moves back.
         public var lastProcessedFetchedAt: Date? = nil
 
         /// The episode each WINDOW is in, keyed by `windowKey`.
@@ -309,13 +310,16 @@ public enum NotificationEvaluator {
             }
 
             // A stamp later than `now` came from a clock that has since moved back. Trusted, it
-            // made every new reading a "replay" until the clock caught up, and quota alerts
-            // stayed silent for that long. Ignored, the new reading is evaluated, which a true
-            // replay survives too: the same snapshot again opens no new episode, and its keys
-            // are already claimed. `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            // made every reading taken since a "replay" until the clock caught up, and quota
+            // alerts stayed silent for that long. So a reading taken at or before `now` is not
+            // judged against it; `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            // A true replay survives that: the same snapshot again opens no new episode, and its
+            // keys are already claimed. A reading itself later than `now` was taken before the
+            // clock moved back and is judged against the stamp as usual, so a copy of it that
+            // arrives after a newer reading has been processed is still a replay.
             if let lastProcessed = state.lastProcessedFetchedAt,
-               lastProcessed <= now,
-               snapshot.fetchedAt <= lastProcessed {
+               snapshot.fetchedAt <= lastProcessed,
+               !(lastProcessed > now && snapshot.fetchedAt <= now) {
                 // Already fired once: re-delivering the same snapshot must not repeat its
                 // QUOTA edges, but the facts it states are as true as they were — and its
                 // deadlines are a property of the clock, not of the fetch. A reset two hours
@@ -431,7 +435,10 @@ public enum NotificationEvaluator {
                 )
             }
 
-            state.lastProcessedFetchedAt = snapshot.fetchedAt
+            // Never moved back: after the clock moves back, the stamp has to keep recognising the
+            // readings taken before. Readings taken since pass the guard above until the clock
+            // catches up, also one arriving out of order among them.
+            state.lastProcessedFetchedAt = max(state.lastProcessedFetchedAt ?? snapshot.fetchedAt, snapshot.fetchedAt)
             carried[id] = state
         }
 

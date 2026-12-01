@@ -87,8 +87,8 @@ object NotificationEvaluator {
         /**
          * The `fetchedAt` of the newest snapshot whose edges have fired. Local receive time from
          * the device clock (`SyncEngine` stamps it with `nowMs()`), not server time, so a stamp
-         * later than the evaluation's `nowMs` was written while the clock ran ahead and is not
-         * used as a replay guard.
+         * later than the evaluation's `nowMs` was written while the clock ran ahead, and a
+         * reading taken since is not held against it. It never moves back.
          */
         val lastProcessedFetchedAt: Long? = null,
         /**
@@ -177,12 +177,16 @@ object NotificationEvaluator {
             // happen, and every event below would otherwise fire a second time.
             //
             // A stamp later than `nowMs` came from a clock that has since moved back. Trusted,
-            // it made every new reading a "replay" until the clock caught up, and quota alerts
-            // stayed silent for that long. Ignored, the new reading is evaluated, which a true
-            // replay survives too: the same snapshot again opens no new episode, and its keys
-            // are already claimed. `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            // it made every reading taken since a "replay" until the clock caught up, and quota
+            // alerts stayed silent for that long. So a reading taken at or before `nowMs` is not
+            // judged against it; `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            // A true replay survives that: the same snapshot again opens no new episode, and its
+            // keys are already claimed. A reading itself later than `nowMs` was taken before the
+            // clock moved back and is judged against the stamp as usual, so a copy of it that
+            // arrives after a newer reading has been processed is still a replay.
             val lastProcessed = previous.lastProcessedFetchedAt
-            if (lastProcessed != null && lastProcessed <= nowMs && snapshot.fetchedAt <= lastProcessed) {
+            val takenSinceClockMovedBack = lastProcessed != null && lastProcessed > nowMs && snapshot.fetchedAt <= nowMs
+            if (lastProcessed != null && snapshot.fetchedAt <= lastProcessed && !takenSinceClockMovedBack) {
                 newStates[id] = previous
                 if (!muted) standing += standingFindings(usage, snapshot, settings, nowMs, texts)
                 // Quota edges are a property of the snapshot and fire once; DEADLINES are a
@@ -237,7 +241,11 @@ object NotificationEvaluator {
         events += evaluateResetApproaching(accountId, name, snapshot, settings, nowMs, texts)
         events += evaluateExpiringCredits(usage, snapshot, settings, nowMs, texts)
 
-        return state.copy(lastProcessedFetchedAt = snapshot.fetchedAt) to events
+        // Never moved back: after the clock moves back, the stamp has to keep recognising the
+        // readings taken before. Readings taken since pass the guard until the clock catches up,
+        // also one arriving out of order among them.
+        val stamp = maxOf(previous.lastProcessedFetchedAt ?: snapshot.fetchedAt, snapshot.fetchedAt)
+        return state.copy(lastProcessedFetchedAt = stamp) to events
     }
 
     /**
