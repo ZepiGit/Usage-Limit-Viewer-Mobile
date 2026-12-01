@@ -334,6 +334,8 @@ class UsageViewModel internal constructor(
                         container.credentialStore.delete(account.credentialReference)
                         container.repository.deleteAccount(accountId)
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     // A failing keystore delete leaves the account row in place. Telling the user
                     // is the recovery: they can retry the removal, whereas before this the
@@ -346,7 +348,16 @@ class UsageViewModel internal constructor(
                 // publishes the presentation event, which also repaints the widgets. A widget
                 // set to this account keeps its exact scope and shows nothing, rather than
                 // silently exposing other accounts through the automatic scope.
-                container.statusIconChanges.release(accountId)
+                try {
+                    container.statusIconChanges.release(accountId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // The account is already gone. Cleanup can be retried without restoring it,
+                    // and the repaint must still remove its data from the home screen.
+                    transientMessage.value = appContext.getString(R.string.message_account_remove_cleanup_failed)
+                    container.publication.presentationChanged()
+                }
             }
         }
     }

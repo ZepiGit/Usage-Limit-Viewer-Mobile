@@ -388,6 +388,7 @@
     <string name="message_changes_save_failed">Could not save the changes. Try again.</string>
     <string name="message_credit_remove_failed">Could not remove the credit account. Try again.</string>
     <string name="message_account_remove_failed">Could not remove the account. Try again.</string>
+    <string name="message_account_remove_cleanup_failed">The account was removed, but its status icon pin could not be cleared. Widgets were asked to refresh.</string>
 
     <!-- Navigation tabs (navigation/UsageLimitsNavigation.kt). -->
     <string name="tab_overview">Overview</string>

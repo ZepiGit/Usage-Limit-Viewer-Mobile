@@ -373,6 +373,7 @@
     <string name="message_changes_save_failed">Die Änderungen konnten nicht gespeichert werden. Versuche es erneut.</string>
     <string name="message_credit_remove_failed">Das Guthabenkonto konnte nicht entfernt werden. Versuche es erneut.</string>
     <string name="message_account_remove_failed">Das Konto konnte nicht entfernt werden. Versuche es erneut.</string>
+    <string name="message_account_remove_cleanup_failed">Das Konto wurde entfernt, aber seine Anheftung für das Statusleisten-Symbol konnte nicht gelöscht werden. Die Widgets wurden zur Aktualisierung aufgefordert.</string>
 
     <!-- Navigation tabs (navigation/UsageLimitsNavigation.kt). -->
     <string name="tab_overview">Übersicht</string>
