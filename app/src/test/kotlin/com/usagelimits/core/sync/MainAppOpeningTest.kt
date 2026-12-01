@@ -34,6 +34,17 @@ class MainAppOpeningTest {
         repository().saveSnapshot(reading(id, 2500, 4000))
     }
 
+    @Test fun `a failing claim does not kill the opening`() = runTest {
+        val presented = mutableListOf<Set<String>>()
+        var syncs = 0
+        val opening = MainAppOpening(this, { throw java.io.IOException("disk") }, { presented += it }, { syncs++ }, {})
+        opening.processStarted()
+        opening.activityStarted(true)
+        opening.job?.join()
+        assertTrue(presented.isEmpty())
+        assertEquals(1, syncs)
+    }
+
     @Test fun `either callback order opens once and recreation or resume does not reopen`() = runTest {
         for (processFirst in listOf(true, false)) {
             var openings = 0

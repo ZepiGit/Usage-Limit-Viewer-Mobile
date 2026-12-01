@@ -370,6 +370,7 @@
     <string name="message_reset_failed">Der Reset konnte nicht ausgeführt werden</string>
     <string name="message_changes_save_failed">Die Änderungen konnten nicht gespeichert werden. Versuche es erneut.</string>
     <string name="message_credit_remove_failed">Das Guthabenkonto konnte nicht entfernt werden. Versuche es erneut.</string>
+    <string name="message_account_remove_failed">Das Konto konnte nicht entfernt werden. Versuche es erneut.</string>
 
     <!-- Navigation tabs (navigation/UsageLimitsNavigation.kt). -->
     <string name="tab_overview">Übersicht</string>
