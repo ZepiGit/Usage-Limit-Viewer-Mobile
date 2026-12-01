@@ -189,7 +189,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      release_signing: ${{ steps.signing.outputs.enabled }}
+      release_signing: ${{ steps.decode.outputs.decoded }}
     steps:
       # Full history: the signing-continuity gate below reads the latest release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,7 +214,10 @@ jobs:
         run: echo "enabled=$([[ "$GITHUB_REF" == refs/heads/main ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       # Debug APKs use the repository debug key; minified APKs use the release key on main.
+      # A run on main without the key (a fork's own main) builds with the debug key like any
+      # other ref, so the upgrade smoke, which only a release-signed APK passes, is told to stay off.
       - name: Decode the release signing key when configured
+        id: decode
         if: steps.signing.outputs.enabled == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -224,6 +227,7 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
             chmod 600 "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "decoded=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Assemble
