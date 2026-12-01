@@ -578,6 +578,10 @@ public actor UsageLimitsContainer {
     /// from the ledger so the next delivery offers it again: with notifications off, it was
     /// otherwise remembered as said and never shown once they were back on. A refused edge stays
     /// claimed, as every claimed edge does.
+    ///
+    /// Cancelling the caller cancels its delivery: a background refresh the system has told to
+    /// stop claims nothing and reports the cancellation. A batch already claimed is still posted,
+    /// since dropping it between the claim and the post would lose it for good.
     public func deliverNotifications(
         texts: any NotificationTexts = EnglishNotificationTexts(),
         post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
@@ -585,12 +589,17 @@ public actor UsageLimitsContainer {
         let previous = delivery
         let step = Task {
             await previous?.value
+            try Task.checkCancellation()
             let pending = try await pendingNotifications(texts: texts)
             let refused = await post(pending)
             try? await ledger.withdraw(refused)
         }
         delivery = Task { _ = await step.result }
-        try await step.value
+        try await withTaskCancellationHandler {
+            try await step.value
+        } onCancel: {
+            step.cancel()
+        }
     }
 
     /// Adds an account or reconnects one. Whether it is new is decided inside the repository's

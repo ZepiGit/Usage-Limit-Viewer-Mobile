@@ -139,6 +139,61 @@ final class NotificationDeliveryTests: XCTestCase {
         }
     }
 
+    /// A background refresh the system stops while it waits behind a foreground delivery.
+    ///
+    /// Its delivery ran in a task of its own, so cancelling the refresh did not reach it: it
+    /// claimed and posted once the foreground post landed, and the expired run reported success.
+    func testADeliveryCancelledWhileItWaitsClaimsNothingAndReportsTheCancellation() async throws {
+        try await SerialScheduling.run {
+            let (subject, provider) = try await world(credits: 1)
+            let shade = Shade()
+            let hold = Hold()
+
+            let foreground = Task {
+                try await subject.deliverNotifications { events in
+                    await hold.wait()
+                    await shade.post(events)
+                    return []
+                }
+            }
+            await SerialScheduling.settle()
+
+            await provider.set(credits: 2)
+            _ = try await subject.refresh()
+            let background = Task {
+                try await subject.deliverNotifications { events in
+                    await shade.post(events)
+                    return []
+                }
+            }
+            await SerialScheduling.settle()
+            background.cancel()
+
+            await hold.release()
+            try await foreground.value
+            do {
+                try await background.value
+                XCTFail("the stopped run must not report success")
+            } catch is CancellationError {
+                // Expected.
+            }
+            let showing = await shade.showing("a|credits-available")
+            XCTAssertTrue(
+                showing?.hasSuffix("1 reset credit available") == true,
+                "the stopped run posted nothing; Notification Center shows \(showing ?? "nothing")")
+
+            // Nothing was claimed for it, so the next delivery says what changed.
+            try await subject.deliverNotifications { events in
+                await shade.post(events)
+                return []
+            }
+            let next = await shade.showing("a|credits-available")
+            XCTAssertTrue(
+                next?.hasSuffix("2 reset credits available") == true,
+                "Notification Center shows \(next ?? "nothing")")
+        }
+    }
+
     /// Notifications off, then on again, with nothing about the account changed in between.
     func testANoticeRefusedWhileNotificationsAreOffIsOfferedOnceTheyAreBackOn() async throws {
         let (subject, _) = try await world(usedPercent: 95, credits: 2)
