@@ -211,15 +211,25 @@ public enum NotificationEvaluator {
     /// be consumed — a superseded tier, a disabled setting, or a credit already counted — so
     /// that nothing is said now and nothing can be said later for the same key. `accountId`
     /// is carried separately so consumers never have to parse it back out of the key.
+    ///
+    /// A standing finding travels in the same shape. Its key names the account and the finding
+    /// (`acct|needs-reconnect`, `acct|credits-available`) and stays the same while the condition
+    /// holds, so a changed sentence replaces the notification posted under that key.
     public struct Event: Sendable, Equatable {
         public let accountId: String
         public let key: String
         public let line: String
 
-        public init(accountId: String, key: String, line: String) {
+        /// True for a standing finding. Its notification is posted without sound: it restates a
+        /// condition rather than announcing a change, as on Android, where a post that carries
+        /// only standing findings is silent and one with an edge sounds.
+        public let isStanding: Bool
+
+        public init(accountId: String, key: String, line: String, isStanding: Bool = false) {
             self.accountId = accountId
             self.key = key
             self.line = line
+            self.isStanding = isStanding
         }
     }
 
@@ -229,17 +239,21 @@ public enum NotificationEvaluator {
     /// `states` covers every account processed this pass plus any carried over from before,
     /// sorted by account id because dictionary order is unstable. `events` follow the
     /// supplied account order, each account contributing its quota tiers, then
-    /// reset-approaching, then credit-expiring edges. `standingFindings` state levels, not
-    /// transitions, so the caller renders them rather than notifying them.
+    /// reset-approaching, then credit-expiring edges. `standing` states levels, not
+    /// transitions: `NotificationLedger` posts each one when it first appears or its sentence
+    /// changes, never on every sync.
     public struct Outcome: Sendable, Equatable {
         public let states: [AccountState]
         public let events: [Event]
-        public let standingFindings: [String]
+        public let standing: [Event]
 
-        public init(states: [AccountState], events: [Event], standingFindings: [String]) {
+        /// The sentences of `standing`, in order.
+        public var standingFindings: [String] { standing.map(\.line) }
+
+        public init(states: [AccountState], events: [Event], standing: [Event]) {
             self.states = states
             self.events = events
-            self.standingFindings = standingFindings
+            self.standing = standing
         }
     }
 
@@ -260,7 +274,7 @@ public enum NotificationEvaluator {
     ) -> Outcome {
         var carried = states
         var events: [Event] = []
-        var findings: [String] = []
+        var findings: [Event] = []
 
         for account in accounts {
             let id = account.accountId
@@ -287,7 +301,9 @@ public enum NotificationEvaluator {
                     // No separator, unlike every other line: this one reads as a sentence, and
                     // it is worded identically on Android. Two platforms phrasing the same
                     // condition differently is the divergence this shared kit exists to stop.
-                    findings.append(texts.needsReconnect(name: account.label))
+                    findings.append(Event(
+                        accountId: id, key: "\(id)|needs-reconnect",
+                        line: texts.needsReconnect(name: account.label), isStanding: true))
                 }
                 continue
             }
@@ -308,6 +324,7 @@ public enum NotificationEvaluator {
                 // cannot say anything twice. Same rule as Android.
                 if !muted {
                     appendCreditsAvailableFinding(
+                        accountId: id,
                         accountLabel: account.label,
                         settings: settings,
                         snapshot: snapshot,
@@ -404,6 +421,7 @@ public enum NotificationEvaluator {
             )
             if !muted {
                 appendCreditsAvailableFinding(
+                    accountId: id,
                     accountLabel: account.label,
                     settings: settings,
                     snapshot: snapshot,
@@ -434,7 +452,7 @@ public enum NotificationEvaluator {
                     ? Event(accountId: event.accountId, key: event.key, line: "")
                     : event
             },
-            standingFindings: findings)
+            standing: findings)
     }
 
     // MARK: Quota tiers
@@ -652,16 +670,17 @@ public enum NotificationEvaluator {
 
     /// A still-true fact rather than an edge.
     ///
-    /// It repeats on every sync by design: "you hold two credits" stays true until one is
-    /// spent, and the notification is replaced rather than stacked, so a standing fact stays
-    /// visible without alerting again.
+    /// Stated on every sync by design: "you hold two credits" stays true until one is spent.
+    /// `NotificationLedger` posts it only when it first appears or its count changes, under
+    /// one key per account, so a dismissed one does not come back unchanged.
     private static func appendCreditsAvailableFinding(
+        accountId: String,
         accountLabel: String,
         settings: NotificationSettings,
         snapshot: UsageSnapshot,
         now: Date,
         texts: any NotificationTexts,
-        into findings: inout [String]
+        into findings: inout [Event]
     ) {
         guard settings.notifyOnResetCreditAvailable else { return }
 
@@ -675,6 +694,8 @@ public enum NotificationEvaluator {
         let count = snapshot.spendableResetCredits(at: now)
         guard count > 0 else { return }
 
-        findings.append(texts.creditsAvailable(name: accountLabel, count: count))
+        findings.append(Event(
+            accountId: accountId, key: "\(accountId)|credits-available",
+            line: texts.creditsAvailable(name: accountLabel, count: count), isStanding: true))
     }
 }

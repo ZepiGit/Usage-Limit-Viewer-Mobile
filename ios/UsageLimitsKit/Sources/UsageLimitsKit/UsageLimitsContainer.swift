@@ -53,7 +53,7 @@ public actor UsageLimitsContainer {
         self.repository = repository
         self.credentials = credentials
         self.settingsStore = SettingsStore(directory: directory)
-        self.ledger = NotificationLedger(directory: directory)
+        self.ledger = NotificationLedger(directory: directory, now: now)
         self.now = now
         let providers: [String: any SyncProvider] = [
             ProviderID.codex.rawValue: CodexClient(httpClient: http),
@@ -524,8 +524,11 @@ public actor UsageLimitsContainer {
 
     /// Decides what to say about the current usage, and claims it before anybody says it.
     ///
-    /// Returns only the edges not previously delivered, so the caller can post every event it
-    /// receives without deduplicating anything itself. The claim happens here, before the
+    /// Returns only the edges not previously delivered, then the standing findings (an expired
+    /// sign-in, available reset credits) that are new or reworded since the last call, so the
+    /// caller can post every event it receives without deduplicating anything itself. Each
+    /// event's key is the notification identifier: a reworded standing finding replaces the one
+    /// posted before under the same key. The claim happens here, before the
     /// caller posts: a file write cannot commit atomically with a notification being scheduled,
     /// and losing one alert in that window beats repeating an alert on every sync — which is
     /// what makes people switch notifications off.
@@ -554,7 +557,7 @@ public actor UsageLimitsContainer {
         let settings = await settingsStore.settings()
         return try await ledger.evaluateAndClaim(
             accounts: accounts, settings: settings.notifications,
-            percentDisplay: settings.percentDisplay, at: now(), texts: texts)
+            percentDisplay: settings.percentDisplay, texts: texts)
     }
 
     /// Adds an account or reconnects one. Whether it is new is decided inside the repository's

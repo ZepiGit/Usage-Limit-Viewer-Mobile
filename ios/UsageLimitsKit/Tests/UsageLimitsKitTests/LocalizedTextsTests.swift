@@ -481,11 +481,11 @@ final class LocalizedTextsTests: XCTestCase {
             .appendingPathComponent("texts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let ledger = NotificationLedger(directory: directory)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
 
         let claimed = try await ledger.evaluateAndClaim(
             accounts: [summary(remaining: 15)], settings: NotificationSettings(),
-            percentDisplay: .left, at: now, texts: GermanTestNotificationTexts())
+            percentDisplay: .left, texts: GermanTestNotificationTexts())
 
         XCTAssertEqual(claimed.map(\.line), ["Account acct · 5\u{2011}Std.-Limit: weniger als 20 % übrig"])
     }
@@ -495,11 +495,11 @@ final class LocalizedTextsTests: XCTestCase {
             .appendingPathComponent("texts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let ledger = NotificationLedger(directory: directory)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
 
         let claimed = try await ledger.evaluateAndClaim(
             accounts: [summary(remaining: 15)], settings: NotificationSettings(),
-            percentDisplay: .left, at: now)
+            percentDisplay: .left)
 
         XCTAssertEqual(claimed.map(\.line), ["Account acct · 5h limit: less than 20% remaining"])
     }

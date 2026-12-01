@@ -14,10 +14,14 @@ final class NotificationEvaluatorTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_757_000_000)
     private let settings = NotificationSettings()
 
-    /// The publisher, reduced to the two things that decide what a user sees.
+    /// The ledger's own step, without its file: the evaluator, then `NotificationLedger.advance`
+    /// on an in-memory copy of what the ledger stores.
+    ///
+    /// A hand-written copy of the ledger here once appended every standing finding while the
+    /// real ledger dropped them all, so these tests passed while iOS never posted an expired
+    /// sign-in. Returning what `advance` returns keeps the two from drifting apart again.
     private final class Publisher {
-        private var consumed = Set<String>()
-        private var states: [String: NotificationEvaluator.AccountState] = [:]
+        private var memory = NotificationLedger.Stored()
 
         func sync(
             _ accounts: [AccountSummary],
@@ -26,16 +30,14 @@ final class NotificationEvaluatorTests: XCTestCase {
             percentDisplay: PercentDisplay = .left
         ) -> [String] {
             let outcome = NotificationEvaluator.evaluate(
-                accounts: accounts, settings: settings, states: states, now: now,
-                percentDisplay: percentDisplay)
-            states = Dictionary(uniqueKeysWithValues: outcome.states.map { ($0.accountId, $0) })
-            // Claim before posting, as the real publisher does.
-            let fresh = outcome.events.filter { consumed.insert($0.key).inserted }
-            return fresh.map(\.line).filter { !$0.isEmpty } + outcome.standingFindings
+                accounts: accounts, settings: settings,
+                states: Dictionary(uniqueKeysWithValues: memory.states.map { ($0.accountId, $0) }),
+                now: now, percentDisplay: percentDisplay)
+            return NotificationLedger.advance(&memory, with: outcome, at: now).map(\.line)
         }
 
         func state(_ accountId: String) -> NotificationEvaluator.AccountState? {
-            states[accountId]
+            memory.states.first { $0.accountId == accountId }
         }
     }
 
@@ -416,11 +418,12 @@ final class NotificationEvaluatorTests: XCTestCase {
                 "Account acct · a reset credit expires in 1h",
                 "Account acct · 1 reset credit available",
             ])
+        // The deadline was said, and the same one credit is still available: nothing new.
         XCTAssertEqual(
             publisher.sync(
                 [account(remaining: 80, fetchedAt: now.addingTimeInterval(1), credits: [credit])],
                 settings, now),
-            ["Account acct · 1 reset credit available"])
+            [])
     }
 
     func testACreditEnteringTheWindowLaterIsAnnounced() {

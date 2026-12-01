@@ -38,14 +38,19 @@ enum NotificationScheduler {
     ///
     /// Each request carries the event's own key as its identifier. Re-posting the same key
     /// replaces rather than stacks, so even a bug upstream cannot produce two copies of one
-    /// alert sitting in Notification Centre.
+    /// alert sitting in Notification Centre. A standing finding keeps its key while it holds
+    /// (one per account and finding), so when the ledger hands it back reworded — three reset
+    /// credits instead of two — the new sentence replaces the old one.
     static func post(_ events: [NotificationEvaluator.Event]) async {
         let centre = UNUserNotificationCenter.current()
         for event in events {
             let content = UNMutableNotificationContent()
             content.title = "Usage Limits"
             content.body = event.line
-            content.sound = .default
+            // A standing finding restates a condition, so it arrives without sound; an edge,
+            // something that just changed, keeps it. One notification per event, so this is
+            // Android's rule (silent unless the post carries an alert) applied per post.
+            content.sound = event.isStanding ? nil : .default
             content.categoryIdentifier = categoryIdentifier
             // Opens the account rather than the app's last tab: the alert names one account, so
             // the tap should land on it.

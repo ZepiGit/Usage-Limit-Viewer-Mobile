@@ -26,17 +26,52 @@ public actor NotificationLedger {
     /// back out of the key: keys are built by joining fields with `|`, and an account id is a
     /// provider-supplied string, so recovering the id by matching a prefix is a decision about
     /// somebody else's identifier format. Recording the id is one field and cannot be wrong.
-    private struct Delivery: Codable, Sendable {
+    struct Delivery: Codable, Sendable {
         let accountId: String
         let at: Date
     }
 
-    private struct Stored: Codable, Sendable {
+    /// A standing finding as it was last posted, kept so the next sync can tell whether it
+    /// changed. The account id is stored for `forget(accountID:)`, as on `Delivery`.
+    struct Standing: Codable, Sendable, Equatable {
+        let accountId: String
+        let line: String
+    }
+
+    /// Everything the ledger remembers. Internal rather than private so the evaluator tests can
+    /// run `advance` on a value of it: the ledger's own rule, without the file.
+    struct Stored: Codable, Sendable {
         var states: [NotificationEvaluator.AccountState]
         var delivered: [String: Delivery]
+        /// The standing findings still true at the last evaluation, by `Event.key`.
+        var standing: [String: Standing]
+
+        init(
+            states: [NotificationEvaluator.AccountState] = [],
+            delivered: [String: Delivery] = [:],
+            standing: [String: Standing] = [:]
+        ) {
+            self.states = states
+            self.delivered = delivered
+            self.standing = standing
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case states, delivered, standing
+        }
+
+        /// Lenient on `standing`: a ledger written before it existed must keep its states and
+        /// delivered keys, or every threshold would be announced again after the upgrade.
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            states = try c.decode([NotificationEvaluator.AccountState].self, forKey: .states)
+            delivered = try c.decode([String: Delivery].self, forKey: .delivered)
+            standing = try c.decodeIfPresent([String: Standing].self, forKey: .standing) ?? [:]
+        }
     }
 
     private let fileURL: URL
+    private let now: @Sendable () -> Date
     private var loaded: Stored?
     private var stored: Stored {
         get {
@@ -52,8 +87,15 @@ public actor NotificationLedger {
 
     /// No I/O here, for the reason given on `AccountRepository.init`: this is constructed on the
     /// launch path, and an actor initialiser runs inline on the thread that built it.
-    public init(directory: URL, fileName: String = "notifications.json") {
+    ///
+    /// `now` is read inside `evaluateAndClaim`, never by its caller; see there for why.
+    public init(
+        directory: URL,
+        fileName: String = "notifications.json",
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.fileURL = directory.appendingPathComponent(fileName)
+        self.now = now
     }
 
     // MARK: - Evaluator state
@@ -107,31 +149,68 @@ public actor NotificationLedger {
     /// runs on this actor without suspending, no other evaluation can interleave between the
     /// state read and the write.
     ///
-    /// Only the claimed events with something to say come back, which is all a caller posts.
+    /// The evaluation time is read here, inside that same step, not handed in. A caller that
+    /// read the clock before awaiting the actor could arrive after a newer snapshot had been
+    /// recorded, with a time earlier than that snapshot's stamp: the replay guard then took
+    /// the stamp for one written while the clock ran ahead, ignored it, and evaluated the
+    /// older snapshot, announcing a dip the newer reading had already ended. Read here, the
+    /// time is never earlier than any stamp this ledger has recorded from the same clock.
+    ///
+    /// What comes back is all a caller posts: the claimed events with something to say, then
+    /// the standing findings that `advance` lets through.
     public func evaluateAndClaim(
         accounts: [AccountSummary],
         settings: NotificationSettings,
         percentDisplay: PercentDisplay,
-        at time: Date,
         texts: any NotificationTexts = EnglishNotificationTexts()
     ) throws -> [NotificationEvaluator.Event] {
+        let time = now()
         let outcome = NotificationEvaluator.evaluate(
             accounts: accounts, settings: settings, states: states(), now: time,
             percentDisplay: percentDisplay, texts: texts)
 
         var candidate = stored
-        candidate.states = outcome.states
-        var claimed: [NotificationEvaluator.Event] = []
-        for event in outcome.events where candidate.delivered[event.key] == nil {
-            candidate.delivered[event.key] = Delivery(accountId: event.accountId, at: time)
-            claimed.append(event)
-        }
-        let cutoff = time.addingTimeInterval(-Self.retention)
-        candidate.delivered = candidate.delivered.filter { $0.value.at >= cutoff }
+        let posts = Self.advance(&candidate, with: outcome, at: time)
 
         try write(candidate)
         stored = candidate
-        return claimed.filter { !$0.line.isEmpty }
+        return posts
+    }
+
+    /// One evaluation applied to `memory`, returning what the caller posts.
+    ///
+    /// Edges are claimed once by key. A standing finding ("needs to be reconnected", "2 reset
+    /// credits available") is posted when its key first appears and again when its sentence
+    /// changes, and not while it stays the same, so a notification the user dismissed does not
+    /// come back unchanged on every sync. A key the evaluation no longer states is forgotten:
+    /// the condition cleared, and if it returns it is news again. Same rule as Android's
+    /// `NotificationPublisher.shouldPost`, per finding instead of per set.
+    ///
+    /// iOS dropped the standing findings here, so an expired sign-in and available reset
+    /// credits were never posted at all.
+    static func advance(
+        _ memory: inout Stored,
+        with outcome: NotificationEvaluator.Outcome,
+        at time: Date
+    ) -> [NotificationEvaluator.Event] {
+        memory.states = outcome.states
+        var claimed: [NotificationEvaluator.Event] = []
+        for event in outcome.events where memory.delivered[event.key] == nil {
+            memory.delivered[event.key] = Delivery(accountId: event.accountId, at: time)
+            claimed.append(event)
+        }
+        let cutoff = time.addingTimeInterval(-retention)
+        memory.delivered = memory.delivered.filter { $0.value.at >= cutoff }
+
+        var standing: [String: Standing] = [:]
+        var changed: [NotificationEvaluator.Event] = []
+        for finding in outcome.standing where standing[finding.key] == nil {
+            standing[finding.key] = Standing(accountId: finding.accountId, line: finding.line)
+            if memory.standing[finding.key]?.line != finding.line { changed.append(finding) }
+        }
+        memory.standing = standing
+
+        return claimed.filter { !$0.line.isEmpty } + changed
     }
 
     public func hasDelivered(_ key: String) -> Bool {
@@ -147,6 +226,7 @@ public actor NotificationLedger {
     public func forget(accountID: String) throws {
         stored.states.removeAll { $0.accountId == accountID }
         stored.delivered = stored.delivered.filter { $0.value.accountId != accountID }
+        stored.standing = stored.standing.filter { $0.value.accountId != accountID }
         try persist()
     }
 
@@ -167,7 +247,7 @@ public actor NotificationLedger {
     }
 
     private static func load(from url: URL) -> Stored {
-        let empty = Stored(states: [], delivered: [:])
+        let empty = Stored()
         guard let data = try? Data(contentsOf: url) else { return empty }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
