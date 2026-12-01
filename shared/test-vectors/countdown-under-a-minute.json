@@ -1,0 +1,13 @@
+{
+  "description": "The relative countdown near its end, in English texts. remainingMs is the reset instant minus now, in milliseconds. Any remaining time above zero and under one minute (60000 ms), a fraction of a second included, reads \"<1m\": the reset still lies ahead, so it never reads \"now\", and it never rounds up to a whole minute. Zero and a negative remaining time read \"now\". From one minute on, whole minutes are counted down (floored), so 60000 ms reads \"1m\". Values are hand-written.",
+  "vectors": [
+    {"name":"half a second past the reset","remainingMs":-500,"expected":"now"},
+    {"name":"exactly at the reset","remainingMs":0,"expected":"now"},
+    {"name":"one millisecond ahead","remainingMs":1,"expected":"<1m"},
+    {"name":"under a second ahead","remainingMs":900,"expected":"<1m"},
+    {"name":"one millisecond short of a second","remainingMs":999,"expected":"<1m"},
+    {"name":"exactly one second ahead","remainingMs":1000,"expected":"<1m"},
+    {"name":"one millisecond short of a minute","remainingMs":59999,"expected":"<1m"},
+    {"name":"exactly one minute ahead","remainingMs":60000,"expected":"1m"}
+  ]
+}
