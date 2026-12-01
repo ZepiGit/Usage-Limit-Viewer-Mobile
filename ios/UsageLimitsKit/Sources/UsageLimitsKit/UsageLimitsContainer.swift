@@ -679,12 +679,18 @@ public actor UsageLimitsContainer {
     /// An empty list is published only once the checked read confirms the register is empty.
     /// The plain read answers an unreadable register with an empty list too, and publishing
     /// that would replace every tile with "No accounts yet" while the accounts still exist; the
-    /// last good snapshot stays until the register reads again.
-    private func publishCurrent(_ usage: [AccountUsage]) async {
-        if usage.isEmpty {
-            do { _ = try await repository.checkedUsage() } catch { return }
+    /// last good snapshot stays until the register reads again. The checked read's own list is
+    /// what gets published, because the register can become readable between the two reads.
+    ///
+    /// Internal rather than private so a test can hand it the empty list an earlier failed read
+    /// produced, which is the only way to place the recovery between the two reads.
+    func publishCurrent(_ usage: [AccountUsage]) async {
+        var current = usage
+        if current.isEmpty {
+            guard let checked = try? await repository.checkedUsage() else { return }
+            current = checked
         }
-        publish(usage, credits: await creditRepository.entries(), settings: await settingsStore.settings())
+        publish(current, credits: await creditRepository.entries(), settings: await settingsStore.settings())
     }
 
     /// Publishes the register order; widget scopes select from it at their entry date.

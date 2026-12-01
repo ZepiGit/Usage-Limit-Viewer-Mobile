@@ -260,6 +260,28 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
     }
 
+    func testARegisterThatRecoversBeforeTheCheckedReadPublishesItsAccounts() async throws {
+        // The plain read failed and answered no accounts; the register became readable before
+        // the publish checked it. Publishing the earlier empty list showed "No accounts yet" at
+        // the moment the accounts could be read again.
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        let registerFile = directory.appendingPathComponent(AccountRepository.fileName)
+        let register = try Data(contentsOf: registerFile)
+
+        try Data("not json".utf8).write(to: registerFile)
+        let duringFault = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        let readDuringFault = await duringFault.usage()
+        XCTAssertTrue(readDuringFault.isEmpty)
+        try register.write(to: registerFile)
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(GlanceSnapshotCodec.fileName))
+
+        await duringFault.publishCurrent(readDuringFault)
+
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
+    }
+
     func testARefreshOverARegisterThatReadsEmptyStillPublishesTheEmptySnapshot() async throws {
         let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
         try await subject.add(account())
