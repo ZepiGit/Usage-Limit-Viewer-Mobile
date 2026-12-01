@@ -162,6 +162,8 @@ enum DisplayText {
                 return request + " · " + stored(trailingStatus)
             }
             return request
+        case .joined(let sentence, let trailingStatus):
+            return stored(sentence) + " · " + stored(trailingStatus)
         case .noCredentials:
             return String(localized: "No credentials are stored for the account.")
         case .signInRefused(let reason):

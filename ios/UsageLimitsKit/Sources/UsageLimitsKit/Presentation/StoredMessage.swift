@@ -8,10 +8,11 @@ import Foundation
 /// stored sentence IS here and renders that case in the current language, which reads an old
 /// row in the new language and leaves the data untouched.
 ///
-/// Only whole sentences the kit itself produces are recognised, and anything else — a
-/// provider's own error text, a sentence from a later build, most joined status lines — is
-/// `nil`: the caller shows it exactly as stored. Associated values carry what the sentence
-/// interpolates (a window list, a diagnostic detail), which is data as well.
+/// Only whole sentences the kit itself produces are recognised, alone or leading a joined status
+/// line, and anything else — a provider's own error text, a sentence from a later build, a line
+/// led by a restricted list — is `nil`: the caller shows it exactly as stored. Associated values
+/// carry what the sentence interpolates (a window list, a diagnostic detail), which is data as
+/// well.
 ///
 /// The Android twin is `storedMessageText`, which matches the same sentences by regular
 /// expression. A test feeds every producer's real output through `classify`, so rewording a
@@ -30,6 +31,9 @@ public enum StoredMessage: Sendable, Equatable {
     case rateLimited(trailingStatus: String?)
     case rateLimitRequest
     case rateLimitRequestWithStatus(trailingStatus: String)
+    /// One of the kit's sentences with the status of the kept reading after it, as
+    /// `UsageSnapshot.statusMessage` joins them. Each part is read on its own.
+    case joined(sentence: String, trailingStatus: String)
     case noCredentials
 
     static let rateLimitedPauseMessage = "Rate limited. Automatic refresh is paused. Refresh manually to try now."
@@ -82,6 +86,7 @@ public enum StoredMessage: Sendable, Equatable {
         }
 
         if let throttle = classifyRateLimit(message) { return throttle }
+        if let joined = classifyJoined(message) { return joined }
 
         switch message {
         case rateLimitedRequestMessage: return .rateLimitRequest
@@ -165,6 +170,19 @@ public enum StoredMessage: Sendable, Equatable {
             }
         }
         return nil
+    }
+
+    // A failed or partial reading keeps its windows, and the snapshot joins its own sentence to
+    // their status: "Access denied for this account · Restricted: Weekly (Fable)". The kit's
+    // sentences hold no separator, so the first one ends at the first separator; the remainder
+    // is left whole, because window labels can contain it. A restricted list cannot lead: its
+    // labels could hold the separator too.
+    private static func classifyJoined(_ message: String) -> StoredMessage? {
+        guard let separator = message.range(of: " · ") else { return nil }
+        let sentence = String(message[..<separator.lowerBound])
+        guard let known = classify(sentence) else { return nil }
+        if case .restricted = known { return nil }
+        return .joined(sentence: sentence, trailingStatus: String(message[separator.upperBound...]))
     }
 
     // The snapshot puts the failure first. Leave the remainder intact: window labels can contain the separator.

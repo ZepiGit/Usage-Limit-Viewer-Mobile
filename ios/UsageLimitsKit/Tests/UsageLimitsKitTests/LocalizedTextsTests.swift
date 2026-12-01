@@ -651,10 +651,11 @@ final class LocalizedTextsTests: XCTestCase {
             "No usage could be read (HTTP 500)",
             "Der Anbieter hat gerade Probleme",
             "Something the provider said",
-            // Several messages joined into one status line cannot be split safely, because a
-            // window label may itself contain the separator.
+            // A restricted list cannot be split from what follows it, because a window label may
+            // itself contain the separator.
             "Restricted: Weekly (Fable) · Provider reports a block despite remaining quota",
-            "Some usage data could not be read · Restricted: Weekly (Fable)",
+            // A joined line is only the kit's own when its first part is.
+            "Something the provider said · Restricted: Weekly (Fable)",
         ] {
             XCTAssertNil(StoredMessage.classify(message), "\"\(message)\"")
         }
@@ -667,6 +668,31 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             StoredMessage.classify("Restricted: Code review · Limit reached"),
             .restricted(labels: "Code review · Limit reached"))
+    }
+
+    func testAFailureSentenceLeadingAKeptRestrictionIsReadOnItsOwn() {
+        // A failed read keeps the windows it had, so the status line joins the failure to the
+        // restriction it still shows. Matched as one string, the whole line stayed English.
+        let restricted = UsageWindow(
+            id: "fable", label: "Weekly (Fable)", category: .weekly, usedPercent: 100,
+            periodSeconds: 604_800, resetAt: nil, exhausted: true, scope: .model)
+        for failure in [ProviderError.forbidden, ProviderError.unauthorised, ProviderError.noData("HTTP 500")] {
+            let sentence = failure.errorDescription ?? ""
+            let line = UsageSnapshot(
+                accountID: "a", fetchedAt: now, status: .failed, windows: [restricted],
+                errorMessage: sentence).statusMessage ?? ""
+            XCTAssertEqual(
+                StoredMessage.classify(line),
+                .joined(sentence: sentence, trailingStatus: "Restricted: Weekly (Fable)"), line)
+            XCTAssertNotNil(StoredMessage.classify(sentence), sentence)
+        }
+        // A label holding the separator stays whole in the remainder.
+        XCTAssertEqual(
+            StoredMessage.classify("Access denied for this account · Restricted: Code review · Limit reached"),
+            .joined(sentence: "Access denied for this account", trailingStatus: "Restricted: Code review · Limit reached"))
+        XCTAssertEqual(
+            StoredMessage.classify("Some usage data could not be read · Restricted: Weekly (Fable)"),
+            .joined(sentence: "Some usage data could not be read", trailingStatus: "Restricted: Weekly (Fable)"))
     }
 
     func testThrottleNoticesClassifyForAccountAndCreditDisplays() {
