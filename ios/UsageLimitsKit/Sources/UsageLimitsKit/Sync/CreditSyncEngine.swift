@@ -28,7 +28,16 @@ public actor CreditSyncEngine {
 
     public func sync(automatic: Bool = false) async throws {
         while let running {
-            if automatic || !running.automatic { return try await running.task.value }
+            if automatic || !running.automatic {
+                do {
+                    return try await running.task.value
+                } catch is CancellationError where !Task.isCancelled {
+                    // The pass's owner was cancelled, not this caller: the background task ran
+                    // out of time while the app's own refresh waited on it. That refresh still
+                    // wants balances, so it runs a pass of its own, as a manual request does.
+                    continue
+                }
+            }
             // A manual request must get a pass that did not skip accounts on its behalf.
             _ = try? await running.task.value
             try Task.checkCancellation()
