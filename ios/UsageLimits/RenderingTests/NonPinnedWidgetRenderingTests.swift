@@ -216,13 +216,18 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
             statusIconsEnabled: false, pinnedAccountIDs: [])
         let pending = String(localized: "Reset · refresh pending")
 
-        let row = try XCTUnwrap(account.representative(at: now))
-        XCTAssertEqual(row.label, "Weekly")
-        let p = account.presentation(of: row, at: now, staleAfter: staleAfter, mode: .left)
-        let speech = WidgetRingSpeech.label(account: account, row: row, presentation: p, date: now, staleAfter: staleAfter)
+        // The row the one-window views take, chosen the way they choose it.
+        let focus = try XCTUnwrap(WidgetFocus(snapshot: snapshot, at: now))
+        let p = focus.account.presentation(of: focus.row, at: now, staleAfter: staleAfter, mode: .left)
+        XCTAssertEqual(p.token, "5", "the weekly headline, not the five-hour summary's 80")
+        let speech = WidgetRingSpeech.label(account: focus.account, row: focus.row, presentation: p,
+            date: now, staleAfter: staleAfter)
         XCTAssertTrue(speech.contains(PercentText.spoken(PercentText.figure(p), .left)), speech)
         XCTAssertFalse(speech.contains(pending), "a fresh reading must not ask for a refresh: \(speech)")
 
+        // Widgets attach the sign ("5%") in every language; the pattern still accepts a space.
+        let headlineFigure = #"(?<![\d.,])5\s*%"#
+        let summaryFigure = #"(?<![\d.,])80\s*%"#
         let entry = UsageEntry(date: now, snapshot: snapshot)
         for (name, view, size) in [
             ("small", AnyView(UsageWidgetSmallView(entry: entry)), CGSize(width: 158, height: 158)),
@@ -231,6 +236,10 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
         ] {
             let visible = try words(render(view, size: size)).map(\.text).joined(separator: " ")
             XCTAssertTrue(visible.contains("Codex"), "\(name) must render its account: \(visible)")
+            XCTAssertNotNil(visible.range(of: headlineFigure, options: .regularExpression),
+                "\(name) must show the weekly headline's 5%: \(visible)")
+            XCTAssertNil(visible.range(of: summaryFigure, options: .regularExpression),
+                "\(name) must not show the five-hour summary's 80%: \(visible)")
             // "refresh pending" / "Aktualisierung steht aus", matched on a word OCR keeps whole.
             for word in ["refresh", "Aktualisierung"] {
                 XCTAssertFalse(visible.localizedCaseInsensitiveContains(word),
