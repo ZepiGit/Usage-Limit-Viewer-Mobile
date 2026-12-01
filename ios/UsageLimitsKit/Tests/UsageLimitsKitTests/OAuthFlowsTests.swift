@@ -137,7 +137,7 @@ final class OAuthFlowsTests: XCTestCase {
     func testTheCodeIsReturnedWhenTheStateMatches() throws {
         let url = URL(string: "com.usagelimits://callback?code=abc123&state=xyz")!
 
-        XCTAssertEqual(try OAuthFlows.code(from: url, expectedState: "xyz"), "abc123")
+        XCTAssertEqual(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity), "abc123")
     }
 
     func testAStateWithAnAppendedSuffixStillAnswersTheRequest() throws {
@@ -145,11 +145,13 @@ final class OAuthFlowsTests: XCTestCase {
         // Codex CLI tolerates. The random part is still required in full.
         let url = URL(string: "com.usagelimits://callback?code=abc123&state=xyz.onboarding_entrypoint=life_sciences")!
 
-        XCTAssertEqual(try OAuthFlows.code(from: url, expectedState: "xyz"), "abc123")
+        XCTAssertEqual(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .codex), "abc123")
         XCTAssertThrowsError(try OAuthFlows.code(
-            from: URL(string: "com.usagelimits://callback?code=abc123&state=xy.z")!, expectedState: "xyz"))
+            from: URL(string: "com.usagelimits://callback?code=abc123&state=xy.z")!, expectedState: "xyz",
+            provider: .codex))
         XCTAssertThrowsError(try OAuthFlows.code(
-            from: URL(string: "com.usagelimits://callback?code=abc123&state=xyzz")!, expectedState: "xyz"))
+            from: URL(string: "com.usagelimits://callback?code=abc123&state=xyzz")!, expectedState: "xyz",
+            provider: .codex))
     }
 
     /// Anthropic sometimes hands the code back as `code#state` in one parameter. The token
@@ -157,19 +159,19 @@ final class OAuthFlowsTests: XCTestCase {
     /// is a state like any other: it has to be the one this attempt issued.
     func testACodeWithAnEmbeddedStateIsSplitAndEveryReturnedStateIsChecked() throws {
         let combined = URL(string: "com.usagelimits://callback?code=abc123%23xyz&state=xyz")!
-        XCTAssertEqual(try OAuthFlows.code(from: combined, expectedState: "xyz"), "abc123")
+        XCTAssertEqual(try OAuthFlows.code(from: combined, expectedState: "xyz", provider: .claude), "abc123")
 
         // Without a `state` parameter the fragment alone is the state.
         let fragmentOnly = URL(string: "com.usagelimits://callback?code=abc123%23xyz")!
-        XCTAssertEqual(try OAuthFlows.code(from: fragmentOnly, expectedState: "xyz"), "abc123")
+        XCTAssertEqual(try OAuthFlows.code(from: fragmentOnly, expectedState: "xyz", provider: .claude), "abc123")
 
         // An empty fragment is no state at all.
         let emptyFragment = URL(string: "com.usagelimits://callback?code=abc123%23&state=xyz")!
-        XCTAssertEqual(try OAuthFlows.code(from: emptyFragment, expectedState: "xyz"), "abc123")
+        XCTAssertEqual(try OAuthFlows.code(from: emptyFragment, expectedState: "xyz", provider: .claude), "abc123")
 
         // A fragment that names any other state fails the check, whatever the parameter says.
         let foreign = URL(string: "com.usagelimits://callback?code=abc123%23other&state=xyz")!
-        XCTAssertThrowsError(try OAuthFlows.code(from: foreign, expectedState: "xyz")) { error in
+        XCTAssertThrowsError(try OAuthFlows.code(from: foreign, expectedState: "xyz", provider: .claude)) { error in
             XCTAssertEqual(error as? OAuthCallbackError, .stateMismatch)
         }
     }
@@ -179,7 +181,7 @@ final class OAuthFlowsTests: XCTestCase {
         // authorisation code belonging to somebody else's session.
         let url = URL(string: "com.usagelimits://callback?code=abc123&state=attacker")!
 
-        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz")) { error in
+        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity)) { error in
             XCTAssertEqual(error as? OAuthCallbackError, .stateMismatch)
         }
     }
@@ -187,14 +189,14 @@ final class OAuthFlowsTests: XCTestCase {
     func testAMissingStateIsRejectedRatherThanAccepted() {
         let url = URL(string: "com.usagelimits://callback?code=abc123")!
 
-        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz"))
+        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity))
     }
 
     func testAProviderErrorIsSurfacedRatherThanReadAsAMissingCode() {
         let url = URL(string:
             "com.usagelimits://callback?error=access_denied&error_description=User+said+no&state=xyz")!
 
-        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz")) { error in
+        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity)) { error in
             guard case .providerError(let code, _)? = error as? OAuthCallbackError else {
                 return XCTFail("expected a provider error, got \(error)")
             }
@@ -205,7 +207,7 @@ final class OAuthFlowsTests: XCTestCase {
     func testARedirectWithNeitherCodeNorErrorIsRejected() {
         let url = URL(string: "com.usagelimits://callback?state=xyz")!
 
-        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz")) { error in
+        XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity)) { error in
             XCTAssertEqual(error as? OAuthCallbackError, .missingCode)
         }
     }

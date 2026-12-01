@@ -1,0 +1,22 @@
+{
+  "description": "Which loopback callback answers a pending browser sign-in, per provider. The query is the callback's query string as the browser sends it; {state} stands for the state the attempt issued. code is the authorisation code exchanged, or null when the callback is not an answer and the sign-in keeps waiting. Rule: only Claude splits its code at the first '#' and treats a non-blank remainder as a second state; every other provider's code is exchanged whole, '#' included. At least one state must arrive, and every state that arrives must equal the issued one exactly, except that Codex also accepts the issued state followed by '.' and any suffix.",
+  "cases": [
+    {"name": "claude: state as the parameter", "provider": "claude", "query": "code=abc&state={state}", "code": "abc"},
+    {"name": "claude: state only inside the code", "provider": "claude", "query": "code=abc%23{state}", "code": "abc"},
+    {"name": "claude: state in both channels", "provider": "claude", "query": "code=abc%23{state}&state={state}", "code": "abc"},
+    {"name": "claude: an empty embedded state is no state", "provider": "claude", "query": "code=abc%23&state={state}", "code": "abc"},
+    {"name": "claude: a foreign embedded state", "provider": "claude", "query": "code=abc%23other&state={state}", "code": null},
+    {"name": "claude: a suffix on the parameter", "provider": "claude", "query": "code=abc&state={state}.onboarding_entrypoint=life_sciences", "code": null},
+    {"name": "claude: a suffix on the embedded state", "provider": "claude", "query": "code=abc%23{state}.onboarding_entrypoint=life_sciences", "code": null},
+    {"name": "claude: no state", "provider": "claude", "query": "code=abc", "code": null},
+    {"name": "codex: a code containing # stays whole", "provider": "codex", "query": "code=abc%23def&state={state}", "code": "abc#def"},
+    {"name": "codex: a suffix on the parameter", "provider": "codex", "query": "code=abc&state={state}.onboarding_entrypoint=life_sciences", "code": "abc"},
+    {"name": "codex: a state inside the code is no state", "provider": "codex", "query": "code=abc%23{state}", "code": null},
+    {"name": "codex: a foreign state", "provider": "codex", "query": "code=abc&state=other", "code": null},
+    {"name": "antigravity: a code containing # stays whole", "provider": "antigravity", "query": "code=abc%23def&state={state}", "code": "abc#def"},
+    {"name": "antigravity: a suffix on the parameter", "provider": "antigravity", "query": "code=abc&state={state}.onboarding_entrypoint=life_sciences", "code": null},
+    {"name": "antigravity: a state inside the code is no state", "provider": "antigravity", "query": "code=abc%23{state}", "code": null},
+    {"name": "devin: a code containing # stays whole", "provider": "devin", "query": "code=abc%23def&state={state}", "code": "abc#def"},
+    {"name": "devin: a suffix on the parameter", "provider": "devin", "query": "code=abc&state={state}.onboarding_entrypoint=life_sciences", "code": null}
+  ]
+}

@@ -727,7 +727,7 @@ final class LocalizedTextsTests: XCTestCase {
     private func redirectOutcome(_ target: String) -> LoopbackRedirect.Outcome {
         LoopbackRedirect.interpret(
             request: "GET \(target) HTTP/1.1\r\nHost: 127.0.0.1:54545\r\n\r\n",
-            expectedPath: "/callback", expectedState: "s")
+            expectedPath: "/callback", expectedState: "s", provider: .claude)
     }
 
     func testTheSignInSentencesAreRecognisedFromTheirRealProducers() {

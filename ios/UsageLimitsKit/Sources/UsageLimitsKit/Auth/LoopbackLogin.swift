@@ -33,7 +33,7 @@ public struct LoopbackChallenge: Sendable {
     /// listener applies, through the same function: constant time, and before anything else in
     /// the URL is read.
     public func code(fromCallback url: URL) throws -> String {
-        try OAuthFlows.code(from: url, expectedState: state)
+        try OAuthFlows.code(from: url, expectedState: state, provider: provider)
     }
 
     init(

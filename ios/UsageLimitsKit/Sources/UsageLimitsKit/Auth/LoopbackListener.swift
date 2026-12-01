@@ -44,6 +44,7 @@ public actor LoopbackListener {
     private let port: UInt16
     private let path: String
     private let state: String
+    private let provider: ProviderID
     private let timeout: TimeInterval
     private let pageTexts: any LoopbackPageTexts
 
@@ -60,20 +61,22 @@ public actor LoopbackListener {
         pageTexts: any LoopbackPageTexts = EnglishLoopbackPageTexts()
     ) {
         self.init(
-            port: challenge.port, path: challenge.path, state: challenge.state, timeout: timeout,
-            pageTexts: pageTexts)
+            port: challenge.port, path: challenge.path, state: challenge.state,
+            provider: challenge.provider, timeout: timeout, pageTexts: pageTexts)
     }
 
     public init(
         port: UInt16,
         path: String,
         state: String,
+        provider: ProviderID,
         timeout: TimeInterval = 300,
         pageTexts: any LoopbackPageTexts = EnglishLoopbackPageTexts()
     ) {
         self.port = port
         self.path = path
         self.state = state
+        self.provider = provider
         self.timeout = timeout
         self.pageTexts = pageTexts
     }
@@ -163,7 +166,7 @@ public actor LoopbackListener {
                 Self.read(connection) { request in
                     let outcome = LoopbackRedirect.interpret(
                         request: request, expectedPath: self.path, expectedState: self.state,
-                        expectedPort: self.port)
+                        provider: self.provider, expectedPort: self.port)
 
                     // Every outcome is worded by the same function, so no sentence is built
                     // here that the injected texts could miss.
