@@ -43,7 +43,8 @@ public actor NotificationLedger {
     struct Stored: Codable, Sendable {
         var states: [NotificationEvaluator.AccountState]
         var delivered: [String: Delivery]
-        /// The standing findings still true at the last evaluation, by `Event.key`.
+        /// The standing findings the system accepted and still true at the last evaluation, by
+        /// `Event.key`.
         var standing: [String: Standing]
 
         init(
@@ -157,7 +158,8 @@ public actor NotificationLedger {
     /// time is never earlier than any stamp this ledger has recorded from the same clock.
     ///
     /// What comes back is all a caller posts: the claimed events with something to say, then
-    /// the standing findings that `advance` lets through.
+    /// the standing findings that `advance` lets through. Those count as shown only once the
+    /// caller hands the accepted ones to `confirm(_:)`.
     public func evaluateAndClaim(
         accounts: [AccountSummary],
         settings: NotificationSettings,
@@ -186,6 +188,10 @@ public actor NotificationLedger {
     /// the condition cleared, and if it returns it is news again. Same rule as Android's
     /// `NotificationPublisher.shouldPost`, per finding instead of per set.
     ///
+    /// Edges are claimed here, before the post. A new or reworded standing finding is not
+    /// recorded here: it counts as shown once `record(_:in:)` has it from a post the system
+    /// accepted, so a refused one is offered again.
+    ///
     /// iOS dropped the standing findings here, so an expired sign-in and available reset
     /// credits were never posted at all.
     static func advance(
@@ -202,29 +208,39 @@ public actor NotificationLedger {
         let cutoff = time.addingTimeInterval(-retention)
         memory.delivered = memory.delivered.filter { $0.value.at >= cutoff }
 
-        var standing: [String: Standing] = [:]
+        var shown: [String: Standing] = [:]
+        var seen = Set<String>()
         var changed: [NotificationEvaluator.Event] = []
-        for finding in outcome.standing where standing[finding.key] == nil {
-            standing[finding.key] = Standing(accountId: finding.accountId, line: finding.line)
-            if memory.standing[finding.key]?.line != finding.line { changed.append(finding) }
+        for finding in outcome.standing where seen.insert(finding.key).inserted {
+            if let posted = memory.standing[finding.key], posted.line == finding.line {
+                shown[finding.key] = posted
+            } else {
+                changed.append(finding)
+            }
         }
-        memory.standing = standing
+        memory.standing = shown
 
         return claimed.filter { !$0.line.isEmpty } + changed
     }
 
-    /// Forgets that these standing findings were posted, so the next evaluation offers them again.
-    ///
-    /// For the ones the system refused, for instance while notifications are off: remembered as
-    /// said, an unchanged one was never shown once they were back on. Only the sentence posted is
-    /// withdrawn, never a newer one under the same key. Edges are not touched: a claimed edge
-    /// stays claimed whatever became of its post.
-    public func withdraw(_ refused: [NotificationEvaluator.Event]) throws {
-        var candidate = stored
-        for event in refused where event.isStanding && candidate.standing[event.key]?.line == event.line {
-            candidate.standing[event.key] = nil
+    /// Records the standing findings among `accepted` as shown. Edges are ignored: they were
+    /// claimed before the post.
+    static func record(_ accepted: [NotificationEvaluator.Event], in memory: inout Stored) {
+        for event in accepted where event.isStanding {
+            memory.standing[event.key] = Standing(accountId: event.accountId, line: event.line)
         }
-        guard candidate.standing.count != stored.standing.count else { return }
+    }
+
+    /// Records the standing findings the system accepted, so an unchanged one is not posted again.
+    ///
+    /// After the post rather than before it, unlike an edge. Recorded first and erased again when
+    /// the system refused it (notifications off), a failed second write left it recorded: the
+    /// notice had never been shown, and the next sync skipped it as unchanged. A failed write
+    /// here costs one repeat of a notice under its own identifier, which replaces it silently.
+    public func confirm(_ accepted: [NotificationEvaluator.Event]) throws {
+        guard accepted.contains(where: \.isStanding) else { return }
+        var candidate = stored
+        Self.record(accepted, in: &candidate)
         try write(candidate)
         stored = candidate
     }

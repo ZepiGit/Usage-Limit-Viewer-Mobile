@@ -15,7 +15,7 @@ final class NotificationEvaluatorTests: XCTestCase {
     private let settings = NotificationSettings()
 
     /// The ledger's own step, without its file: the evaluator, then `NotificationLedger.advance`
-    /// on an in-memory copy of what the ledger stores.
+    /// on an in-memory copy of what the ledger stores, then `record` of every post.
     ///
     /// A hand-written copy of the ledger here once appended every standing finding while the
     /// real ledger dropped them all, so these tests passed while iOS never posted an expired
@@ -33,7 +33,10 @@ final class NotificationEvaluatorTests: XCTestCase {
                 accounts: accounts, settings: settings,
                 states: Dictionary(uniqueKeysWithValues: memory.states.map { ($0.accountId, $0) }),
                 now: now, percentDisplay: percentDisplay)
-            return NotificationLedger.advance(&memory, with: outcome, at: now).map(\.line)
+            let posts = NotificationLedger.advance(&memory, with: outcome, at: now)
+            // Every post is accepted, as on a device with notifications on.
+            NotificationLedger.record(posts, in: &memory)
+            return posts.map(\.line)
         }
 
         func state(_ accountId: String) -> NotificationEvaluator.AccountState? {

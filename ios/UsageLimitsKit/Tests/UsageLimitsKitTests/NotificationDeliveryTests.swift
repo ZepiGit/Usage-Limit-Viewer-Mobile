@@ -194,6 +194,35 @@ final class NotificationDeliveryTests: XCTestCase {
         }
     }
 
+    /// Notifications off and, from the post on, a ledger that cannot be written; then both recover.
+    ///
+    /// The notice was recorded as shown before the post and erased again when the system
+    /// refused it. With that second write failing it stayed recorded, and once notifications and
+    /// storage were back the unchanged notice was skipped although it had never been shown.
+    func testANoticeRefusedWhileTheLedgerCannotBeWrittenIsStillOfferedOnceBothRecover() async throws {
+        let (subject, _) = try await world(credits: 2)
+        let shade = Shade()
+        let ledgerFile = directory.appendingPathComponent("notifications.json")
+
+        try await subject.deliverNotifications { events in
+            // A directory where the file goes makes every later write of it fail.
+            try? FileManager.default.removeItem(at: ledgerFile)
+            try? FileManager.default.createDirectory(at: ledgerFile, withIntermediateDirectories: false)
+            return events
+        }
+
+        try FileManager.default.removeItem(at: ledgerFile)
+        try await subject.deliverNotifications { events in
+            await shade.post(events)
+            return []
+        }
+
+        let showing = await shade.showing("a|credits-available")
+        XCTAssertTrue(
+            showing?.hasSuffix("2 reset credits available") == true,
+            "Notification Center shows \(showing ?? "nothing")")
+    }
+
     /// Notifications off, then on again, with nothing about the account changed in between.
     func testANoticeRefusedWhileNotificationsAreOffIsOfferedOnceTheyAreBackOn() async throws {
         let (subject, _) = try await world(usedPercent: 95, credits: 2)

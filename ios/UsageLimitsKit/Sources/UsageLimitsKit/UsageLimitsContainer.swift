@@ -564,7 +564,7 @@ public actor UsageLimitsContainer {
     }
 
     /// The delivery in progress, so the next one claims only after it has posted.
-    private var delivery: Task<Void, Never>?
+    private var delivery: Task<Void, any Error>?
 
     /// Claims what is pending and hands it to `post`, one delivery at a time.
     ///
@@ -574,10 +574,9 @@ public actor UsageLimitsContainer {
     /// post then replaced it under the same identifier, while the ledger remembered "2" and so
     /// never corrected it.
     ///
-    /// `post` returns the events the system refused. A refused standing finding is withdrawn
-    /// from the ledger so the next delivery offers it again: with notifications off, it was
-    /// otherwise remembered as said and never shown once they were back on. A refused edge stays
-    /// claimed, as every claimed edge does.
+    /// `post` returns the events the system refused. Only the standing findings it accepted are
+    /// recorded as shown, so a refused one (notifications off) is offered again once they are
+    /// back on. A refused edge stays claimed, as every claimed edge does.
     ///
     /// Cancelling the caller cancels its delivery: a background refresh the system has told to
     /// stop claims nothing and reports the cancellation. A batch already claimed is still posted,
@@ -588,13 +587,13 @@ public actor UsageLimitsContainer {
     ) async throws {
         let previous = delivery
         let step = Task {
-            await previous?.value
+            _ = await previous?.result
             try Task.checkCancellation()
             let pending = try await pendingNotifications(texts: texts)
             let refused = await post(pending)
-            try? await ledger.withdraw(refused)
+            try? await ledger.confirm(pending.filter { !refused.contains($0) })
         }
-        delivery = Task { _ = await step.result }
+        delivery = step
         try await withTaskCancellationHandler {
             try await step.value
         } onCancel: {

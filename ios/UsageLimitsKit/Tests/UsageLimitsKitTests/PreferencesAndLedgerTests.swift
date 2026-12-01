@@ -646,11 +646,14 @@ final class PreferencesAndLedgerTests: XCTestCase {
                 resetCreditCount: credits, applicableResetCreditCount: credits))
     }
 
+    /// One delivery the system accepts in full: claim, post, confirm.
     private func posted(
         _ ledger: NotificationLedger, _ account: AccountSummary
     ) async throws -> [NotificationEvaluator.Event] {
-        try await ledger.evaluateAndClaim(
+        let posts = try await ledger.evaluateAndClaim(
             accounts: [account], settings: NotificationSettings(), percentDisplay: .left)
+        try await ledger.confirm(posts)
+        return posts
     }
 
     /// The ledger returned only claimed edges, so "needs to be reconnected" was built and then
