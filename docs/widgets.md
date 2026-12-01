@@ -35,11 +35,11 @@ Account cards with a bar and reset time per limit.
 
 ### Usage Summary
 
-One leading account with its limits and next reset (Android).
+One leading account with its limits and next reset (Android). It is one row tall and resizes only sideways. Android 12 and later place it at 4×1 where the launcher supports target sizes; otherwise the launcher sizes it from a 180 dp minimum width, so its width in cells depends on the grid. The two-row frames are renders, not heights a launcher offers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/widgets/usage-summary-dark.png">
-  <img src="images/widgets/usage-summary-light.png" width="880" alt="Usage Summary widget in 4×2, 4×1 and 2×2.">
+  <img src="images/widgets/usage-summary-light.png" width="880" alt="Usage Summary widget rendered in 4×2, 4×1 and 2×2 frames; on a home screen it is one cell tall.">
 </picture>
 
 ### Credits

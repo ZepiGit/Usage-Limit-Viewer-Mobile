@@ -1,37 +1,9 @@
-// Shared widget selection, formatting, and deep links.
+// Shared widget formatting, ring speech, and deep links.
 
 import Foundation
 import SwiftUI
 import WidgetKit
 import UsageLimitsKit
-
-// MARK: - Snapshot lead
-
-/// Use the kit's leading account, summary rows and reset together so the reading
-/// and its reset always belong to the same account.
-struct WidgetFocus {
-    let account: GlanceAccount
-    /// The kit's summary for the lead: the five-hour row when it has one, else the longer.
-    let row: GlanceRow?
-
-    init?(snapshot: GlanceSnapshot) {
-        guard let account = snapshot.accounts.first else { return nil }
-        self.account = account
-        self.row = snapshot.widgetRow(for: account)
-    }
-}
-
-extension GlanceSnapshot {
-    /// The row a tile shows for one account: the kit's summary for the LEAD, and every other
-    /// account's own first row. Stated once — three views spelled it out separately, and the
-    /// precedence decides which number a user sees.
-    func widgetRow(for account: GlanceAccount) -> GlanceRow? {
-        if account.id == accounts.first?.id {
-            return summaryLineShort ?? summaryLineLong ?? account.rows.first
-        }
-        return account.rows.first
-    }
-}
 
 /// Builds every time string the tiles show. Everything here is *absolute*.
 ///
@@ -56,6 +28,13 @@ enum GlanceText {
     /// after the boundary, so this state is short-lived.
     static func resetLine(resetAt: Date?, now: Date) -> String? {
         Countdown.resetLine(resetAt: resetAt, now: now, texts: LocalizedCountdownTexts())
+    }
+
+    /// The reset line for one shown window: pending only when the reset passed since `account`
+    /// was read, so a reading taken after its reported reset says nothing rather than asking
+    /// for a refresh that already happened (`GlanceAccount.resetLine(of:at:)`).
+    static func resetLine(of row: GlanceRow?, in account: GlanceAccount, now: Date) -> String? {
+        account.resetLine(of: row, at: now, texts: LocalizedCountdownTexts())
     }
 
     /// "As of 12:40" — the data's own timestamp, or nothing if the cache states none.
@@ -83,7 +62,7 @@ enum GlanceText {
 /// Non-pinned rings omit the visible side line, not the window, validity or reset from speech.
 enum WidgetRingSpeech {
     static func label(account: GlanceAccount, row: GlanceRow?, presentation: WindowPresentation,
-                      date: Date, staleAfter: TimeInterval, resetAt: Date? = nil) -> String {
+                      date: Date, staleAfter: TimeInterval) -> String {
         var parts = [presentation.hasFigure
             ? ConfiguredRingText.spoken(account, presentation: presentation, texts: LocalizedPercentTexts())
             : String(localized: "\(GlanceText.subject(account, row)): remaining unknown")]
@@ -93,7 +72,7 @@ enum WidgetRingSpeech {
         if let message = account.statusMessage { parts.append(DisplayText.stored(message)) }
         let severity = account.displaySeverity(of: row, at: date, staleAfter: staleAfter)
         if severity != .healthy { parts.append(SeverityPalette.label(severity)) }
-        if let reset = GlanceText.resetLine(resetAt: resetAt ?? row?.resetAt, now: date) { parts.append(reset) }
+        if let reset = GlanceText.resetLine(of: row, in: account, now: date) { parts.append(reset) }
         if let stamp = GlanceText.asOfLine(updatedAt: account.fetchedAt, now: date) { parts.append(stamp) }
         return parts.joined(separator: ", ")
     }

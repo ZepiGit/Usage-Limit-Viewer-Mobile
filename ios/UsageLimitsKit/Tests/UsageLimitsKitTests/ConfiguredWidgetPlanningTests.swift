@@ -277,4 +277,66 @@ final class ConfiguredWidgetPlanningTests: XCTestCase {
         XCTAssertTrue(boundaries.contains(now.addingTimeInterval(3600)))   // staleness still planned
         XCTAssertEqual(Set(snapshot.presentationBoundaries(after: now)), boundaries)
     }
+
+    // MARK: one budgeted reload, where the cached numbers turn wrong
+
+    private func resetting(at reset: Date, fetchedAt: Date? = nil) -> GlanceSnapshot {
+        let fetched = fetchedAt ?? now
+        let usage = AccountUsage(
+            account: ProviderAccount(id: "r", provider: .codex, externalAccountID: "r",
+                email: "r@example.com", displayName: "r", plan: "Plus", credentialReference: "r",
+                createdAt: now, lastSuccessfulSync: fetched),
+            snapshot: UsageSnapshot(accountID: "r", fetchedAt: fetched, status: .ok,
+                windows: [UsageWindow(id: "short", label: "5h limit", category: .fiveHour,
+                    usedPercent: 90, periodSeconds: 18_000, resetAt: reset, exhausted: false)]))
+        return GlanceModel.build([usage], now: now, scope: .allAccounts)
+    }
+
+    // A reset three minutes ahead is the moment the cached number turns wrong: the reload lands
+    // two minutes after it, when the app has had its grace to rewrite the cache.
+    func testResetThreeMinutesAheadAnchorsTheReload() {
+        let request = capture(.loaded(resetting(at: now.addingTimeInterval(3 * 60))))
+        XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(5 * 60))
+    }
+
+    // With nothing due for hours the widget asks once in four hours, not every 15 minutes.
+    func testNothingDueForHoursReloadsOnTheRoutineFourHours() {
+        let routine = now.addingTimeInterval(4 * 3600)
+        XCTAssertEqual(capture(.loaded(loadedSnapshot())).reloadDate(after: now), routine)
+        XCTAssertEqual(capture(.loaded(resetting(at: now.addingTimeInterval(10 * 3600)))).reloadDate(after: now),
+            routine)
+        XCTAssertEqual(capture(.missing).reloadDate(after: now), routine)
+        XCTAssertEqual(capture(.corrupt).reloadDate(after: now), routine)
+    }
+
+    // A snapshot locked before first unlock changes only by a reload, so it retries promptly.
+    func testUnreadableSourceRetriesAfterFifteenMinutes() {
+        XCTAssertEqual(capture(.unreadable).reloadDate(after: now), now.addingTimeInterval(15 * 60))
+    }
+
+    // A reset that has already passed never yields a reload date in the past, nor an immediate
+    // one: the retry waits the 15 minutes that keep WidgetKit from throttling the widget.
+    func testPassedResetRetriesFifteenMinutesAheadNeverInThePast() {
+        let retry = now.addingTimeInterval(15 * 60)
+        XCTAssertEqual(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: now.addingTimeInterval(-60)), retry)
+        XCTAssertEqual(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: now), retry)
+    }
+
+    // The lead's only window reset a minute ago, after its reading: the tile says the refresh is
+    // pending, and selection has no future reset left to hand over. The reload is the prompt
+    // retry, not the routine four hours.
+    func testOverdueResetThroughSelectionRetriesAfterFifteenMinutes() throws {
+        let passed = now.addingTimeInterval(-60)
+        let request = capture(.loaded(resetting(at: passed, fetchedAt: now.addingTimeInterval(-10 * 60))))
+        let lead = try XCTUnwrap(request.selectedSnapshot(at: now).accounts.first)
+        XCTAssertEqual(Countdown.resetLine(resetAt: lead.rows.first?.resetAt, now: now), "Reset · refresh pending")
+        XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(15 * 60))
+    }
+
+    // A reading taken after its reset already describes the new window: nothing is pending, so
+    // the passed reset earns no prompt retry.
+    func testResetConfirmedByALaterReadingKeepsTheRoutineReload() {
+        let request = capture(.loaded(resetting(at: now.addingTimeInterval(-60))))
+        XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(4 * 3600))
+    }
 }

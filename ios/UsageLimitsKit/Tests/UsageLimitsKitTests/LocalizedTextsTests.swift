@@ -481,11 +481,11 @@ final class LocalizedTextsTests: XCTestCase {
             .appendingPathComponent("texts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let ledger = NotificationLedger(directory: directory)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
 
         let claimed = try await ledger.evaluateAndClaim(
             accounts: [summary(remaining: 15)], settings: NotificationSettings(),
-            percentDisplay: .left, at: now, texts: GermanTestNotificationTexts())
+            percentDisplay: .left, texts: GermanTestNotificationTexts())
 
         XCTAssertEqual(claimed.map(\.line), ["Account acct · 5\u{2011}Std.-Limit: weniger als 20 % übrig"])
     }
@@ -495,11 +495,11 @@ final class LocalizedTextsTests: XCTestCase {
             .appendingPathComponent("texts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let ledger = NotificationLedger(directory: directory)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
 
         let claimed = try await ledger.evaluateAndClaim(
             accounts: [summary(remaining: 15)], settings: NotificationSettings(),
-            percentDisplay: .left, at: now)
+            percentDisplay: .left)
 
         XCTAssertEqual(claimed.map(\.line), ["Account acct · 5h limit: less than 20% remaining"])
     }
@@ -596,6 +596,7 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             StoredMessage.classify(NotificationEvaluator.signInExpiredMessage), .signInExpired)
         XCTAssertEqual(StoredMessage.classify(ProviderError.unauthorised.errorDescription ?? ""), .signInExpired)
+        XCTAssertEqual(StoredMessage.classify(ProviderError.forbidden.errorDescription ?? ""), .accessDenied)
         XCTAssertEqual(
             StoredMessage.classify(ProviderError.malformedPayload("claude usage").errorDescription ?? ""),
             .malformedResponse(detail: "claude usage"))
@@ -650,8 +651,7 @@ final class LocalizedTextsTests: XCTestCase {
             "No usage could be read (HTTP 500)",
             "Der Anbieter hat gerade Probleme",
             "Something the provider said",
-            // Several messages joined into one status line cannot be split safely, because a
-            // window label may itself contain the separator.
+            // A joined status line is not one sentence; `display` reads it part by part.
             "Restricted: Weekly (Fable) · Provider reports a block despite remaining quota",
             "Some usage data could not be read · Restricted: Weekly (Fable)",
         ] {
@@ -666,6 +666,55 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             StoredMessage.classify("Restricted: Code review · Limit reached"),
             .restricted(labels: "Code review · Limit reached"))
+    }
+
+    /// German words for the sentences the status lines below carry, as the catalog has them.
+    private func german(_ known: StoredMessage) -> String {
+        switch known {
+        case .accessDenied: return "Zugriff für dieses Konto verweigert"
+        case .signInExpired: return "Anmeldung abgelaufen — verbinde dieses Konto neu"
+        case .someUsageUnreadable: return "Einige Nutzungsdaten konnten nicht gelesen werden"
+        case .restricted(let labels): return "Eingeschränkt: \(labels)"
+        case .providerBlockDespiteQuota: return "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent"
+        default: return "<untranslated \(known)>"
+        }
+    }
+
+    func testEveryPartOfAJoinedStatusLineIsReadOnItsOwn() {
+        // A failed read keeps the windows it had, so the status line joins the failure to the
+        // restriction and the block warning it still shows. Matched as one string, the parts
+        // after the failure stayed English on a German screen.
+        let restricted = UsageWindow(
+            id: "fable", label: "Weekly (Fable)", category: .weekly, usedPercent: 100,
+            periodSeconds: 604_800, resetAt: nil, exhausted: true, scope: .model)
+        let blocked = UsageWindow(
+            id: "block", label: "5h limit", category: .fiveHour, usedPercent: 20,
+            periodSeconds: 18_000, resetAt: nil, exhausted: true)
+        let line = UsageSnapshot(
+            accountID: "a", fetchedAt: now, status: .failed, windows: [restricted, blocked],
+            errorMessage: ProviderError.forbidden.errorDescription).statusMessage ?? ""
+        XCTAssertEqual(
+            StoredMessage.display(line, word: german),
+            "Zugriff für dieses Konto verweigert · Eingeschränkt: Weekly (Fable) · "
+                + "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent")
+
+        let expired = UsageSnapshot(
+            accountID: "a", fetchedAt: now, status: .failed, windows: [restricted],
+            errorMessage: ProviderError.unauthorised.errorDescription).statusMessage ?? ""
+        XCTAssertEqual(
+            StoredMessage.display(expired, word: german),
+            "Anmeldung abgelaufen — verbinde dieses Konto neu · Eingeschränkt: Weekly (Fable)")
+
+        // Labels holding the separator stay whole; a provider's text is shown as stored.
+        XCTAssertEqual(
+            StoredMessage.display(
+                "Some usage data could not be read · Restricted: Code review · Limit reached · "
+                    + "Provider reports a block despite remaining quota", word: german),
+            "Einige Nutzungsdaten konnten nicht gelesen werden · Eingeschränkt: Code review · Limit reached · "
+                + "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent")
+        XCTAssertEqual(
+            StoredMessage.display("Something the provider said · Restricted: Weekly (Fable)", word: german),
+            "Something the provider said · Restricted: Weekly (Fable)")
     }
 
     func testThrottleNoticesClassifyForAccountAndCreditDisplays() {
@@ -700,7 +749,7 @@ final class LocalizedTextsTests: XCTestCase {
     private func redirectOutcome(_ target: String) -> LoopbackRedirect.Outcome {
         LoopbackRedirect.interpret(
             request: "GET \(target) HTTP/1.1\r\nHost: 127.0.0.1:54545\r\n\r\n",
-            expectedPath: "/callback", expectedState: "s")
+            expectedPath: "/callback", expectedState: "s", provider: .claude)
     }
 
     func testTheSignInSentencesAreRecognisedFromTheirRealProducers() {

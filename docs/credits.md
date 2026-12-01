@@ -1,6 +1,6 @@
 # Credit balances
 
-Credits shows API and prepaid balances separately from subscription quota. In **Add Credit Balance**, choose a provider, paste the required key and select a region or team where applicable. The key is checked before saving. You can rename the account and set its low-balance threshold.
+Credits shows API and prepaid balances separately from subscription quota. In **Add Credit Balance**, choose a provider, paste the required key and select a region or team where applicable. The key is checked before saving. You can rename the account and set its low-balance threshold. The same key added for another team or region is a separate account; added again for the same team and region, it updates that account.
 
 ## Keys and endpoints
 

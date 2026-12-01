@@ -218,6 +218,7 @@ class NotificationEvaluatorTest {
     private data class ThresholdStep(
         val remaining: Double?,
         val fetchedOffsetMs: Long,
+        val nowOffsetMs: Long,
         val expectedLines: List<String>,
         val expectedEpisode: Int,
         val expectedActive: Boolean,
@@ -235,7 +236,9 @@ class NotificationEvaluatorTest {
             for ((index, step) in vector.steps.withIndex()) {
                 val context = "${vector.name}, reading $index"
                 assertEquals(context, step.expectedLines, publisher.sync(
-                    listOf(usage(remaining = step.remaining, fetchedAt = now + step.fetchedOffsetMs)), settings, now,
+                    listOf(usage(remaining = step.remaining, fetchedAt = now + step.fetchedOffsetMs)),
+                    settings,
+                    now + step.nowOffsetMs,
                 ))
                 val state = publisher.stateOf("acct")
                 assertEquals("$context: episode", step.expectedEpisode, state.lowQuotaEpisode)

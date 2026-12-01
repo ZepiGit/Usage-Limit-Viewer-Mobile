@@ -15,6 +15,7 @@ import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.ui.theme.UsageLimitsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -108,7 +109,8 @@ class GermanWidgetConfigRenderTest {
         compose.setContent {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(fixtureUsage()), null, "Usage Bars", saving = false, error = null,
-                    percentDisplay = PercentDisplay.LEFT, onCancel = {}, onSave = { _, _, _, _, _ -> })
+                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+                    onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }
         compose.waitForIdle()

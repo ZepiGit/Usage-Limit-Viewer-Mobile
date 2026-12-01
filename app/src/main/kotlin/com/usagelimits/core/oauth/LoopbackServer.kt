@@ -8,6 +8,7 @@ import java.io.BufferedReader
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
@@ -36,6 +37,15 @@ class LoopbackServer(
     private val port: Int,
     /** The words of the result page; the caller that has resources supplies them. */
     private val texts: LoopbackPageTexts = EnglishLoopbackPageTexts,
+    /** Opens the listening socket; a test hands in the failure a device would raise. */
+    private val openSocket: (port: Int) -> ServerSocket = { requested ->
+        // A backlog with room for the browser's speculative connections. Chrome opens
+        // sockets it may never speak on ahead of a navigation it predicts, and with a
+        // backlog of one the connection carrying the real redirect could be refused while
+        // two idle ones sat in the queue — the browser then showed "can't reach this page"
+        // for a listener that was running.
+        ServerSocket(requested, ACCEPT_BACKLOG, InetAddress.getByName("127.0.0.1"))
+    },
 ) : Closeable {
 
     private var serverSocket: ServerSocket? = null
@@ -55,18 +65,14 @@ class LoopbackServer(
     fun start() {
         if (serverSocket != null) return
         serverSocket = try {
-            // A backlog with room for the browser's speculative connections. Chrome opens
-            // sockets it may never speak on ahead of a navigation it predicts, and with a
-            // backlog of one the connection carrying the real redirect could be refused while
-            // two idle ones sat in the queue — the browser then showed "can't reach this page"
-            // for a listener that was running.
-            ServerSocket(port, ACCEPT_BACKLOG, InetAddress.getByName("127.0.0.1"))
+            openSocket(port)
+        } catch (e: BindException) {
+            // Only a fixed port can be taken by another app. Port zero lets the OS choose, so
+            // naming it would send the user looking for something they cannot free.
+            if (port == 0) throw ProviderException.LoopbackUnavailable(e)
+            throw ProviderException.LoopbackPortInUse(port, e)
         } catch (e: Exception) {
-            throw ProviderException.Unexpected(
-                "Cannot listen on port $port for the login redirect. " +
-                    "Another app may be using it; close it and try again.",
-                e,
-            )
+            throw ProviderException.LoopbackUnavailable(e)
         }
     }
 
@@ -125,19 +131,29 @@ class LoopbackServer(
             val reader = BufferedReader(InputStreamReader(connection.getInputStream()))
             val requestLine = try {
                 readBoundedLine(reader, connection)
-            } catch (e: SocketTimeoutException) {
-                // Said nothing in time. Not an answer, and not a reason to end the sign-in.
+            } catch (e: IOException) {
+                // Said nothing in time, or hung up or reset the connection before finishing its
+                // request line. Not an answer, and not a reason to end the sign-in.
                 return@use null
             }
             val parsed = parseRequestLine(requestLine)
             if (!isExpected(parsed)) {
-                connection.getOutputStream().write(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
-                )
+                try {
+                    connection.getOutputStream().write(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
+                    )
+                } catch (e: IOException) {
+                    // The peer left before its rejection could be written; the wait goes on.
+                }
                 return@use null
             }
-            connection.getOutputStream().write(httpResponse(parsed).toByteArray(Charsets.UTF_8))
-            connection.getOutputStream().flush()
+            try {
+                connection.getOutputStream().write(httpResponse(parsed).toByteArray(Charsets.UTF_8))
+                connection.getOutputStream().flush()
+            } catch (e: IOException) {
+                // The browser left before the result page could be written. The request line it
+                // sent was read in full, so its code or error still answers the sign-in.
+            }
 
             // A connection that is not the redirect does NOT end the wait.
             //

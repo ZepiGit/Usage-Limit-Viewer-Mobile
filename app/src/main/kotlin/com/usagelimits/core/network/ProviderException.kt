@@ -38,6 +38,17 @@ sealed class ProviderException(message: String, cause: Throwable? = null) : Exce
     /** The user dismissed or denied the login. */
     class LoginCancelled(message: String = "Login cancelled") : ProviderException(message)
 
+    /** Another app holds the fixed loopback [port] a browser sign-in returns to. */
+    class LoopbackPortInUse(val port: Int, cause: Throwable? = null) :
+        ProviderException("Cannot listen on port $port for the login redirect", cause)
+
+    /**
+     * The loopback listener could not be opened, and not because another app holds a fixed
+     * port: no socket could be had, or the OS was to choose the port.
+     */
+    class LoopbackUnavailable(cause: Throwable? = null) :
+        ProviderException("Cannot open a listener for the login redirect", cause)
+
     /** [statusCode] is set when the surprise was an HTTP status no other case covers (a 404, say). */
     class Unexpected(message: String, cause: Throwable? = null, val statusCode: Int? = null) :
         ProviderException(message, cause)

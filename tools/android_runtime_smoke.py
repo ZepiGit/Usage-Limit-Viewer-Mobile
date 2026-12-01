@@ -48,7 +48,7 @@ TABS = ("Overview", "Resets", "Settings")
 # The animator scale while motion frames are captured: slow enough for `screencap`, which takes
 # a few hundred milliseconds a frame on the software-rendered emulator.
 MOTION_SCALE = 10
-# The motion frames are optional evidence at the end of a job with a 60-minute limit, so they get
+# The motion frames are optional evidence at the end of a job with a 90-minute limit, so they get
 # a fixed share of it: the five bursts need about 25 s on the CI emulator, and whatever is not
 # captured after this many seconds is given up.
 MOTION_BUDGET_SECONDS = 150

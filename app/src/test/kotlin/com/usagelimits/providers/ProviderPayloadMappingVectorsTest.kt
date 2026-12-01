@@ -11,6 +11,7 @@ import com.usagelimits.providers.credits.OllamaCreditClient
 import com.usagelimits.providers.credits.OpenRouterCreditParser
 import com.usagelimits.providers.credits.TokenRouterCreditClient
 import com.usagelimits.providers.credits.VercelCreditClient
+import com.usagelimits.providers.devin.DevinProvider
 import com.usagelimits.providers.minimax.MiniMaxProvider
 import com.usagelimits.providers.ollama.OllamaProvider
 import com.usagelimits.providers.scriptedHttp
@@ -41,9 +42,29 @@ import org.junit.Test
  */
 class ProviderPayloadMappingVectorsTest {
 
-    private val sections = listOf(
-        "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
+    /**
+     * What one section's reader consumes: the case fields it hands to the client, the result form
+     * it checks when the read succeeds (a failed read is `error` alone in every section) and the
+     * balance fields it compares. A field outside these would pass unchecked while the file
+     * claims behaviour neither platform shows, so the shape checks below refuse it.
+     */
+    private class Shape(val inputs: Set<String>, val result: Set<String>, val balanceFields: Set<String> = emptySet())
+
+    private val shapes = linkedMapOf(
+        "openrouterKeyWindow" to Shape(
+            setOf("now", "body"), setOf("balances"), setOf("currency", "amount", "total", "resetAt", "usedPercent"),
+        ),
+        "vercelAiGateway" to Shape(
+            setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total", "resetAt"),
+        ),
+        "deepinfra" to Shape(setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total")),
+        "tokenrouter" to Shape(setOf("status", "body"), setOf("balances"), setOf("currency", "amount", "total")),
+        "ollama" to Shape(setOf("status", "body"), setOf("windows", "balances"), setOf("currency", "amount", "total")),
+        "minimax" to Shape(setOf("status", "body"), setOf("windows")),
+        "devin" to Shape(setOf("status", "body"), setOf("windows")),
     )
+
+    private val sections = shapes.keys.toList()
 
     private val file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -56,7 +77,9 @@ class ProviderPayloadMappingVectorsTest {
     private fun cases(section: String): List<JsonObject> {
         val value = root()[section]
         assertTrue("$section must be a JSON array", value is JsonArray)
-        return (value as JsonArray).map {
+        // An emptied section would turn its reader into a loop over nothing that always passes.
+        assertTrue("$section must hold at least one case", (value as JsonArray).isNotEmpty())
+        return value.map {
             assertTrue("$section holds only JSON objects", it is JsonObject)
             it as JsonObject
         }
@@ -83,31 +106,29 @@ class ProviderPayloadMappingVectorsTest {
     }
 
     @Test
-    fun `the file holds the description and exactly the six sections`() {
+    fun `the file holds the description and exactly the listed sections`() {
         val root = root()
         assertEquals(setOf("description") + sections, root.keys)
         assertTrue(string("description", root["description"]).isNotBlank())
     }
 
     @Test
-    fun `every case carries a name, a status, a body and one expect form`() {
+    fun `every case carries a name, the inputs its reader consumes and one expect form`() {
         for (section in sections) {
             for ((index, case) in cases(section).withIndex()) {
                 val where = "$section[$index]"
-                val allowed = setOf("name", "status", "body", "expect", "now")
-                val required = setOf("name", "status", "body", "expect")
-                assertTrue("$where has unexpected keys ${case.keys - allowed}", allowed.containsAll(case.keys))
-                assertTrue("$where is missing ${required - case.keys}", case.keys.containsAll(required))
+                assertEquals("$where: fields", setOf("name", "expect") + shapes.getValue(section).inputs, case.keys)
                 assertTrue("$where name must not be blank", string("$where.name", case["name"]).isNotBlank())
-                val status = case["status"]
-                assertTrue(
-                    "$where.status must be a JSON integer",
-                    status is JsonPrimitive && !status.isString && status.content.toIntOrNull() != null,
-                )
+                case["status"]?.let { status ->
+                    assertTrue(
+                        "$where.status must be a JSON integer",
+                        status is JsonPrimitive && !status.isString && status.content.toIntOrNull() != null,
+                    )
+                }
                 case["now"]?.let { instant("$where.now", it) }
                 val expect = case["expect"]
                 assertTrue("$where.expect must be a JSON object", expect is JsonObject)
-                checkExpect("$where.expect", expect as JsonObject)
+                checkExpect("$where.expect", section, expect as JsonObject)
             }
         }
     }
@@ -121,7 +142,7 @@ class ProviderPayloadMappingVectorsTest {
                     val where = "$section[$index].expect.balances[$row]"
                     assertTrue("$where must be a JSON object", element is JsonObject)
                     val balance = element as JsonObject
-                    val allowed = setOf("currency", "amount", "total", "resetAt", "usedPercent")
+                    val allowed = shapes.getValue(section).balanceFields
                     assertTrue("$where has unexpected keys ${balance.keys - allowed}", allowed.containsAll(balance.keys))
                     assertTrue("$where is missing ${setOf("currency", "amount") - balance.keys}",
                         balance.keys.containsAll(setOf("currency", "amount")))
@@ -432,6 +453,70 @@ class ProviderPayloadMappingVectorsTest {
         }
     }
 
+    /**
+     * Devin's `GetUserStatus`: `userStatus.planStatus` states what remains of the daily and weekly
+     * quota, so a window's used share is 100 minus the remainder. A status that states neither
+     * window is a failed read, never an empty one: an empty success would replace the account's
+     * previous windows with nothing, while a failure keeps them.
+     */
+    @Test
+    fun `devin reads the remaining daily and weekly quota and refuses a status with no window`() {
+        for ((index, case) in cases("devin").withIndex()) {
+            val where = "devin[$index]"
+            val status = (case["status"] as JsonPrimitive).content.toInt()
+            val http = scriptedHttp(status to (case["body"] as JsonObject).toString())
+            val expect = case["expect"] as JsonObject
+            val read = runCatching {
+                runBlocking { DevinProvider(http).fetchUsage(devinAccount(), devinCredentials).windows }
+            }
+
+            if (expect.containsKey("error")) {
+                assertEquals(
+                    "$where: ${read.exceptionOrNull()}",
+                    string("$where.expect.error", expect["error"]),
+                    usageErrorKind(read.exceptionOrNull()),
+                )
+                continue
+            }
+            val windows = read.getOrElse { throw AssertionError("$where: the windows did not read: $it") }
+            val expectedWindows = expect["windows"] as JsonArray
+            assertEquals("$where: window count", expectedWindows.size, windows.size)
+            for ((row, element) in expectedWindows.withIndex()) {
+                val at = "$where.expect.windows[$row]"
+                val expected = element as JsonObject
+                val window = windows[row]
+                assertEquals("$at: id", string("$at.id", expected["id"]), window.id)
+                val used = expected["usedPercent"]?.takeUnless { it is JsonNull }
+                    ?.let { (it as JsonPrimitive).content.toDouble() }
+                val actual = window.usedPercent
+                if (used == null) {
+                    assertNull("$at: an unreadable share stays unknown", actual)
+                } else {
+                    assertTrue("$at: expected $used but was null", actual != null)
+                    assertEquals("$at: usedPercent", used, actual!!, 1e-9)
+                }
+                val reset = expected["resetAt"]?.takeUnless { it is JsonNull }
+                    ?.let { Instant.parse(string("$at.resetAt", it)).toEpochMilli() }
+                assertEquals("$at: resetAt", reset, window.resetAt)
+            }
+        }
+    }
+
+    /** The account's session token; the fixtures are synthetic and nothing leaves the process. */
+    private val devinCredentials = OAuthCredentials("devin-test", null, null, null)
+
+    private fun devinAccount() = ProviderAccount(
+        localId = "devin-test",
+        provider = ProviderId.DEVIN,
+        externalAccountId = "devin-test",
+        email = null,
+        displayName = null,
+        plan = null,
+        credentialReference = "devin-test",
+        createdAt = 0L,
+        lastSuccessfulSync = null,
+    )
+
     /** The usage account's key; the fixtures are synthetic and nothing leaves the process. */
     private val minimaxCredentials = OAuthCredentials(
         "mm-test",
@@ -468,14 +553,22 @@ class ProviderPayloadMappingVectorsTest {
         lastSuccessfulSync = null,
     )
 
-    /** A usage read that fails is unknown unless the endpoint named the key as rejected. */
+    /**
+     * A usage read that fails is unknown unless the endpoint named the key as rejected. A read
+     * that did not throw names no kind, so an error case fails when the provider stops refusing.
+     */
     private fun usageErrorKind(error: Throwable?): String = when (error) {
+        null -> NO_ERROR
         is ProviderException.Unauthorized -> "invalidKey"
         is ProviderException.Forbidden -> "forbidden"
         else -> "unknown"
     }
 
-    private fun creditErrorKind(error: Throwable?): String = (error as? CreditError)?.let(::errorKind) ?: "unknown"
+    private fun creditErrorKind(error: Throwable?): String = when (error) {
+        null -> NO_ERROR
+        is CreditError -> errorKind(error)
+        else -> "unknown"
+    }
 
     private fun decimalTextOrNull(where: String, element: JsonElement?): BigDecimal? =
         element?.takeUnless { it is JsonNull }?.let { BigDecimal(string(where, it)) }
@@ -498,16 +591,15 @@ class ProviderPayloadMappingVectorsTest {
         else -> "unknown"
     }
 
-    private fun checkExpect(where: String, expect: JsonObject) {
-        val forms = setOf("balances", "windows", "error")
-        assertTrue("$where has unexpected keys ${expect.keys - forms}", forms.containsAll(expect.keys))
-        assertTrue("$where states none of balances, windows or error", expect.isNotEmpty())
+    private fun checkExpect(where: String, section: String, expect: JsonObject) {
         if (expect.containsKey("error")) {
             assertEquals("$where: error cannot accompany balances or windows", setOf("error"), expect.keys)
             assertTrue(
                 "$where.error must be invalidKey, forbidden or unknown",
                 string("$where.error", expect["error"]) in setOf("invalidKey", "forbidden", "unknown"),
             )
+        } else {
+            assertEquals("$where: a $section read states exactly", shapes.getValue(section).result, expect.keys)
         }
         expect["balances"]?.let { assertTrue("$where.balances must be an array", it is JsonArray) }
         expect["windows"]?.let { assertTrue("$where.windows must be an array", it is JsonArray) }
@@ -515,5 +607,8 @@ class ProviderPayloadMappingVectorsTest {
 
     private companion object {
         val DECIMAL = Regex("-?\\d+(?:\\.\\d+)?")
+
+        /** What a read that did not throw reports; never one of the kinds a vector may expect. */
+        const val NO_ERROR = "no error"
     }
 }

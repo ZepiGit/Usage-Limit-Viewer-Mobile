@@ -18,7 +18,12 @@ data class CreditWidgetRow(
     val statusMessage: String?,
 )
 
-data class CreditWidgetSnapshot(val rows: List<CreditWidgetRow>) {
+/**
+ * [zone] is the zone the widget's "As of" times are formatted in, read when the snapshot was built;
+ * it is part of the value so a running widget redraws after a zone change (see
+ * [WidgetUpdater.observeCredits]).
+ */
+data class CreditWidgetSnapshot(val rows: List<CreditWidgetRow>, val zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) {
     companion object {
         val Empty = CreditWidgetSnapshot(emptyList())
     }
@@ -39,7 +44,12 @@ object CreditWidgetBuilder {
      * Worst first by the same urgency ranking the overview and the usage widgets use. Ties keep
      * the user's order (the sort is stable), so two healthy accounts never swap on a refresh.
      */
-    fun build(entries: List<CreditEntry>, nowMs: Long, staleAfterMs: Long): CreditWidgetSnapshot =
+    fun build(
+        entries: List<CreditEntry>,
+        nowMs: Long,
+        staleAfterMs: Long,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): CreditWidgetSnapshot =
         CreditWidgetSnapshot(
             entries.map { entry ->
                 CreditWidgetRow(
@@ -52,6 +62,7 @@ object CreditWidgetBuilder {
                     statusMessage = entry.snapshot?.error,
                 )
             }.sortedBy { it.severity.urgency },
+            zone,
         )
 
     /** How many accounts a widget of this size shows: 1, 3 or 6. */

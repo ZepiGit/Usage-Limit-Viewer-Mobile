@@ -1,11 +1,12 @@
 import SwiftUI
 import UsageLimitsKit
 
-/// Every limit that has a known reset time, soonest first.
+/// Every limit whose reset is still ahead, soonest first.
 ///
 /// The second half of the question this app exists to answer. A window whose reset the provider
 /// does not state is absent rather than shown with a blank — a row with no time is a row that
-/// cannot be acted on, and it would push a real one off the screen.
+/// cannot be acted on, and it would push a real one off the screen. A reset that has passed
+/// leaves the list when the store's clock next ticks, which it does at every reset time.
 struct ResetsScreen: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -34,11 +35,10 @@ struct ResetsScreen: View {
         return result
     }
 
-    /// The soonest reset that is still ahead — the current period, and the one row that gets
-    /// the data hue.
+    /// The soonest reset — the current period, and the one row that gets the data hue. The list
+    /// holds only resets still ahead, so the first row is it.
     private var nextKey: String? {
-        store.upcomingResets.first { ($0.window.resetAt ?? .distantPast) > store.now }
-            .map { "\($0.account.id)/\($0.window.id)" }
+        store.upcomingResets.first.map { "\($0.account.id)/\($0.window.id)" }
     }
 
     var body: some View {

@@ -242,6 +242,60 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertTrue(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
     }
 
+    func testARefreshOverAnUnreadableRegisterLeavesThePublishedSnapshotUntouched() async throws {
+        // The plain read answers an undecodable register with no accounts. Publishing that
+        // turned every tile into "No accounts yet" while the accounts still existed.
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        _ = try await subject.refresh()
+        let snapshotFile = directory.appendingPathComponent(GlanceSnapshotCodec.fileName)
+        let published = try Data(contentsOf: snapshotFile)
+
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(AccountRepository.fileName))
+        let duringFault = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        _ = try await duringFault.refresh()
+
+        XCTAssertEqual(try Data(contentsOf: snapshotFile), published)
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
+    }
+
+    func testARegisterThatRecoversBeforeTheCheckedReadPublishesItsAccounts() async throws {
+        // The plain read failed and answered no accounts; the register became readable before
+        // the publish checked it. Publishing the earlier empty list showed "No accounts yet" at
+        // the moment the accounts could be read again.
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        let registerFile = directory.appendingPathComponent(AccountRepository.fileName)
+        let register = try Data(contentsOf: registerFile)
+
+        try Data("not json".utf8).write(to: registerFile)
+        let duringFault = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        let readDuringFault = await duringFault.usage()
+        XCTAssertTrue(readDuringFault.isEmpty)
+        try register.write(to: registerFile)
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(GlanceSnapshotCodec.fileName))
+
+        await duringFault.publishCurrent(readDuringFault)
+
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
+    }
+
+    func testARefreshOverARegisterThatReadsEmptyStillPublishesTheEmptySnapshot() async throws {
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        _ = try await subject.refresh()
+        XCTAssertFalse(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
+
+        try Data("[]".utf8).write(to: directory.appendingPathComponent(AccountRepository.fileName))
+        let emptied = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        _ = try await emptied.refresh()
+
+        XCTAssertTrue(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
+    }
+
     /// Answers the fast account at once and holds the slow one until its task is cancelled.
     private struct SlowAccountTransport: HTTPTransport {
         let usage: String
@@ -882,6 +936,10 @@ final class UsageLimitsContainerTests: XCTestCase {
 
         XCTAssertEqual(
             account.externalAccountID, UsageLimitsContainer.pastedKeyIdentity("sk-synthetic-1"))
+        // Worked out apart from the app: 64-bit FNV-1a over the key's UTF-8 bytes, unpadded
+        // lowercase hex (the leading zero digit is dropped). A changed digest would file every
+        // key-only account under a new id after an update, so the value itself is pinned.
+        XCTAssertEqual(account.externalAccountID, "key-d32f55f860827d3")
         XCTAssertFalse(
             account.externalAccountID.contains("sk-synthetic-1"),
             "the key itself must never become the account id")

@@ -16,9 +16,36 @@ import FoundationNetworking
 /// through its parser.
 final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
-    private let sections = [
-        "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
+    /// What one section's reader consumes: the case fields it hands to the client, the result form
+    /// it checks when the read succeeds (a failed read is `error` alone in every section) and the
+    /// balance fields it compares. A field outside these would pass unchecked while the file
+    /// claims behaviour neither platform shows, so the shape checks below refuse it.
+    private struct Shape {
+        let inputs: Set<String>
+        let result: Set<String>
+        var balanceFields: Set<String> = []
+    }
+
+    private let shapes: KeyValuePairs<String, Shape> = [
+        "openrouterKeyWindow": Shape(inputs: ["now", "body"], result: ["balances"],
+                                     balanceFields: ["currency", "amount", "total", "resetAt", "usedPercent"]),
+        "vercelAiGateway": Shape(inputs: ["status", "body"], result: ["balances"],
+                                 balanceFields: ["currency", "amount", "total", "resetAt"]),
+        "deepinfra": Shape(inputs: ["status", "body"], result: ["balances"],
+                           balanceFields: ["currency", "amount", "total"]),
+        "tokenrouter": Shape(inputs: ["status", "body"], result: ["balances"],
+                             balanceFields: ["currency", "amount", "total"]),
+        "ollama": Shape(inputs: ["status", "body"], result: ["windows", "balances"],
+                        balanceFields: ["currency", "amount", "total"]),
+        "minimax": Shape(inputs: ["status", "body"], result: ["windows"]),
+        "devin": Shape(inputs: ["status", "body"], result: ["windows"]),
     ]
+
+    private var sections: [String] { shapes.map { $0.key } }
+
+    private func shape(_ section: String) throws -> Shape {
+        try XCTUnwrap(shapes.first { $0.key == section }?.value, "\(section) has no shape")
+    }
 
     private static let file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -30,6 +57,8 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
     private func cases(_ section: String) throws -> [[String: Any]] {
         let value = try XCTUnwrap(try root()[section] as? [Any], "\(section) must be a JSON array")
+        // An emptied section would turn its reader into a loop over nothing that always passes.
+        XCTAssertFalse(value.isEmpty, "\(section) must hold at least one case")
         return try value.map { try XCTUnwrap($0 as? [String: Any], "\(section) holds only JSON objects") }
     }
 
@@ -60,29 +89,27 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    func testTheFileHoldsTheDescriptionAndExactlyTheSixSections() throws {
+    func testTheFileHoldsTheDescriptionAndExactlyTheListedSections() throws {
         let root = try root()
         XCTAssertEqual(Set(root.keys), Set(sections + ["description"]))
         XCTAssertFalse(try string("description", root["description"]).isEmpty)
     }
 
-    func testEveryCaseCarriesANameAStatusABodyAndOneExpectForm() throws {
+    func testEveryCaseCarriesANameTheInputsItsReaderConsumesAndOneExpectForm() throws {
         for section in sections {
             for (index, vector) in try cases(section).enumerated() {
                 let where_ = "\(section)[\(index)]"
-                let allowed: Set<String> = ["name", "status", "body", "expect", "now"]
-                let required: Set<String> = ["name", "status", "body", "expect"]
-                XCTAssertTrue(allowed.isSuperset(of: vector.keys), "\(where_) has unexpected keys \(vector.keys)")
-                XCTAssertTrue(Set(vector.keys).isSuperset(of: required),
-                              "\(where_) is missing \(required.subtracting(vector.keys))")
+                XCTAssertEqual(Set(vector.keys), Set(["name", "expect"]).union(try shape(section).inputs),
+                               "\(where_): fields")
                 XCTAssertFalse(try string("\(where_).name", vector["name"]).isEmpty)
-                let status = try XCTUnwrap(vector["status"], "\(where_).status is missing")
-                XCTAssertNotNil(Int(try XCTUnwrap(jsonText(status), "\(where_).status is not a number")),
-                                "\(where_).status must be a JSON integer")
+                if let status = vector["status"] {
+                    XCTAssertNotNil(Int(try XCTUnwrap(jsonText(status), "\(where_).status is not a number")),
+                                    "\(where_).status must be a JSON integer")
+                }
                 if let now = vector["now"] { try instant("\(where_).now", now) }
                 let expect = try XCTUnwrap(vector["expect"] as? [String: Any],
                                            "\(where_).expect must be a JSON object")
-                try checkExpect("\(where_).expect", expect)
+                try checkExpect("\(where_).expect", section, expect)
             }
         }
     }
@@ -95,7 +122,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                     for (row, element) in balances.enumerated() {
                         let where_ = "\(section)[\(index)].expect.balances[\(row)]"
                         let balance = try XCTUnwrap(element as? [String: Any], "\(where_) must be a JSON object")
-                        let allowed: Set<String> = ["currency", "amount", "total", "resetAt", "usedPercent"]
+                        let allowed = try shape(section).balanceFields
                         XCTAssertTrue(allowed.isSuperset(of: balance.keys),
                                       "\(where_) has unexpected keys \(balance.keys)")
                         XCTAssertTrue(Set(balance.keys).isSuperset(of: ["currency", "amount"]),
@@ -384,7 +411,11 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 let balance = balances[row]
                 XCTAssertEqual(balance.currency, try string("\(at).currency", expected["currency"]), at)
                 XCTAssertEqual(balance.amount, Self.decimal(try string("\(at).amount", expected["amount"])), at)
-                XCTAssertNil(balance.total, "\(at): the purchased balance states no cap")
+                if let total = expected["total"], !(total is NSNull) {
+                    XCTAssertEqual(balance.total, Self.decimal(try string("\(at).total", total)), at)
+                } else {
+                    XCTAssertNil(balance.total, "\(at): the purchased balance states no cap")
+                }
                 XCTAssertNil(balance.remainingPercent, "\(at): a row without a cap draws no bar")
             }
         }
@@ -448,6 +479,60 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         }
     }
 
+    /// Devin's `GetUserStatus`: `userStatus.planStatus` states what remains of the daily and weekly
+    /// quota, so a window's used share is 100 minus the remainder. A status that states neither
+    /// window is a failed read, never an empty one: an empty success would replace the account's
+    /// previous windows with nothing, while a failure keeps them.
+    func testDevinReadsTheRemainingDailyAndWeeklyQuotaAndRefusesAStatusWithNoWindow() async throws {
+        for (index, vector) in try cases("devin").enumerated() {
+            let where_ = "devin[\(index)]"
+            let status = try XCTUnwrap(Int(try XCTUnwrap(jsonText(vector["status"] as Any))),
+                                       "\(where_).status must be a JSON integer")
+            let body = try XCTUnwrap(jsonText(vector["body"] as Any), "\(where_).body must be JSON")
+            let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
+
+            var windows: [UsageWindow] = []
+            var errorKind: String?
+            do {
+                let client = DevinClient(httpClient: UsageHTTPClient(
+                    transport: StatusTransport(status: status, body: body), maxRetries: 0))
+                windows = try await client.fetchUsage(
+                    credentials: OAuthCredentials(accessToken: "devin-test"), attributes: [:]).windows
+            } catch {
+                errorKind = Self.usageErrorKind(error)
+            }
+
+            if let expected = expect["error"] as? String {
+                XCTAssertEqual(errorKind, expected, "\(where_): usage windows")
+                continue
+            }
+            XCTAssertNil(errorKind, "\(where_): the windows did not read")
+
+            let expectedWindows = try XCTUnwrap(expect["windows"] as? [Any], "\(where_).expect.windows")
+            XCTAssertEqual(expectedWindows.count, windows.count, "\(where_): window count")
+            for (row, element) in expectedWindows.enumerated() {
+                let at = "\(where_).expect.windows[\(row)]"
+                let expected = try XCTUnwrap(element as? [String: Any], "\(at) must be a JSON object")
+                let window = windows[row]
+                XCTAssertEqual(window.id, try string("\(at).id", expected["id"]), at)
+                if let used = expected["usedPercent"], !(used is NSNull) {
+                    let text = try XCTUnwrap(jsonText(used), "\(at).usedPercent must be a JSON number")
+                    let expectedUsed = try XCTUnwrap(Double(text))
+                    let actual = try XCTUnwrap(window.usedPercent, "\(at) has no used share")
+                    XCTAssertEqual(actual, expectedUsed, accuracy: 1e-9, at)
+                } else {
+                    XCTAssertNil(window.usedPercent, "\(at): an unreadable share stays unknown")
+                }
+                if let reset = expected["resetAt"], !(reset is NSNull) {
+                    XCTAssertEqual(window.resetAt,
+                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                } else {
+                    XCTAssertNil(window.resetAt, at)
+                }
+            }
+        }
+    }
+
     /// One scripted reply, so a vector can pin a status as well as a body.
     private actor StatusTransport: HTTPTransport {
         let status: Int
@@ -466,10 +551,12 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         }
     }
 
-    /// A usage read that fails is unknown unless the endpoint named the credential as rejected.
+    /// A usage read that fails is unknown unless the endpoint named the credential as rejected
+    /// or the read as refused.
     private static func usageErrorKind(_ error: Error) -> String {
         guard let providerError = error as? ProviderError else { return "unknown" }
         if case .unauthorised = providerError { return "invalidKey" }
+        if case .forbidden = providerError { return "forbidden" }
         return "unknown"
     }
 
@@ -494,14 +581,14 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    private func checkExpect(_ where_: String, _ expect: [String: Any]) throws {
-        let forms: Set<String> = ["balances", "windows", "error"]
-        XCTAssertTrue(forms.isSuperset(of: expect.keys), "\(where_) has unexpected keys \(expect.keys)")
-        XCTAssertFalse(expect.isEmpty, "\(where_) states none of balances, windows or error")
+    private func checkExpect(_ where_: String, _ section: String, _ expect: [String: Any]) throws {
         if expect["error"] != nil {
             XCTAssertEqual(Set(expect.keys), ["error"], "\(where_): error cannot accompany balances or windows")
             XCTAssertTrue(["invalidKey", "forbidden", "unknown"].contains(try string("\(where_).error", expect["error"])),
                           "\(where_).error must be invalidKey, forbidden or unknown")
+        } else {
+            let form = try shape(section).result
+            XCTAssertEqual(Set(expect.keys), form, "\(where_): a \(section) read states exactly \(form)")
         }
         if let balances = expect["balances"] { XCTAssertTrue(balances is [Any], "\(where_).balances must be an array") }
         if let windows = expect["windows"] { XCTAssertTrue(windows is [Any], "\(where_).windows must be an array") }

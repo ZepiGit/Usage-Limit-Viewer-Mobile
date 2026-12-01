@@ -94,13 +94,23 @@ class SyncEngine(
             }
             return SyncOutcome(account.localId, success = true)
         }
+        // Set only when a usage read itself is refused. A renewal can be refused with 403 too, and
+        // that says nothing about the sign-in being accepted, so it must not clear a reconnect.
+        var usageRefused = false
         return try {
             val provider = registry.forId(account.provider)
                 ?: throw ProviderException.Unexpected("No provider for ${account.provider.id}")
 
+            suspend fun fetch(credentials: OAuthCredentials) = try {
+                provider.fetchUsage(account, credentials)
+            } catch (e: ProviderException.Forbidden) {
+                usageRefused = true
+                throw e
+            }
+
             val credentials = validCredentials(account)
             val result = try {
-                provider.fetchUsage(account, credentials)
+                fetch(credentials)
             } catch (e: ProviderException.Unauthorized) {
                 // The reactive half of the refresh policy, and what makes the proactive half
                 // safe to keep conservative. The provider has said this token is dead, which
@@ -109,7 +119,7 @@ class SyncEngine(
                 // Once only: if the renewed pair is refused too, the credential is genuinely
                 // revoked and a second attempt is just another way to fail.
                 val renewed = validCredentials(account, rejectedAccessToken = credentials.accessToken)
-                provider.fetchUsage(account, renewed)
+                fetch(renewed)
             }
 
             val fetchedAt = nowMs()
@@ -144,7 +154,10 @@ class SyncEngine(
             currentCoroutineContext().ensureActive()
             val rateLimit = e as? ProviderException.RateLimited
             val message = if (rateLimit != null) RATE_LIMITED_PAUSE_MESSAGE else e.userMessage()
-            recordFailure(account.localId, message, e is ProviderException.Unauthorized, rateLimit)
+            recordFailure(
+                account.localId, message, e is ProviderException.Unauthorized, rateLimit,
+                accessDenied = usageRefused,
+            )
             SyncOutcome(account.localId, success = false, message = message)
         } catch (e: Exception) {
             // A provider bug must not take the whole sync pass down with it.
@@ -167,12 +180,14 @@ class SyncEngine(
         message: String,
         requiresReauthentication: Boolean = false,
         rateLimit: ProviderException.RateLimited? = null,
+        accessDenied: Boolean = false,
     ) {
         try {
             val now = nowMs()
             repository.saveFailure(
                 accountId, message, now, requiresReauthentication,
                 backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(now, it.retryAfterMs) },
+                accessDenied = accessDenied,
             )
         } catch (e: CancellationException) {
             throw e
@@ -292,5 +307,10 @@ fun ProviderException.userMessage(): String = when (this) {
     is ProviderException.Offline -> message ?: "No network connection"
     is ProviderException.MalformedPayload -> "Unexpected response from provider"
     is ProviderException.LoginCancelled -> "Sign-in was cancelled"
+    // iOS stores the same sentence for the same conflict (`LoopbackListener.ListenError`).
+    is ProviderException.LoopbackPortInUse ->
+        "Port $port is in use, so the sign-in cannot be received. Close whatever is using it and try again."
+    is ProviderException.LoopbackUnavailable ->
+        "The sign-in could not open a local listener for the browser's reply. Try again."
     is ProviderException.Unexpected -> "Refresh failed"
 }

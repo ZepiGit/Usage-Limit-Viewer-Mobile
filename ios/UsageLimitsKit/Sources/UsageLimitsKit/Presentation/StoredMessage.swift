@@ -10,14 +10,16 @@ import Foundation
 ///
 /// Only whole sentences the kit itself produces are recognised, and anything else — a
 /// provider's own error text, a sentence from a later build, most joined status lines — is
-/// `nil`: the caller shows it exactly as stored. Associated values carry what the sentence
-/// interpolates (a window list, a diagnostic detail), which is data as well.
+/// `nil`: the caller shows it exactly as stored. `display` reads a joined status line part by
+/// part. Associated values carry what the sentence interpolates (a window list, a diagnostic
+/// detail), which is data as well.
 ///
 /// The Android twin is `storedMessageText`, which matches the same sentences by regular
 /// expression. A test feeds every producer's real output through `classify`, so rewording a
 /// producer without this list fails there instead of silently showing English.
 public enum StoredMessage: Sendable, Equatable {
     case signInExpired
+    case accessDenied
     case someUsageUnreadable
     case someBillingNotUpdated
     case billingRejectedAuthentication
@@ -33,6 +35,10 @@ public enum StoredMessage: Sendable, Equatable {
 
     static let rateLimitedPauseMessage = "Rate limited. Automatic refresh is paused. Refresh manually to try now."
     static let rateLimitedRequestMessage = "Rate limited. Try again later."
+    /// A usage read refused with HTTP 403. Android stores the same sentence.
+    static let accessDeniedMessage = "Access denied for this account"
+    /// `UsageSnapshot.statusMessage` puts this last when a window reports a block it has quota for.
+    static let providerBlockMessage = "Provider reports a block despite remaining quota"
 
     // Sign-in. These are thrown rather than stored, but they reach the same `NoticeLine`s and
     // alerts as a stored status, so the display reads them the same way.
@@ -82,11 +88,12 @@ public enum StoredMessage: Sendable, Equatable {
 
         switch message {
         case rateLimitedRequestMessage: return .rateLimitRequest
+        case accessDeniedMessage: return .accessDenied
         case "Some usage data could not be read": return .someUsageUnreadable
         case "Some billing data could not be updated": return .someBillingNotUpdated
         case "One billing view rejected authentication; some usage could not be refreshed.":
             return .billingRejectedAuthentication
-        case "Provider reports a block despite remaining quota": return .providerBlockDespiteQuota
+        case providerBlockMessage: return .providerBlockDespiteQuota
         case "No credentials are stored for the account.": return .noCredentials
         case "The sign-in came back without an authorisation code.": return .signInWithoutCode
         case "The sign-in could not be read.": return .signInUnreadable
@@ -151,16 +158,43 @@ public enum StoredMessage: Sendable, Equatable {
         if let detail = between(message, prefix: "No usage could be read (", suffix: ").") {
             return .noUsage(detail: detail)
         }
-        // A restricted list followed by the block sentence is one joined status line, and a
-        // window label may itself contain " · ", so the labels cannot be split back out of it.
+        // A restricted list followed by the block sentence is a joined status line; `display`
+        // takes the sentence off its end. A window label may itself contain " · ".
         let restrictedPrefix = "Restricted: "
         if message.hasPrefix(restrictedPrefix) {
             let labels = String(message.dropFirst(restrictedPrefix.count))
-            if !labels.contains(" · Provider reports a block despite remaining quota") {
+            if !labels.contains(" · " + providerBlockMessage) {
                 return .restricted(labels: labels)
             }
         }
         return nil
+    }
+
+    /// `message` as a user reads it: each of the kit's own sentences in it in the words `word`
+    /// gives, and everything else — a provider's text, a window label — exactly as stored.
+    ///
+    /// `UsageSnapshot.statusMessage` joins up to three parts with " · ": a failure, the
+    /// restriction the kept reading still shows, and the block warning. Each part is read on its
+    /// own. Window labels can hold the separator, so a part is split off only where it is one of
+    /// the kit's sentences: the block warning from the end, and from the start a sentence that is
+    /// not a restricted list, whose labels could hold the separator too.
+    public static func display(_ message: String, word: (StoredMessage) -> String) -> String {
+        parts(of: message).map { part in classify(part).map(word) ?? part }.joined(separator: " · ")
+    }
+
+    private static func parts(of message: String) -> [String] {
+        let blockSuffix = " · " + providerBlockMessage
+        if message.hasSuffix(blockSuffix) {
+            return parts(of: String(message.dropLast(blockSuffix.count))) + [providerBlockMessage]
+        }
+        if let separator = message.range(of: " · ") {
+            let first = String(message[..<separator.lowerBound])
+            switch classify(first) {
+            case nil, .restricted?: break
+            default: return [first] + parts(of: String(message[separator.upperBound...]))
+            }
+        }
+        return [message]
     }
 
     // The snapshot puts the failure first. Leave the remainder intact: window labels can contain the separator.

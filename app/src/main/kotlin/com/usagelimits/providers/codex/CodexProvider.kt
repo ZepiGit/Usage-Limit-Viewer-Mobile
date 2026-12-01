@@ -22,6 +22,8 @@ import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import com.usagelimits.providers.pollWaitMs
+import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
@@ -218,7 +220,8 @@ class CodexProvider(
      * Polls until the user approves.
      *
      * OpenAI signals "not yet" with 403/404 rather than the RFC 8628 `authorization_pending`
-     * body, so those two statuses are the continue condition; anything else is terminal.
+     * body, so those two statuses are the continue condition, beside a 429 and temporary
+     * transport/server failures; anything else is terminal.
      */
     private suspend fun pollForAuthorization(
         userCode: String,
@@ -233,6 +236,7 @@ class CodexProvider(
             },
         )
 
+        var intervalMs = challenge.pollIntervalMs
         while (nowMs() < challenge.expiresAt) {
             try {
                 val response = http.request(
@@ -246,17 +250,23 @@ class CodexProvider(
                 )
                 return JsonSupport.parseObject(response.body)
             } catch (e: ProviderException.Forbidden) {
-                delay(challenge.pollIntervalMs)
+                // Every wait here stops at the code's expiry, so the loop ends as expired then.
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.Unexpected) {
                 // 404 while the code is unclaimed also means "keep waiting".
                 if (e.message?.contains("404") != true) throw e
-                delay(challenge.pollIntervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.Offline) {
                 // One poll that did not get through is not a failed login. The user is in the
                 // browser and the phone may be mid-handover; the deadline above bounds this.
-                delay(challenge.pollIntervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.ServerError) {
-                delay(challenge.pollIntervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
+            } catch (e: ProviderException.RateLimited) {
+                // A 429 means slow down, not a failed sign-in: the code is still valid.
+                val throttled = throttledWait(e.retryAfterMs, intervalMs, challenge.expiresAt - nowMs())
+                intervalMs = throttled.intervalMs
+                delay(throttled.waitMs)
             }
         }
         throw ProviderException.LoginCancelled("Device login expired before it was approved")

@@ -17,7 +17,7 @@ struct UsageAccessoryRectangularView: View {
     let entry: UsageEntry
 
     var body: some View {
-        if let focus = WidgetFocus(snapshot: entry.snapshot) {
+        if let focus = WidgetFocus(snapshot: entry.snapshot, at: entry.date) {
             content(for: focus)
         } else {
             emptyContent
@@ -42,12 +42,12 @@ struct UsageAccessoryRectangularView: View {
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
-                // The ACCOUNT's severity, which is the one that carries staleness. The row's
-                // is computed from the percentage alone, so the lock screen wrote "Healthy"
-                // over numbers fetched a day ago. Now it says "Stale", which is one property
-                // access away and the truth.
+                // The drawn window's severity as the account sees it: stale or failed when the
+                // account is, stale when this window's reset has passed since the fetch, and
+                // otherwise the window's own. The account's verdict alone describes every window
+                // at once, so it could put "Healthy" beside a spent window's 0 %.
                 Text(verbatim: SeverityPalette.label(
-                    focus.account.severity(at: entry.date, staleAfter: entry.snapshot.staleAfter)))
+                    focus.account.displaySeverity(of: focus.row, at: entry.date, staleAfter: entry.snapshot.staleAfter)))
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -55,7 +55,7 @@ struct UsageAccessoryRectangularView: View {
 
             if let message = focus.account.statusMessage {
                 Text(verbatim: DisplayText.stored(message)).font(.caption2).lineLimit(1)
-            } else if let reset = GlanceText.resetLine(resetAt: entry.snapshot.nextResetAt, now: entry.date) {
+            } else if let reset = GlanceText.resetLine(of: focus.row, in: focus.account, now: entry.date) {
                 Text(verbatim: reset)
                     .font(.caption2)
                     .foregroundColor(.secondary)
@@ -93,7 +93,7 @@ struct UsageAccessoryCircularView: View {
     let entry: UsageEntry
 
     var body: some View {
-        let focus = WidgetFocus(snapshot: entry.snapshot)
+        let focus = WidgetFocus(snapshot: entry.snapshot, at: entry.date)
         let mode = entry.snapshot.percentDisplay
         // Built from the raw row, so an exhausted window with no percentage still closes the ring
         // and reads "100%" in USED; a missing focus is the absent presentation.

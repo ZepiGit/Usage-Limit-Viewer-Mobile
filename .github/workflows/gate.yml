@@ -6,10 +6,9 @@ name: Merge gate
 # not release.yml) and fails if one of them failed (tools/merge_gate.py, docs/release.md). It
 # decides from the runs visible when it stops polling and cannot know that no other run will
 # appear. It runs the script from the pull request itself, so a pull request that changes it proves
-# nothing about itself by passing. A tag pushed onto the head commit starts CI too (path filters do
-# not apply to tags, #98); those push runs are judged like any other, so a failed one blocks the
-# pull request until it is re-run or the head moves on by a commit, and a passed one can stand in
-# for a cancelled run of the same workflow.
+# nothing about itself by passing. A version tag starts `release.yml` only, which the gate does not
+# judge (#98). A cancelled run counts as passing only when another judged run of the same workflow
+# succeeded on that commit.
 on:
   pull_request:
 
@@ -28,7 +27,7 @@ jobs:
     # Above the script's 120 minute deadline, so the gate fails with its own reason, not GitHub's.
     timeout-minutes: 130
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Test the gate's own decisions

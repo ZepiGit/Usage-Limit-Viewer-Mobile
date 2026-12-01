@@ -53,7 +53,7 @@ public actor UsageLimitsContainer {
         self.repository = repository
         self.credentials = credentials
         self.settingsStore = SettingsStore(directory: directory)
-        self.ledger = NotificationLedger(directory: directory)
+        self.ledger = NotificationLedger(directory: directory, now: now)
         self.now = now
         let providers: [String: any SyncProvider] = [
             ProviderID.codex.rawValue: CodexClient(httpClient: http),
@@ -114,7 +114,8 @@ public actor UsageLimitsContainer {
 
         // An empty account list is not an error and not a reason to skip the publish: the
         // widget must be told the list is empty, or it goes on showing accounts that were
-        // removed.
+        // removed. Only a register that could not be read is kept from the widget; see
+        // `publishCurrent`.
         // Credit balances ride the same refresh, so a background run updates them too. Isolated
         // per account inside the engine; only cancellation escapes.
         do {
@@ -255,7 +256,9 @@ public actor UsageLimitsContainer {
     /// A stable, one-way identity for a pasted key.
     ///
     /// Not the key, and not reversible into it. It only has to be stable and unique so that the
-    /// same key re-entered lands on the same account.
+    /// same key re-entered lands on the same account. Credit accounts no longer use it for new
+    /// ids (`CreditAccount.accountID`); `addCreditAccount` still computes it to find a credit
+    /// account filed under it before.
     static func pastedKeyIdentity(_ key: String) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in key.utf8 {
@@ -411,7 +414,8 @@ public actor UsageLimitsContainer {
     ///
     /// Nothing is saved when the provider refuses the key, so a wrong key leaves no row and no
     /// keychain item. The key lives only in the keychain; the account file names it by
-    /// reference. Pasting the same key again updates the same account.
+    /// reference. Pasting the same key again for the same region and team updates the same
+    /// account; for another team it is another account.
     @discardableResult
     public func addCreditAccount(
         provider: CreditProviderID,
@@ -450,9 +454,24 @@ public actor UsageLimitsContainer {
         // Throws if the key is unusable, which is the point of doing it first.
         let balances = try await client.fetchBalances(key: trimmed, attributes: attributes)
 
-        let id = "credit-\(provider.rawValue)-\(Self.pastedKeyIdentity(trimmed))"
-        let reference = "credit:\(id)"
-        let existing = await creditRepository.accounts().first { $0.id == id }
+        let computed = CreditAccount.accountID(
+            provider: provider, key: trimmed, region: provider.hasRegion ? (region ?? .intl) : .intl,
+            teamID: attributes[CreditAccount.teamIDKey])
+        // An account added before the region and the team counted is filed under the key's FNV-1a
+        // digest alone. When its own region and team give this id it is this account: it keeps
+        // its id, so its keychain item, widget selections and place in the list stay where they
+        // are. One that reads another team stays apart.
+        let legacyID = "credit-\(provider.rawValue)-\(Self.pastedKeyIdentity(trimmed))"
+        let stored = await creditRepository.accounts()
+        let existing = stored.first { $0.id == computed } ?? stored.first {
+            $0.id == legacyID
+                && CreditAccount.accountID(provider: provider, key: trimmed, region: $0.region, teamID: $0.teamID) == computed
+        }
+        let id = existing?.id ?? computed
+        let reference = existing?.credentialReference ?? "credit:\(id)"
+        // The last point before anything is written: an add the user cancelled while the key was
+        // being checked must not leave the key or the account behind.
+        try Task.checkCancellation()
         try await credentials.save(
             OAuthCredentials(accessToken: trimmed, refreshToken: nil, idToken: nil, expiresAt: nil, providerData: [:]),
             reference: reference)
@@ -508,8 +527,11 @@ public actor UsageLimitsContainer {
 
     /// Decides what to say about the current usage, and claims it before anybody says it.
     ///
-    /// Returns only the edges not previously delivered, so the caller can post every event it
-    /// receives without deduplicating anything itself. The claim happens here, before the
+    /// Returns only the edges not previously delivered, then the standing findings (an expired
+    /// sign-in, available reset credits) that are new or reworded since the last call, so the
+    /// caller can post every event it receives without deduplicating anything itself. Each
+    /// event's key is the notification identifier: a reworded standing finding replaces the one
+    /// posted before under the same key. The claim happens here, before the
     /// caller posts: a file write cannot commit atomically with a notification being scheduled,
     /// and losing one alert in that window beats repeating an alert on every sync — which is
     /// what makes people switch notifications off.
@@ -538,7 +560,49 @@ public actor UsageLimitsContainer {
         let settings = await settingsStore.settings()
         return try await ledger.evaluateAndClaim(
             accounts: accounts, settings: settings.notifications,
-            percentDisplay: settings.percentDisplay, at: now(), texts: texts)
+            percentDisplay: settings.percentDisplay, texts: texts)
+    }
+
+    /// The delivery in progress, so the next one claims only after it has posted.
+    private var delivery: Task<Void, any Error>?
+
+    /// Claims what is pending and hands it to `post`, one delivery at a time.
+    ///
+    /// The one path for the foreground and the background pass, from the claim through the post.
+    /// Interleaved, the older delivery could post last: a pass holding "1 reset credit
+    /// available" suspended while posting, a newer pass claimed and posted "2", and the older
+    /// post then replaced it under the same identifier, while the ledger remembered "2" and so
+    /// never corrected it.
+    ///
+    /// `post` returns the events the system refused. Only the standing findings it accepted are
+    /// recorded as shown, so a refused one (notifications off) is offered again once they are
+    /// back on. A refused edge stays claimed, as every claimed edge does.
+    ///
+    /// Cancelling the caller cancels its delivery: a background refresh the system has told to
+    /// stop claims nothing and reports the cancellation. A batch already claimed is still posted,
+    /// since dropping it between the claim and the post would lose it for good, and the
+    /// cancellation is reported once it has been.
+    public func deliverNotifications(
+        texts: any NotificationTexts = EnglishNotificationTexts(),
+        post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
+    ) async throws {
+        let previous = delivery
+        let step = Task {
+            _ = await previous?.result
+            // The ledger checks cancellation as it claims. A batch it has claimed is posted all
+            // the same, so it is not lost between the claim and the post, and the cancellation is
+            // reported after it.
+            let pending = try await pendingNotifications(texts: texts)
+            let refused = await post(pending)
+            try? await ledger.confirm(pending.filter { !refused.contains($0) })
+            try Task.checkCancellation()
+        }
+        delivery = step
+        try await withTaskCancellationHandler {
+            try await step.value
+        } onCancel: {
+            step.cancel()
+        }
     }
 
     /// Adds an account or reconnects one. Whether it is new is decided inside the repository's
@@ -566,6 +630,11 @@ public actor UsageLimitsContainer {
         // same account added again.
         if let removed { try? await settingsStore.releasePin(removed.pinKey) }
 
+        // The mute goes with the account too. Best-effort, like the pin.
+        let settings = await settingsStore.settings()
+        let kept = Self.forgetting(id, pinKey: removed?.pinKey, in: settings)
+        if kept != settings { _ = try? await settingsStore.save(kept) }
+
         // The ledger is cleared too. Its keys embed the account id, so an account removed and
         // added back under the same id would inherit records saying every one of its edges had
         // already been announced — and go silent while genuinely low. Best-effort: a ledger that
@@ -573,6 +642,23 @@ public actor UsageLimitsContainer {
         try? await ledger.forget(accountID: id)
 
         await publishCurrent(await repository.usage())
+    }
+
+    /// `settings` without what a removed account left in them: its pin and its mute. Every
+    /// other choice stays.
+    ///
+    /// The mute has to go because ids are `provider:externalAccountID`: the same account signed
+    /// in again comes back under this id, and a mute left behind kept it silent although the user
+    /// never muted it. `remove(id:)` applies this to the stored settings; the app applies it to
+    /// the settings it holds, which may carry edits not saved yet and are saved whole on the next
+    /// change, so a copy there still holding the mute would write it back.
+    public static func forgetting(
+        _ accountID: String, pinKey: String?, in settings: AppSettings
+    ) -> AppSettings {
+        var kept = settings
+        kept.pinnedAccountKeys.removeAll { $0 == pinKey }
+        kept.notifications.mutedAccountIDs.remove(accountID)
+        return kept
     }
 
     /// Called once per install, when the app finds no marker of its own in its container.
@@ -645,8 +731,22 @@ public actor UsageLimitsContainer {
     /// the settings screen offers: every snapshot would be older than the threshold before the
     /// next arrived, so every account would read stale permanently and the tile would lead with
     /// whichever healthy account happened to sort first.
-    private func publishCurrent(_ usage: [AccountUsage]) async {
-        publish(usage, credits: await creditRepository.entries(), settings: await settingsStore.settings())
+    ///
+    /// An empty list is published only once the checked read confirms the register is empty.
+    /// The plain read answers an unreadable register with an empty list too, and publishing
+    /// that would replace every tile with "No accounts yet" while the accounts still exist; the
+    /// last good snapshot stays until the register reads again. The checked read's own list is
+    /// what gets published, because the register can become readable between the two reads.
+    ///
+    /// Internal rather than private so a test can hand it the empty list an earlier failed read
+    /// produced, which is the only way to place the recovery between the two reads.
+    func publishCurrent(_ usage: [AccountUsage]) async {
+        var current = usage
+        if current.isEmpty {
+            guard let checked = try? await repository.checkedUsage() else { return }
+            current = checked
+        }
+        publish(current, credits: await creditRepository.entries(), settings: await settingsStore.settings())
     }
 
     /// Publishes the register order; widget scopes select from it at their entry date.

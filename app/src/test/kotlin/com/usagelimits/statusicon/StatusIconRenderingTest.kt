@@ -124,7 +124,7 @@ class StatusIconRenderingTest {
 
     /**
      * The glyph part of [provider]'s icon as the status bar shows it on a 280 dpi screen: the
-     * bitmap fitted into the 15 dp slot (26 × 17 px), then reduced to "ink" or "no ink" per pixel.
+     * bitmap fitted into the 15 dp slot (26 × 18 px), then reduced to "ink" or "no ink" per pixel.
      */
     private fun glyphAtStatusBarSize(provider: ProviderId): BooleanArray {
         val density = 1.75f

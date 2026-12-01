@@ -341,9 +341,9 @@ final class ProviderClientTests: XCTestCase {
             XCTFail("expected a failure when neither view answered")
         } catch ProviderError.noData(let detail) {
             // `ProviderHTTP.translate` turns a non-2xx into `noData` carrying only the endpoint
-            // name and status, and `preferredFailure` surfaces the first route's failure when
-            // neither was a credential rejection. The status is the one fact a user can act on;
-            // the body and the bearer token must never reach a description.
+            // name and status, and `preferredFailure` surfaces the billing route's failure when
+            // neither was a throttle, a credential rejection or a refusal. The status is the one
+            // fact a user can act on; the body and the bearer token must never reach a description.
             XCTAssertTrue(detail.contains("HTTP 503"), "status must be reported: \(detail)")
             XCTAssertFalse(detail.contains("unavailable"), "body must not be echoed: \(detail)")
             XCTAssertFalse(detail.contains("synthetic-access"), "token must not leak: \(detail)")

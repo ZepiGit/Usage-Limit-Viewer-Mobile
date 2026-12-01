@@ -33,8 +33,8 @@ internal const val TICK_INTERVAL_MS = 30_000L
 
 /**
  * The shell's clock: the instant and zone Overview ranks, filters and heads its list for, and the
- * instant the shell passes to Overview, Resets and the account detail. Resets keeps its own zone,
- * and Settings reads the clock itself for its diagnostics.
+ * instant the shell passes to Overview, Resets and the account detail, and the zone it passes to
+ * Overview and Resets. Settings reads the clock itself for its diagnostics.
  *
  * It moves at the next countdown tick, and earlier at [boundary] when that comes first (a reset
  * falling due, a reading turning stale, the next local day), so Overview reorders at the moment

@@ -13,7 +13,7 @@ final class LoopbackRedirectTests: XCTestCase {
 
     private func interpret(_ request: String) -> LoopbackRedirect.Outcome {
         LoopbackRedirect.interpret(
-            request: request, expectedPath: path, expectedState: state)
+            request: request, expectedPath: path, expectedState: state, provider: .claude)
     }
 
     private func get(_ target: String) -> String {
@@ -68,7 +68,8 @@ final class LoopbackRedirectTests: XCTestCase {
 
         XCTAssertEqual(
             LoopbackRedirect.interpret(
-                request: rebound, expectedPath: path, expectedState: state, expectedPort: 54545),
+                request: rebound, expectedPath: path, expectedState: state, provider: .claude,
+                expectedPort: 54545),
             .ignored)
     }
 
@@ -80,7 +81,7 @@ final class LoopbackRedirectTests: XCTestCase {
             XCTAssertEqual(
                 LoopbackRedirect.interpret(
                     request: request, expectedPath: path, expectedState: state,
-                    expectedPort: 54545),
+                    provider: .claude, expectedPort: 54545),
                 .code("the-code"),
                 "\(host) should be accepted")
         }

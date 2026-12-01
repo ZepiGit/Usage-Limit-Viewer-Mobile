@@ -148,8 +148,7 @@ object ProviderEndpoints {
          * a self-registered Android client cannot reach them.
          *
          * PKCE is still used, so possession of this string alone does not let an attacker
-         * complete a flow. See docs/security.md for the full argument and the alternatives
-         * that were rejected.
+         * complete a flow. The decision is recorded under "Provider policy" in docs/security.md.
          */
         const val CLIENT_SECRET = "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"
 

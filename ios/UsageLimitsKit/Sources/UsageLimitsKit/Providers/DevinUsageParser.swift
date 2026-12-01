@@ -72,24 +72,14 @@ public enum DevinUsageParser {
         let planStatus = JSONSupport.object(status, "planStatus", "plan_status") ?? status
         let planInfo = JSONSupport.object(planStatus, "planInfo", "plan_info")
 
-        let dailyResetAt = date(
-            JSONSupport.int64(
-                planStatus,
-                "daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
-                "dailyQuotaResetAtUnix"),
-            JSONSupport.string(
-                planStatus,
-                "daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
-                "dailyQuotaResetAtUnix"))
-        let weeklyResetAt = date(
-            JSONSupport.int64(
-                planStatus,
-                "weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
-                "weeklyQuotaResetAtUnix"),
-            JSONSupport.string(
-                planStatus,
-                "weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
-                "weeklyQuotaResetAtUnix"))
+        let dailyResetAt = resetStamp(
+            planStatus,
+            ["daily_quota_reset_at", "dailyQuotaResetAt", "daily_quota_reset_at_unix",
+             "dailyQuotaResetAtUnix"])
+        let weeklyResetAt = resetStamp(
+            planStatus,
+            ["weekly_quota_reset_at", "weeklyQuotaResetAt", "weekly_quota_reset_at_unix",
+             "weeklyQuotaResetAtUnix"])
 
         return DevinUserStatus(
             email: JSONSupport.string(status, "email") ?? JSONSupport.string(payload, "email"),
@@ -223,8 +213,8 @@ public enum DevinUsageParser {
             case (3, .bytes): status.planEnd = timestamp((try? reader.bytes()) ?? [])
             case (14, .varint): sentDaily = true; status.dailyRemainingPercent = percent(Double((try? reader.varint()) ?? 0))
             case (15, .varint): sentWeekly = true; status.weeklyRemainingPercent = percent(Double((try? reader.varint()) ?? 0))
-            case (17, .varint): status.dailyResetAt = epochDate((try? reader.varint()) ?? 0)
-            case (18, .varint): status.weeklyResetAt = epochDate((try? reader.varint()) ?? 0)
+            case (17, .varint): status.dailyResetAt = resetEpochDate((try? reader.varint()) ?? 0)
+            case (18, .varint): status.weeklyResetAt = resetEpochDate((try? reader.varint()) ?? 0)
             default: try? reader.skip(field.wire)
             }
         }
@@ -278,6 +268,27 @@ public enum DevinUsageParser {
         return percent(JSONSupport.double(source, in: names))
     }
 
+    /// A quota reset in whole Unix seconds, as a JSON number or a numeric string, or an ISO
+    /// instant some gateways send instead. A fractional stamp is malformed and no reset, as on
+    /// Android: truncating it made a reset-only window, whose percentage is then read as the
+    /// omitted zero, exhausted on iOS while Android dropped it. A stamp at or past
+    /// `JSONSupport.secondsBound` (about the year 2286) is millis or garbage and no reset either:
+    /// the shared epoch reading took it as millis while Android read it as seconds.
+    private static func resetStamp(_ source: [String: Any], _ names: [String]) -> Date? {
+        guard let value = JSONSupport.field(source, names) else { return nil }
+        if let text = value as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let seconds = Int64(trimmed) {
+                return seconds < JSONSupport.secondsBound ? JSONSupport.date(epoch: seconds) : nil
+            }
+            return trimmed.contains(where: { $0 == "T" || $0 == "t" }) ? JSONSupport.date(trimmed) : nil
+        }
+        guard let seconds = JSONSupport.double(source, in: names),
+              seconds.rounded() == seconds, seconds >= 0,
+              seconds < Double(JSONSupport.secondsBound) else { return nil }
+        return JSONSupport.date(epoch: Int64(seconds))
+    }
+
     private static func percent(_ value: Double?) -> Double? {
         guard let value, value.isFinite, value >= 0, value <= 100 else { return nil }
         return value
@@ -286,6 +297,13 @@ public enum DevinUsageParser {
     private static func date(_ integer: Int64?, _ string: String?) -> Date? {
         if let integer { return JSONSupport.date(epoch: integer) }
         return string.flatMap(JSONSupport.date)
+    }
+
+    /// A protobuf quota reset, bounded like `resetStamp`: whole seconds below
+    /// `JSONSupport.secondsBound`. A millisecond-scaled stamp is no reset, so it neither shows a
+    /// date the JSON route discards nor marks a window without a percentage exhausted.
+    private static func resetEpochDate(_ value: UInt64) -> Date? {
+        value < UInt64(JSONSupport.secondsBound) ? epochDate(value) : nil
     }
 
     private static func epochDate(_ value: UInt64) -> Date? {

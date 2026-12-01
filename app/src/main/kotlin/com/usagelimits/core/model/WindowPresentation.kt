@@ -92,8 +92,8 @@ fun fillState(validity: ReadingValidity, severity: Severity, fill: Double?, mode
 /**
  * [windowPresentation] for a whole window, or [WindowPresentation.absent] when there is none.
  *
- * Nullable on purpose: the lead strip and the ring widgets hold an optional window, and handling
- * the missing one here keeps their dash identical to every other surface's.
+ * Nullable on purpose: an Overview dial can lack its headline window, and handling the missing
+ * one here keeps its dash identical to every other surface's.
  */
 fun UsageWindow?.presentation(validity: ReadingValidity, mode: PercentDisplay): WindowPresentation =
     if (this == null) WindowPresentation.absent(mode)
@@ -104,8 +104,8 @@ fun UsageWindow?.presentation(validity: ReadingValidity, mode: PercentDisplay): 
  *
  * [stale] covers the whole account being old or failed, so it also carries a failed account folded
  * into grey, and outranks a passed reset. Without a [fetchedAt] there is nothing to compare the
- * reset against, which is how the lead strip calls it: its view model already marks a lead whose
- * window has reset as stale.
+ * reset against, so the window is not reset due: the Android row rule that `docs/architecture.md`
+ * lists as a presentation difference.
  */
 fun UsageWindow.readingValidity(stale: Boolean, fetchedAt: Long?, nowMs: Long): ReadingValidity = when {
     stale -> ReadingValidity.STALE

@@ -264,6 +264,27 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
             id: id, provider: provider, label: label, credentialReference: credentialReference,
             attributes: extras, sortOrder: sortOrder, createdAt: createdAt)
     }
+
+    /// The id a credit account with this key, region and team is filed under, the same as
+    /// Android's (`shared/test-vectors/credit-account-identity.json`):
+    /// `credit-<provider>-<digest of the key>`, then `-<region>` for a region other than
+    /// international and `-team-<digest of the team id>` for a nonempty team id. The region and
+    /// the team pick which balance the key reads, so one organisation-wide key added for two teams
+    /// is two accounts.
+    static func accountID(provider: CreditProviderID, key: String, region: ProviderRegion, teamID: String?) -> String {
+        var id = "credit-\(provider.rawValue)-\(shortDigest(key))"
+        if region != .intl { id += "-\(region.rawValue)" }
+        if let teamID, !teamID.isEmpty { id += "-team-\(shortDigest(teamID))" }
+        return id
+    }
+
+    /// The first 8 bytes of SHA-256 over the UTF-8 bytes of `text`, as 16 lowercase hex digits.
+    static func shortDigest(_ text: String) -> String {
+        SHA256.hash(Array(text.utf8)).prefix(8).map { byte in
+            let hex = String(byte, radix: 16)
+            return byte < 0x10 ? "0" + hex : hex
+        }.joined()
+    }
 }
 
 /// An account and its latest snapshot, as the repository hands them over.

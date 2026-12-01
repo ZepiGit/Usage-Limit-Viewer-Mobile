@@ -227,13 +227,22 @@ public actor AccountRepository {
                 resetCreditCount: previous?.resetCreditCount,
                 applicableResetCreditCount: previous?.applicableResetCreditCount,
                 errorMessage: message,
-                connectionStatus: ConnectionStatus.legacy(status: .failed, message: message) == .reconnectRequired
-                    ? .reconnectRequired : (previous?.connectionStatus ?? .unknown),
+                connectionStatus: Self.connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
                 lastAttemptAt: time)
             updated[accountID] = stored
         }
 
         try persist(updated)
+    }
+
+    /// The connection state a failed read leaves. An expired sign-in asks for a new one. A refused
+    /// read (HTTP 403) shows the provider accepted the sign-in, so a reconnect an earlier failure
+    /// asked for no longer holds: an earlier build stored every 403 as an expired sign-in.
+    /// Anything else says nothing about the sign-in and keeps what was known.
+    private static func connectionStatus(afterFailure message: String, previous: ConnectionStatus?) -> ConnectionStatus {
+        if ConnectionStatus.legacy(status: .failed, message: message) == .reconnectRequired { return .reconnectRequired }
+        if message == StoredMessage.accessDeniedMessage, previous == .reconnectRequired { return .unknown }
+        return previous ?? .unknown
     }
 
     /// Clears all pending marks in the same atomic register replacement before returning them.

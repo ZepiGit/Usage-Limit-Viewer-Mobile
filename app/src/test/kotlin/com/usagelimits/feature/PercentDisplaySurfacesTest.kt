@@ -51,9 +51,9 @@ import org.robolectric.annotation.Config
  * The app screens in both percent-display modes (R1–R3).
  *
  * One window with 40 % used, so every assertion reads the same account: 60 % left in LEFT, 40 %
- * used in USED. The spoken sentences keep their historical LEFT wording ("remaining" on rows,
- * "left" on the lead strip) and only swap the percent clause in USED — the contract PLAN §2
- * pins for the LEFT-mode strings.
+ * used in USED. The spoken sentences keep their historical LEFT wording ("remaining" on Overview
+ * and account detail rows; "% left" on the Overview header chip) and only swap the percent clause
+ * in USED — the contract PLAN §2 pins for the LEFT-mode strings.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

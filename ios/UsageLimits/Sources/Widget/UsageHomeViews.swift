@@ -7,8 +7,8 @@ import UsageLimitsKit
 
 /// One account line on the medium tile: title, one row's percentage, its bar.
 ///
-/// The row is handed in rather than chosen here, so the lead shows the kit's summary row and
-/// every other account shows its first row in the kit's order.
+/// The row is the account's headline at the entry's date: a line has room for one window, and
+/// the headline is the one that speaks for the account (ADR 0002).
 private struct MediumAccountRow: View {
 
     let account: GlanceAccount
@@ -88,7 +88,7 @@ struct UsageWidgetSmallView: View {
 
     var body: some View {
         Group {
-            if let focus = WidgetFocus(snapshot: entry.snapshot) {
+            if let focus = WidgetFocus(snapshot: entry.snapshot, at: entry.date) {
                 content(for: focus)
             } else {
                 WidgetEmptyStateView(reason: entry.unavailable ?? .noAccounts, ink: ink)
@@ -100,17 +100,11 @@ struct UsageWidgetSmallView: View {
     }
 
     private func content(for focus: WidgetFocus) -> some View {
-        // The snapshot's next reset is the LEAD's soonest FUTURE reset. When the row this
-        // tile actually displays has a reset that has already passed, that row's instant is
-        // the truthful one: the reading above it predates its own rollover, and naming some
-        // other, still-future window's reset beside it — "0%, Resets Friday" — is exactly
-        // the pairing that made a pre-reset reading look explained. resetLine renders the
-        // passed instant as "Reset · refresh pending"; nothing synthesises post-reset
-        // availability from clock arithmetic.
-        let shownReset: Date? = {
-            if let rowReset = focus.row?.resetAt, rowReset <= entry.date { return rowReset }
-            return entry.snapshot.nextResetAt
-        }()
+        // The shown window's own reset, never another window's: naming some other window's
+        // reset beside this figure — "0%, Resets Friday" — is the pairing that made a
+        // pre-reset reading look explained. A reset passed since the fetch reads "Reset ·
+        // refresh pending"; nothing synthesises post-reset availability from clock arithmetic.
+        let resetLine = GlanceText.resetLine(of: focus.row, in: focus.account, now: entry.date)
         // Aged to THIS entry's date, not to the moment the app wrote the snapshot. A timeline
         // holds several entries built from one snapshot, so a frozen verdict means a tile that
         // was healthy at write time still reads healthy hours later with nothing behind it.
@@ -157,7 +151,7 @@ struct UsageWidgetSmallView: View {
                 ink: ink
             )
 
-            if let reset = GlanceText.resetLine(resetAt: shownReset, now: entry.date) {
+            if let reset = resetLine {
                 Text(verbatim: reset)
                     .usageFont(.micro)
                     .foregroundColor(ink.secondary)
@@ -196,14 +190,9 @@ struct UsageWidgetMediumView: View {
     var ink: WidgetInk = .light
     var showsProviderMark: Bool = false
 
-    /// The kit's order, untouched. See `WidgetFocus` for what re-ranking here cost.
+    /// The kit's order, untouched: the selection already ranked the accounts.
     private var rankedAccounts: [GlanceAccount] {
         entry.snapshot.accounts
-    }
-
-    /// The lead shows the kit's summary row; every other account its own first row.
-    private func row(for account: GlanceAccount) -> GlanceRow? {
-        entry.snapshot.widgetRow(for: account)
     }
 
     /// Three rows fit at regular sizes; from xLarge upwards two fill the tile, and
@@ -240,7 +229,7 @@ struct UsageWidgetMediumView: View {
             ForEach(visibleAccounts) { account in
                 MediumAccountRow(
                     account: account,
-                    row: row(for: account),
+                    row: account.representative(at: entry.date),
                     now: entry.date,
                     staleAfter: entry.snapshot.staleAfter,
                     mode: entry.snapshot.percentDisplay,
@@ -288,12 +277,6 @@ struct UsageWidgetLargeView: View {
         max(entry.snapshot.accounts.count - visibleAccounts.count, 0)
     }
 
-    /// The lead shows the kit's summary row; every other account its own first row. Same rule
-    /// as the medium tile, and for the same reason — see `WidgetFocus`.
-    private func row(for account: GlanceAccount) -> GlanceRow? {
-        entry.snapshot.widgetRow(for: account)
-    }
-
     var body: some View {
         Group {
             if entry.snapshot.accounts.isEmpty {
@@ -314,7 +297,7 @@ struct UsageWidgetLargeView: View {
             ForEach(visibleAccounts) { account in
                 MediumAccountRow(
                     account: account,
-                    row: row(for: account),
+                    row: account.representative(at: entry.date),
                     now: entry.date,
                     staleAfter: entry.snapshot.staleAfter,
                     mode: entry.snapshot.percentDisplay,

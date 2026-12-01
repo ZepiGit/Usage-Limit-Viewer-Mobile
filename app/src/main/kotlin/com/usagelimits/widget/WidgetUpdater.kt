@@ -23,6 +23,7 @@ import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.WidgetScope
 import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.core.sync.SyncWorker
+import java.time.ZoneId
 
 /**
  * Bridges the local cache to the home screen.
@@ -121,6 +122,12 @@ object WidgetUpdater {
          * change repaints every widget without each surface reading the setting itself.
          */
         val percentDisplay: PercentDisplay,
+        /**
+         * The zone every local time on the widget is formatted in, read when the view was built.
+         * Part of the observed value so a repaint after a zone change differs from the view a
+         * running session holds, which is what makes that session draw its times again.
+         */
+        val zone: ZoneId = ZoneId.systemDefault(),
     ) {
         val transparent: Boolean get() = style.background.isTransparent
     }
@@ -134,10 +141,11 @@ object WidgetUpdater {
      */
     suspend fun load(context: Context, glanceId: GlanceId): WidgetView = observe(context, glanceId).first()
 
-    /** Every credit account, worst first, rebuilt at [now] on the same repaint input as [observe]. */
+    /** Every credit account, worst first, rebuilt at [now] in [zone] on the same repaint input as [observe]. */
     fun observeCredits(
         context: Context,
         now: () -> Long = System::currentTimeMillis,
+        zone: () -> ZoneId = ZoneId::systemDefault,
     ): kotlinx.coroutines.flow.Flow<CreditWidgetSnapshot> =
         kotlinx.coroutines.flow.flow {
             val container = (context.applicationContext as? UsageLimitsApp)?.container ?: return@flow
@@ -146,22 +154,25 @@ object WidgetUpdater {
                 container.settingsStore.settings,
                 container.settingsStore.diagnostics.map { it.lastWidgetRefreshAt }.distinctUntilChanged(),
             ) { entries, settings, _ ->
-                CreditWidgetBuilder.build(entries, now(), Severity.staleAfterMs(settings.syncIntervalMinutes))
+                CreditWidgetBuilder.build(entries, now(), Severity.staleAfterMs(settings.syncIntervalMinutes), zone())
             })
         }
 
     /**
-     * One widget instance's view, rebuilt at [now] whenever its inputs move.
+     * One widget instance's view, rebuilt at [now] in [zone] whenever its inputs move.
      *
      * The inputs include the time of the last repaint ([refreshAll]). A running Glance session
      * is not restarted by `updateAll`, so without it a session would keep the rank, reset-due
      * and stale marks it computed at its last data emission, through every presentation
-     * boundary the [WidgetPresentationWorker] repaints for.
+     * boundary the [WidgetPresentationWorker] repaints for. The zone is read on each rebuild for
+     * the same reason: a session redraws only when the view it holds changes, and after a zone
+     * change only the zone does.
      */
     fun observe(
         context: Context,
         glanceId: GlanceId,
         now: () -> Long = System::currentTimeMillis,
+        zone: () -> ZoneId = ZoneId::systemDefault,
     ): kotlinx.coroutines.flow.Flow<WidgetView> =
         kotlinx.coroutines.flow.flow {
             val app = context.applicationContext as? UsageLimitsApp ?: return@flow
@@ -187,6 +198,7 @@ object WidgetUpdater {
                     ),
                     WidgetMetrics.fromJson(config?.layoutMetricsJson ?: "{}") ?: WidgetMetrics(),
                     settings.percentDisplay,
+                    zone(),
                 )
             })
         }

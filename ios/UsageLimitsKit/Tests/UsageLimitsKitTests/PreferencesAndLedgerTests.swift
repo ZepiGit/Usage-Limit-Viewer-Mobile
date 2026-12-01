@@ -531,8 +531,9 @@ final class PreferencesAndLedgerTests: XCTestCase {
         // A directory that does not exist yet: the first write fails, and creating it afterwards
         // is "write access restored".
         let missing = directory.appendingPathComponent("not-yet")
-        let ledger = NotificationLedger(directory: missing)
         let now = Date(timeIntervalSince1970: 1_757_000_000)
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: missing, now: { clock.now })
         let low = AccountSummary(
             accountId: "acct", label: "Account acct",
             snapshot: UsageSnapshot(
@@ -543,7 +544,7 @@ final class PreferencesAndLedgerTests: XCTestCase {
 
         do {
             _ = try await ledger.evaluateAndClaim(
-                accounts: [low], settings: NotificationSettings(), percentDisplay: .left, at: now)
+                accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
             XCTFail("the first write must fail: the directory does not exist")
         } catch {
             // Expected.
@@ -551,20 +552,21 @@ final class PreferencesAndLedgerTests: XCTestCase {
 
         try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: true)
         let retried = try await ledger.evaluateAndClaim(
-            accounts: [low], settings: NotificationSettings(), percentDisplay: .left, at: now)
+            accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
 
         XCTAssertEqual(
             retried.map(\.line), ["Account acct · 5h limit: less than 20% remaining"],
             "the transition must still be announced once the write succeeds")
         // And once more, to prove the claim then holds.
+        clock.advance(by: 1)
         let again = try await ledger.evaluateAndClaim(
-            accounts: [low], settings: NotificationSettings(), percentDisplay: .left, at: now.addingTimeInterval(1))
+            accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
         XCTAssertTrue(again.isEmpty)
     }
 
     func testTheLedgerWordsAnAlertInTheModeItIsGiven() async throws {
-        let ledger = NotificationLedger(directory: directory)
         let now = Date(timeIntervalSince1970: 1_757_000_000)
+        let ledger = NotificationLedger(directory: directory, now: { now })
         let low = AccountSummary(
             accountId: "acct", label: "Account acct",
             snapshot: UsageSnapshot(
@@ -574,9 +576,205 @@ final class PreferencesAndLedgerTests: XCTestCase {
                     periodSeconds: 18_000, resetAt: nil, exhausted: false)]))
 
         let claimed = try await ledger.evaluateAndClaim(
-            accounts: [low], settings: NotificationSettings(), percentDisplay: .used, at: now)
+            accounts: [low], settings: NotificationSettings(), percentDisplay: .used)
 
         XCTAssertEqual(claimed.map(\.line), ["Account acct · 5h limit: more than 80% used"])
+    }
+
+    // MARK: - The ledger reads its own clock
+
+    /// One account with one 5-hour window, `remaining` percent left, fetched at `fetchedAt`.
+    private func reading(remaining: Double, at fetchedAt: Date) -> AccountSummary {
+        AccountSummary(
+            accountId: "acct", label: "Account acct",
+            snapshot: UsageSnapshot(
+                accountID: "acct", fetchedAt: fetchedAt, status: .ok,
+                windows: [UsageWindow(
+                    id: "w", label: "5h limit", category: .fiveHour, usedPercent: 100 - remaining,
+                    periodSeconds: 18_000, resetAt: nil, exhausted: false)]))
+    }
+
+    /// Two evaluations racing: one picked up the older snapshot, the other the newer one, and
+    /// the newer one reached the ledger first.
+    ///
+    /// When the caller read the clock before awaiting the ledger, the late one arrived with a
+    /// time earlier than the stamp the newer reading had just left. The replay guard took that
+    /// stamp for one written while the clock ran ahead, ignored it, and evaluated the older
+    /// reading: a warning about a dip the newer reading had already ended. The order is forced
+    /// here by the clock seam and the sequence of awaits, not by timing.
+    func testAnOlderSnapshotEvaluatedAfterANewerOneSaysNothing() async throws {
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: directory, now: { clock.now })
+        let older = reading(remaining: 15, at: now)
+        // The racing caller has picked up `older` here; the newer reading is taken a minute on.
+        clock.advance(by: 60)
+        let newer = reading(remaining: 50, at: clock.now)
+
+        let first = try await ledger.evaluateAndClaim(
+            accounts: [newer], settings: NotificationSettings(), percentDisplay: .left)
+        XCTAssertEqual(first.map(\.line), [])
+
+        let late = try await ledger.evaluateAndClaim(
+            accounts: [older], settings: NotificationSettings(), percentDisplay: .left)
+
+        XCTAssertEqual(late.map(\.line), [], "the older reading must not be evaluated after the newer one")
+        let state = await ledger.states()["acct"]
+        XCTAssertEqual(state?.lowQuotaActive, false)
+        XCTAssertEqual(state?.lastProcessedFetchedAt, newer.snapshot?.fetchedAt)
+    }
+
+    /// A background refresh told to stop after every wait before the claim: reading the
+    /// accounts, reading the settings, reaching the ledger.
+    func testACancelledEvaluationClaimsNothing() async throws {
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let low = reading(remaining: 15, at: now)
+
+        let cancelled = Task { () -> [NotificationEvaluator.Event] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ledger.evaluateAndClaim(
+                accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("a cancelled evaluation must not claim")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        // Nothing was claimed, so the next run still says it.
+        let posts = try await ledger.evaluateAndClaim(
+            accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
+        XCTAssertEqual(posts.map(\.line), ["Account acct · 5h limit: less than 20% remaining"])
+    }
+
+    // MARK: - Standing findings reach the caller
+
+    /// An account whose provider rejected its credential, as `SyncEngine` records it.
+    private func signInExpired(at fetchedAt: Date) -> AccountSummary {
+        AccountSummary(
+            accountId: "acct", label: "Account acct",
+            snapshot: UsageSnapshot(
+                accountID: "acct", fetchedAt: fetchedAt, status: .failed, windows: [],
+                errorMessage: NotificationEvaluator.signInExpiredMessage))
+    }
+
+    /// A healthy account holding `credits` reset credits it can spend.
+    private func holdingCredits(_ credits: Int, at fetchedAt: Date) -> AccountSummary {
+        AccountSummary(
+            accountId: "acct", label: "Account acct",
+            snapshot: UsageSnapshot(
+                accountID: "acct", fetchedAt: fetchedAt, status: .ok,
+                windows: [UsageWindow(
+                    id: "w", label: "5h limit", category: .fiveHour, usedPercent: 20,
+                    periodSeconds: 18_000, resetAt: nil, exhausted: false)],
+                resetCreditCount: credits, applicableResetCreditCount: credits))
+    }
+
+    /// One delivery the system accepts in full: claim, post, confirm.
+    private func posted(
+        _ ledger: NotificationLedger, _ account: AccountSummary
+    ) async throws -> [NotificationEvaluator.Event] {
+        let posts = try await ledger.evaluateAndClaim(
+            accounts: [account], settings: NotificationSettings(), percentDisplay: .left)
+        try await ledger.confirm(posts)
+        return posts
+    }
+
+    /// The ledger returned only claimed edges, so "needs to be reconnected" was built and then
+    /// dropped: a user whose sign-in lapsed was never told.
+    func testAnExpiredSignInIsPostedOnceAndAgainOnlyAfterItCleared() async throws {
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: directory, now: { clock.now })
+
+        let first = try await posted(ledger, signInExpired(at: clock.now))
+        XCTAssertEqual(first.map(\.line), ["Account acct needs to be reconnected"])
+        XCTAssertEqual(first.map(\.key), ["acct|needs-reconnect"])
+        XCTAssertEqual(first.map(\.accountId), ["acct"])
+        XCTAssertEqual(first.map(\.isStanding), [true], "posted without sound")
+
+        // Unchanged, and read back from the file as a background refresh would: a dismissed
+        // notification must not come back on every sync.
+        clock.advance(by: 60)
+        let reopened = NotificationLedger(directory: directory, now: { clock.now })
+        let unchanged = try await posted(reopened, signInExpired(at: clock.now))
+        XCTAssertEqual(unchanged.map(\.line), [])
+
+        // Signed in again: the condition clears and its key is forgotten.
+        clock.advance(by: 60)
+        let cleared = try await posted(reopened, holdingCredits(0, at: clock.now))
+        XCTAssertEqual(cleared.map(\.line), [])
+
+        // Rejected once more: news again.
+        clock.advance(by: 60)
+        let returned = try await posted(reopened, signInExpired(at: clock.now))
+        XCTAssertEqual(returned.map(\.line), ["Account acct needs to be reconnected"])
+    }
+
+    func testAvailableResetCreditsArePostedAgainOnlyWhenTheCountChanges() async throws {
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: directory, now: { clock.now })
+
+        let first = try await posted(ledger, holdingCredits(1, at: clock.now))
+        XCTAssertEqual(first.map(\.line), ["Account acct · 1 reset credit available"])
+
+        clock.advance(by: 60)
+        let same = try await posted(ledger, holdingCredits(1, at: clock.now))
+        XCTAssertEqual(same.map(\.line), [])
+
+        // The same key, so the scheduler replaces the earlier notification with the new count.
+        clock.advance(by: 60)
+        let more = try await posted(ledger, holdingCredits(2, at: clock.now))
+        XCTAssertEqual(more.map(\.line), ["Account acct · 2 reset credits available"])
+        XCTAssertEqual(more.map(\.key), ["acct|credits-available"])
+    }
+
+    /// The scheduler posts a standing finding without sound and an edge with it, so the ledger
+    /// must hand back which is which, also when both arrive in one pass.
+    func testOnlyTheStandingFindingIsMarkedToArriveWithoutSound() async throws {
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let lowWithACredit = AccountSummary(
+            accountId: "acct", label: "Account acct",
+            snapshot: UsageSnapshot(
+                accountID: "acct", fetchedAt: now, status: .ok,
+                windows: [UsageWindow(
+                    id: "w", label: "5h limit", category: .fiveHour, usedPercent: 85,
+                    periodSeconds: 18_000, resetAt: nil, exhausted: false)],
+                resetCreditCount: 1, applicableResetCreditCount: 1))
+
+        let posts = try await posted(ledger, lowWithACredit)
+
+        XCTAssertEqual(posts.map(\.line), [
+            "Account acct · 5h limit: less than 20% remaining",
+            "Account acct · 1 reset credit available",
+        ])
+        XCTAssertEqual(posts.map(\.isStanding), [false, true])
+    }
+
+    func testForgettingAnAccountForgetsWhatItsStandingFindingsSaid() async throws {
+        // Removed and added back under the same id, the account's unchanged finding is news to
+        // the account the user just added.
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: directory, now: { clock.now })
+        _ = try await posted(ledger, holdingCredits(1, at: clock.now))
+
+        try await ledger.forget(accountID: "acct")
+
+        clock.advance(by: 60)
+        let again = try await posted(ledger, holdingCredits(1, at: clock.now))
+        XCTAssertEqual(again.map(\.line), ["Account acct · 1 reset credit available"])
+    }
+
+    func testALedgerWrittenBeforeStandingFindingsKeepsItsClaims() async throws {
+        // The file an earlier build wrote has no `standing` key. Unreadable, it would count as
+        // empty and every delivered threshold would be announced again after the upgrade.
+        try #"{"delivered":{"acct|w|1|warning":{"accountId":"acct","at":"2025-09-04T15:33:20Z"}},"states":[]}"#
+            .write(
+                to: directory.appendingPathComponent("notifications.json"),
+                atomically: true, encoding: .utf8)
+
+        let delivered = await NotificationLedger(directory: directory).hasDelivered("acct|w|1|warning")
+
+        XCTAssertTrue(delivered)
     }
 
 }

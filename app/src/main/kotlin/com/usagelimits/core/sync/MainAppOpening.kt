@@ -1,5 +1,7 @@
 package com.usagelimits.core.sync
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Joins process ON_START and the interval's first activity start, in either callback order. */
@@ -19,8 +21,18 @@ internal class MainAppOpening(
         val previous = job
         job = scope.launch {
             previous?.join()
-            val accounts = claim()
-            if (current == generation) present(accounts)
+            val accounts = try {
+                claim()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A failed claim is a storage failure at app open. The scope carries no
+                // CoroutineExceptionHandler, so before this it killed the process instead of
+                // showing the opening screen.
+                Log.w("MainAppOpening", "reset confirmations could not be claimed", error)
+                null
+            }
+            if (accounts != null && current == generation) present(accounts)
             enqueueSync()
         }
     }

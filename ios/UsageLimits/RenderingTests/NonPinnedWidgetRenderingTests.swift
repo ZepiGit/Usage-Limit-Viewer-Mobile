@@ -201,6 +201,53 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
         }
     }
 
+    func testAReadingTakenAfterItsReportedResetDoesNotAskForARefresh() throws {
+        // Read a minute ago; the provider still reports the weekly reset of two minutes ago.
+        let weekly = GlanceRow(label: "Weekly", category: .weekly, remainingPercent: 5,
+            resetAt: now.addingTimeInterval(-120), severity: .low)
+        let fiveHour = GlanceRow(label: "5h", category: .fiveHour, remainingPercent: 80,
+            resetAt: now.addingTimeInterval(7200), severity: .healthy)
+        let account = GlanceAccount(id: "codex", title: "OpenAI Codex", subtitle: "codex@example.invalid",
+            rows: [fiveHour, weekly], severity: .low, fetchedAt: now.addingTimeInterval(-60),
+            providerID: "codex", connectionStatus: .connected)
+        let snapshot = GlanceSnapshot(accounts: [account], accountCount: 1, updatedAt: account.fetchedAt,
+            nextResetAt: fiveHour.resetAt, overallSeverity: .low, summaryLineShort: fiveHour,
+            summaryLineLong: weekly, staleAfter: staleAfter, percentDisplay: .left,
+            statusIconsEnabled: false, pinnedAccountIDs: [])
+        let pending = String(localized: "Reset · refresh pending")
+
+        // The row the one-window views take, chosen the way they choose it.
+        let focus = try XCTUnwrap(WidgetFocus(snapshot: snapshot, at: now))
+        let p = focus.account.presentation(of: focus.row, at: now, staleAfter: staleAfter, mode: .left)
+        XCTAssertEqual(p.token, "5", "the weekly headline, not the five-hour summary's 80")
+        let speech = WidgetRingSpeech.label(account: focus.account, row: focus.row, presentation: p,
+            date: now, staleAfter: staleAfter)
+        XCTAssertTrue(speech.contains(PercentText.spoken(PercentText.figure(p), .left)), speech)
+        XCTAssertFalse(speech.contains(pending), "a fresh reading must not ask for a refresh: \(speech)")
+
+        // Widgets attach the sign ("5%") in every language; the pattern still accepts a space.
+        let headlineFigure = #"(?<![\d.,])5\s*%"#
+        let summaryFigure = #"(?<![\d.,])80\s*%"#
+        let entry = UsageEntry(date: now, snapshot: snapshot)
+        for (name, view, size) in [
+            ("small", AnyView(UsageWidgetSmallView(entry: entry)), CGSize(width: 158, height: 158)),
+            ("home-ring", AnyView(UsageRingWidgetView(entry: entry)), CGSize(width: 158, height: 158)),
+            ("rectangular", AnyView(UsageAccessoryRectangularView(entry: entry)), CGSize(width: 160, height: 72)),
+        ] {
+            let visible = try words(render(view, size: size)).map(\.text).joined(separator: " ")
+            XCTAssertTrue(visible.contains("Codex"), "\(name) must render its account: \(visible)")
+            XCTAssertNotNil(visible.range(of: headlineFigure, options: .regularExpression),
+                "\(name) must show the weekly headline's 5%: \(visible)")
+            XCTAssertNil(visible.range(of: summaryFigure, options: .regularExpression),
+                "\(name) must not show the five-hour summary's 80%: \(visible)")
+            // "refresh pending" / "Aktualisierung steht aus", matched on a word OCR keeps whole.
+            for word in ["refresh", "Aktualisierung"] {
+                XCTAssertFalse(visible.localizedCaseInsensitiveContains(word),
+                    "\(name) must not ask for a refresh after a fresh read: \(visible)")
+            }
+        }
+    }
+
     func testSmallCreditsKeepAmountAndStatusWithinNativeBoundsAtLargeType() throws {
         for typeSize in [DynamicTypeSize.large, .accessibility5] {
             let image = try render(CreditsSmallView(entry: creditEntry()), size: CGSize(width: 158, height: 158), typeSize: typeSize)

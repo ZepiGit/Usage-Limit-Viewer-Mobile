@@ -176,7 +176,7 @@ public struct AuthorizationRequest: Sendable {
     /// Unguessable, single-use anti-CSRF value. Generate one fresh per
     /// attempt (32 bytes from `PKCE.secureRandom`, hex- or base64url-encoded,
     /// is plenty) and hold on to it until the redirect is validated by
-    /// `OAuthFlows.code(from:expectedState:)`.
+    /// `OAuthFlows.code(from:expectedState:provider:)`.
     public let state: String
 
     /// The PKCE pair for this attempt. Send `challenge`; keep `verifier`.
@@ -400,11 +400,16 @@ public enum OAuthFlows {
     /// - Parameters:
     ///   - callback: the URL the provider redirected the browser back to.
     ///   - expectedState: the `state` issued for this login attempt.
+    ///   - provider: whose redirect this is. Claude's code may carry the
+    ///     state as `code#state`, and Codex's state may carry a suffix; no
+    ///     other provider gets either allowance.
     /// - Returns: the authorisation code. It is a short-lived credential
     ///   bound to this client's PKCE verifier: exchange it at the token
     ///   endpoint promptly, and never log it or embed it in an error.
     /// - Throws: `OAuthCallbackError`.
-    public static func code(from callback: URL, expectedState: String) throws -> String {
+    public static func code(
+        from callback: URL, expectedState: String, provider: ProviderID
+    ) throws -> String {
         var parameters: [String: String] = [:]
         if let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems {
             for item in items where !item.name.isEmpty {
@@ -417,9 +422,27 @@ public enum OAuthFlows {
             }
         }
 
-        // 1. Anti-CSRF first, in constant time — see `timingSafeEqual`.
-        guard let returnedState = parameters["state"],
-              stateMatches(expected: expectedState, returned: returnedState) else {
+        // Anthropic sometimes hands the code back as `code#state` in one parameter. The token
+        // endpoint rejects a code that still carries the fragment, and when the fragment is
+        // present it — not the query parameter — is a state the exchange must see checked.
+        // Only Claude's code is split: `#` is a legal character in any other provider's opaque
+        // code (RFC 6749 appendix A.11), and cutting it there would send a broken code.
+        var code = parameters["code"] ?? ""
+        var fragmentState: String?
+        if provider == .claude, let hash = code.firstIndex(of: "#") {
+            let fragment = String(code[code.index(after: hash)...])
+            fragmentState = fragment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : fragment
+            code = String(code[..<hash])
+        }
+
+        // 1. Anti-CSRF first, in constant time — see `timingSafeEqual`. Every state the browser
+        //    returned, through either channel, has to be the one this attempt issued.
+        let returnedStates = [parameters["state"], fragmentState].compactMap { $0 }
+        guard !returnedStates.isEmpty,
+              returnedStates.allSatisfy({
+                  state($0, answers: expectedState, for: provider)
+              }) else {
             throw OAuthCallbackError.stateMismatch
         }
 
@@ -436,7 +459,7 @@ public enum OAuthFlows {
         }
 
         // 3. Success shape: a code to exchange for tokens.
-        guard let code = parameters["code"], !code.isEmpty else {
+        guard !code.isEmpty else {
             throw OAuthCallbackError.missingCode
         }
         return code
@@ -569,7 +592,16 @@ extension OAuthFlows {
         timingSafeEqual(Array(expected.utf8), Array(received.utf8))
     }
 
-    /// Whether a returned `state` answers the request that issued `expected`.
+    /// Whether a returned `state` answers `provider`'s request that issued `expected`: exactly
+    /// equal, and for Codex alone also with the suffix `stateMatches` allows. Android applies
+    /// the same split per provider, so a callback one platform accepts the other accepts too.
+    static func state(_ returned: String, answers expected: String, for provider: ProviderID) -> Bool {
+        provider == .codex
+            ? stateMatches(expected: expected, returned: returned)
+            : timingSafeEqual(expected, returned)
+    }
+
+    /// Whether a returned Codex `state` answers the request that issued `expected`.
     ///
     /// Exact equality, or `expected` followed by a `.`-separated suffix. OpenAI's authorize
     /// endpoint appends onboarding metadata to the state it echoes for some accounts — the
@@ -678,7 +710,8 @@ extension OAuthFlows {
 /// ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.
 ///
 /// Scope: this exists for PKCE challenge derivation (RFC 7636 §4.2) and for
-/// constant-time comparison in `OAuthFlows`. It is internal on purpose — it
+/// constant-time comparison in `OAuthFlows`, and for credit account ids
+/// (`CreditAccount.shortDigest`). It is internal on purpose — it
 /// is not a general-purpose hashing service and carries no hardening for
 /// hashing secret key material.
 enum SHA256 {

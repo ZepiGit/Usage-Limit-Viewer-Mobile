@@ -13,8 +13,10 @@ public enum Countdown {
     /// a ticking seconds field invites the reader to trust a figure that is only refreshed
     /// every half hour.
     ///
-    /// A sub-minute remainder rounds UP to `1m` rather than down to `0m`: zero reads as "it has
-    /// reset", which is the one thing that is not yet true.
+    /// Any remainder above zero and under a minute, a fraction of a second included, reads
+    /// `<1m`: `0m` or `now` would say "it has reset", which is the one thing that is not yet
+    /// true, and `1m` would invent time the user does not have. Zero and a passed instant read
+    /// `now`. Android's `Countdown.format` says the same (`countdown-under-a-minute.json`).
     ///
     /// The examples throughout are the English `texts`; the arithmetic is the same in any language.
     public static func format(
@@ -33,6 +35,9 @@ public enum Countdown {
         // that same 2^63, so `>=` catches the boundary.
         if interval >= Double(Int.max) { return format(seconds: Int.max, texts: texts) }
         if interval <= Double(Int.min) { return format(seconds: Int.min, texts: texts) }
+        // `Int(_:)` truncates a fraction of a second to 0, which reads "now" while the reset is
+        // still ahead. Android keeps milliseconds and says "<1m" there; so does this side.
+        if interval > 0, interval < 1 { return texts.underOneMinute() }
         return format(seconds: Int(interval), texts: texts)
     }
 

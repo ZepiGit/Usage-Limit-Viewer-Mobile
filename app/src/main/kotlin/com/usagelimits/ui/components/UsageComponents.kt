@@ -286,17 +286,19 @@ fun SegmentedUsageBar(window: UsageWindow, modifier: Modifier = Modifier, height
         drawRect(track)
         var offset = 0.0
         val total = (window.usedPercent ?: window.segments.sumOf { it.usedPercent }).coerceIn(0.0, 100.0)
+        fun drawShare(color: Color, from: Double, to: Double) {
+            val left = size.width * (from / 100).toFloat()
+            val width = size.width * ((to - from) / 100).toFloat()
+            val start = if (layoutDirection == LayoutDirection.Rtl) size.width - left - width else left
+            drawRect(color, topLeft = Offset(start, 0f), size = Size(width, size.height))
+        }
         window.segments.forEachIndexed { index, segment ->
             val end = (offset + segment.usedPercent).coerceIn(offset, total)
-            drawRect(colors[index % colors.size],
-                topLeft = Offset(size.width * (offset / 100).toFloat(), 0f),
-                size = Size(size.width * ((end - offset) / 100).toFloat(), size.height))
+            drawShare(colors[index % colors.size], offset, end)
             offset = end
         }
         if (total - offset >= 0.5) {
-            drawRect(other,
-                topLeft = Offset(size.width * (offset / 100).toFloat(), 0f),
-                size = Size(size.width * ((total - offset) / 100).toFloat(), size.height))
+            drawShare(other, offset, total)
         }
     })
 }
@@ -460,7 +462,7 @@ fun UsageCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(interaction, indication = null, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
             .clip(MaterialTheme.shapes.medium)
             .background(UsageColors.Surface)
             .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)

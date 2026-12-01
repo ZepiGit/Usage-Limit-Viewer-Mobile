@@ -8,6 +8,7 @@ import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.network.JsonSupport
 import com.usagelimits.core.network.ProviderEndpoints.Claude
 import com.usagelimits.core.network.ProviderException
+import com.usagelimits.core.oauth.AuthorizationResponse
 import com.usagelimits.core.oauth.EnglishLoopbackPageTexts
 import com.usagelimits.core.oauth.LoopbackPageTexts
 import com.usagelimits.core.oauth.LoopbackServer
@@ -102,7 +103,12 @@ class ClaudeProvider(
         val listener = server
             ?: throw ProviderException.Unexpected("login was not started")
         val response = try {
-            listener.awaitRedirect(REDIRECT_TIMEOUT_MS)
+            // Every local app can reach the fixed port, so a callback without this attempt's
+            // state, in either channel, gets a 400 and the wait goes on. Without this filter, one
+            // stray `?error=` or foreign code ended the sign-in before the real redirect arrived.
+            listener.awaitRedirect(REDIRECT_TIMEOUT_MS) { callback ->
+                returnsState(callback, expectedState)
+            }
         } finally {
             // One redirect, one attempt: the port is released and the verifier discarded even
             // when the browser never comes back.
@@ -126,14 +132,11 @@ class ClaudeProvider(
         // endpoint rejects the code with the fragment still attached, and when a fragment is
         // present it — not the query parameter — is the state the exchange must echo.
         val code = rawCode.substringBefore('#')
-        val fragmentState = rawCode.substringAfter('#', "").takeIf { it.isNotBlank() }
+        val fragmentState = embeddedState(rawCode)
 
-        // The CSRF control for the whole flow. Every state value the browser returned, through
-        // whichever channel, has to be the one this instance generated.
-        val returnedStates = listOfNotNull(response.state, fragmentState)
-        if (returnedStates.isEmpty() ||
-            returnedStates.any { !Pkce.constantTimeEquals(expectedState, it) }
-        ) {
+        // The CSRF control for the whole flow, checked again on the response that ended the
+        // wait: the code is exchanged only when its state matches.
+        if (!returnsState(response, expectedState)) {
             throw ProviderException.Unexpected("state mismatch")
         }
 
@@ -270,6 +273,21 @@ class ClaudeProvider(
             expiresAt = JsonSupport.expiryAfterSeconds(expiresIn, nowMs()),
         )
     }
+
+    /**
+     * Whether every state value [response] returned, through whichever channel, is the one
+     * this instance generated. The state arrives as the `state` parameter, inside the code as
+     * "code#state", or both; a response with no state at all never matches.
+     */
+    private fun returnsState(response: AuthorizationResponse, expectedState: String): Boolean {
+        val returnedStates = listOfNotNull(response.state, embeddedState(response.code))
+        return returnedStates.isNotEmpty() &&
+            returnedStates.all { Pkce.constantTimeEquals(expectedState, it) }
+    }
+
+    /** The state Anthropic sometimes appends to the code as "code#state". */
+    private fun embeddedState(rawCode: String?): String? =
+        rawCode?.substringAfter('#', "")?.takeIf { it.isNotBlank() }
 
     private fun jsonText(payload: JsonObject): String =
         JsonSupport.json.encodeToString(JsonObject.serializer(), payload)

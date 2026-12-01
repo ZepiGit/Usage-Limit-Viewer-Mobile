@@ -251,9 +251,16 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
         candidates.headline(fetchedAt: fetchedAt, at: date)
     }
 
-    /// The tightest number this block actually shows. Used only for ordering.
+    /// The tightest number this block actually shows. Used only for the Most Critical order.
+    ///
+    /// A headline the provider declares exhausted counts as 0 even when its figure is missing or
+    /// positive (ADR 0004), and no headline or no figure sorts after every known one. Not the
+    /// headline's own rank of -1: that tied 0 only because `band` truncates toward zero, and
+    /// Android's `WidgetDataBuilder` states the same 0. `MostCriticalOrderVectorsTests` proves
+    /// this against `shared/test-vectors/most-critical-order.json`.
     func tightestRemaining(at date: Date) -> Double {
-        representative(at: date).map { headlineRank($0) } ?? .greatestFiniteMagnitude
+        guard let headline = representative(at: date) else { return .greatestFiniteMagnitude }
+        return headline.severity == .exhausted ? 0 : headline.remainingPercent ?? .greatestFiniteMagnitude
     }
 }
 
@@ -465,10 +472,12 @@ public enum GlanceModel {
         }
 
         guard !selected.isEmpty else {
+            // Still the user's age policy and mode: credit balances ride this snapshot, and an
+            // install with only credit accounts publishes nothing else.
             return GlanceSnapshot(
                 accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
                 overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
-                percentDisplay: .left,
+                staleAfter: staleAfter, percentDisplay: percentDisplay,
                 statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs)
         }
 

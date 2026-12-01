@@ -4,6 +4,7 @@
     <string name="widget_compact_description">Compact quota row: 5h, weekly, next reset and status</string>
     <string name="widget_detailed_description">Usage bars and reset times for your chosen accounts</string>
     <string name="widget_minimal_description">Usage rings with account names and reset times</string>
+    <string name="widget_mini_rings_description">One small usage ring per account</string>
     <string name="widget_credits_description">Prepaid API balances, lowest first</string>
 
     <!-- Countdown and freshness labels (core/time/Countdown.kt). Unit abbreviations take no plural. -->
@@ -291,6 +292,7 @@
     <string name="account_remove_confirm">Remove</string>
     <string name="reset_credits_none_available">None available</string>
     <string name="reset_credits_none_apply">None apply to your current limit yet</string>
+    <string name="reset_credits_expired">Expired</string>
     <string name="reset_credits_expires_in">Expires in %1$s</string>
     <string name="reset_credits_empty_hint">Credits appear here when your plan grants one</string>
     <string name="reset_credits_reset_limit">Reset limit</string>
@@ -385,6 +387,8 @@
     <string name="message_reset_failed">Could not apply the reset</string>
     <string name="message_changes_save_failed">Could not save the changes. Try again.</string>
     <string name="message_credit_remove_failed">Could not remove the credit account. Try again.</string>
+    <string name="message_account_remove_failed">Could not remove the account. Try again.</string>
+    <string name="message_account_remove_cleanup_failed">The account was removed, but its status icon pin could not be cleared. Widgets were asked to refresh.</string>
 
     <!-- Navigation tabs (navigation/UsageLimitsNavigation.kt). -->
     <string name="tab_overview">Overview</string>
@@ -427,6 +431,8 @@
     <string name="widget_reconnect_account">Reconnect account</string>
     <string name="widget_update_failed_last_known">Update failed · last known data</string>
     <string name="widget_data_out_of_date">Data is out of date</string>
+    <string name="widget_update_failed_no_data">Update failed · no data yet</string>
+    <string name="widget_not_read_yet">Not read yet</string>
     <string name="widget_some_limits_not_updated">Some limits could not be updated</string>
     <string name="widget_ring_out_partial">Out · Partial update</string>
     <string name="widget_ring_partial">Partial update</string>
@@ -551,6 +557,8 @@
     <string name="stored_offline">No network connection</string>
     <string name="stored_malformed">Unexpected response from provider</string>
     <string name="stored_login_cancelled">Sign-in was cancelled</string>
+    <string name="stored_login_port_in_use">Port %1$d is in use, so the sign-in cannot be received. Close whatever is using it and try again.</string>
+    <string name="stored_login_listener_unavailable">The sign-in could not open a local listener for the browser\'s reply. Try again.</string>
     <string name="stored_refresh_failed">Refresh failed</string>
     <string name="stored_unexpected">Unexpected error while refreshing</string>
     <string name="stored_dns">Could not look up %1$s. Check the connection, or a DNS filter that may block it.</string>

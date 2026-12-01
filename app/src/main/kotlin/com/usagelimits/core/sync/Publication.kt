@@ -79,7 +79,7 @@ internal class OutOfAppPublication(
         repaint = { WidgetUpdater.refreshAll(context, settings) },
         scheduleBoundary = scheduleBoundary,
         publishStatusIcons = { restoreDismissed -> statusIcons.publish(restoreDismissed) },
-        publishAlerts = { notifications.publishFor(repository.accountUsageOnce()) },
+        publishAlerts = { notifications.publishFor(repository::accountUsageOnce) },
     )
 
     override suspend fun cacheMoved() {

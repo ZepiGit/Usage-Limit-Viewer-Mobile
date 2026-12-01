@@ -279,13 +279,14 @@ public actor UsageHTTPClient {
             if budgetSpent {
                 if status == 429 {
                     return .failed(.rateLimited(retryAfter: Self.retryAfter(
-                        headerFields["retry-after"], at: now()
+                        headerFields["retry-after"], serverDate: headerFields["date"], at: now()
                     )))
                 }
                 return .failed(.status(code: status, body: Self.truncated(text)))
             }
 
-            let suggested = Self.retryAfter(headerFields["retry-after"], at: now())
+            let suggested = Self.retryAfter(
+                headerFields["retry-after"], serverDate: headerFields["date"], at: now())
             let wait = suggested.map { min($0, Self.maximumWait) }
                 ?? Self.backoffDelay(afterAttempt: attemptIndex)
             return .waitAndRetry(wait)
@@ -355,7 +356,11 @@ public actor UsageHTTPClient {
     // MARK: Retry-After
 
     /// Reads delay-seconds or an HTTP-date. The retry loop and sync policy apply their own caps.
-    private static func retryAfter(_ raw: String?, at reference: Date) -> TimeInterval? {
+    ///
+    /// An HTTP-date is measured against the response's own `Date` when it carries a valid one,
+    /// as Android does: the server meant the gap between its two dates, and a device clock a
+    /// minute fast would otherwise read a 30-second hint as zero and ask again at once.
+    private static func retryAfter(_ raw: String?, serverDate: String?, at reference: Date) -> TimeInterval? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
@@ -365,7 +370,8 @@ public actor UsageHTTPClient {
             return min(TimeInterval(trimmed) ?? .greatestFiniteMagnitude, .greatestFiniteMagnitude)
         }
         guard let date = httpDate(trimmed) else { return nil }
-        return max(0, date.timeIntervalSince(reference))
+        let sent = serverDate.flatMap { httpDate($0.trimmingCharacters(in: .whitespaces)) }
+        return max(0, date.timeIntervalSince(sent ?? reference))
     }
 
     /// Parses an HTTP-date in the IMF-fixdate form

@@ -64,6 +64,13 @@ data class UpcomingReset(
     val severity: Severity,
 )
 
+/**
+ * This window's reset time if the Resets timeline lists it at [nowMs], else null. A reset at or
+ * before [nowMs] has already happened, and a window without one has nothing to list. iOS applies
+ * the same cut (`UpcomingResets.windows`); `shared/test-vectors/upcoming-resets.json` pins both.
+ */
+internal fun UsageWindow.upcomingResetAt(nowMs: Long): Long? = resetAt?.takeIf { it > nowMs }
+
 /** Everything the screens render. */
 data class UsageUiState(
     val accounts: List<AccountUsage> = emptyList(),
@@ -107,12 +114,11 @@ data class UsageUiState(
         accounts.mapNotNull { it.snapshot?.severityAt(nowMs, staleAfterMs) }.maxOrNull()
             ?: Severity.STALE
 
-    /** Chronological reset timeline; past events are dropped by the screen. */
+    /** Chronological reset timeline of the resets still ahead at [nowMs]. */
     fun upcomingResets(nowMs: Long): List<UpcomingReset> =
         accounts.flatMap { usage ->
             usage.snapshot?.windows.orEmpty().mapNotNull { window ->
-                val resetAt = window.resetAt ?: return@mapNotNull null
-                if (resetAt <= nowMs) return@mapNotNull null
+                val resetAt = window.upcomingResetAt(nowMs) ?: return@mapNotNull null
                 UpcomingReset(
                     accountId = usage.account.localId,
                     accountLabel = usage.account.label,
@@ -198,6 +204,13 @@ class UsageViewModel internal constructor(
                     else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
                 }
                 container.publication.cacheMoved()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A settings read, a provider read or the cache write can fail before any outcome
+                // was recorded. That must not kill the process, as an uncaught failure in
+                // viewModelScope would.
+                transientMessage.value = appContext.getString(R.string.message_refresh_failed)
             } finally {
                 refreshing.value = false
             }
@@ -215,6 +228,13 @@ class UsageViewModel internal constructor(
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
                 container.syncEngine.syncAccount(accountId)
                 container.publication.cacheMoved()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A settings or cache read can fail before syncAccount had anything to record.
+                // viewModelScope has no CoroutineExceptionHandler, so an uncaught failure here
+                // killed the process.
+                transientMessage.value = appContext.getString(R.string.message_refresh_failed)
             } finally {
                 refreshing.value = false
             }
@@ -299,26 +319,45 @@ class UsageViewModel internal constructor(
             // deletion and the widget refresh left the home screen showing the account that
             // was just removed — widgets do not observe the database, they are told.
             withContext(NonCancellable) {
-                val account = container.repository.account(accountId) ?: return@withContext
-                // Under the same lock a refresh holds, which this did not take before. A
-                // refresh checks that the reference still exists and then writes the rotated
-                // pair back; a delete landing between those two steps was undone by the write,
-                // and the account the user removed kept a live credential in the keystore with
-                // no row naming it. Each store call is atomic on its own — it is the SEQUENCE
-                // that has to be serialised, so sign-out and refresh share one lock.
-                container.syncEngine.withCredentialLock(account.credentialReference) {
-                    // Credentials go first: if this crashed between the two, an orphaned
-                    // account row is recoverable, an orphaned credential is not visible to
-                    // the user at all.
-                    container.credentialStore.delete(account.credentialReference)
-                    container.repository.deleteAccount(accountId)
+                try {
+                    val account = container.repository.account(accountId) ?: return@withContext
+                    // Under the same lock a refresh holds, which this did not take before. A
+                    // refresh checks that the reference still exists and then writes the rotated
+                    // pair back; a delete landing between those two steps was undone by the write,
+                    // and the account the user removed kept a live credential in the keystore with
+                    // no row naming it. Each store call is atomic on its own — it is the SEQUENCE
+                    // that has to be serialised, so sign-out and refresh share one lock.
+                    container.syncEngine.withCredentialLock(account.credentialReference) {
+                        // Credentials go first: if this crashed between the two, an orphaned
+                        // account row is recoverable, an orphaned credential is not visible to
+                        // the user at all.
+                        container.credentialStore.delete(account.credentialReference)
+                        container.repository.deleteAccount(accountId)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // A failing keystore delete leaves the account row in place. Telling the user
+                    // is the recovery: they can retry the removal, whereas before this the
+                    // uncaught exception killed the process with the account still present.
+                    transientMessage.value = appContext.getString(R.string.message_account_remove_failed)
+                    return@withContext
                 }
                 // Its pin goes with it, so it no longer counts against the three a person may pin.
                 // release stores that change in turn with the other status icon changes and
                 // publishes the presentation event, which also repaints the widgets. A widget
                 // set to this account keeps its exact scope and shows nothing, rather than
                 // silently exposing other accounts through the automatic scope.
-                container.statusIconChanges.release(accountId)
+                try {
+                    container.statusIconChanges.release(accountId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // The account is already gone. Cleanup can be retried without restoring it,
+                    // and the repaint must still remove its data from the home screen.
+                    transientMessage.value = appContext.getString(R.string.message_account_remove_cleanup_failed)
+                    container.publication.presentationChanged()
+                }
             }
         }
     }

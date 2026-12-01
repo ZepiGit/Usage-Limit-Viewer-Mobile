@@ -257,7 +257,7 @@ class WindowPresentationTest {
         // Fetched after the reset, the cache already describes the new window.
         assertEquals(ReadingValidity.CURRENT, w.readingValidity(stale = false, fetchedAt = 12_000L, nowMs = 15_000L))
         assertEquals(ReadingValidity.CURRENT, w.readingValidity(stale = false, fetchedAt = 5_000L, nowMs = 8_000L))
-        // No fetch time, as on the lead strip, never reads as reset due.
+        // No fetch time never reads as reset due.
         assertEquals(ReadingValidity.CURRENT, w.readingValidity(stale = false, fetchedAt = null, nowMs = 15_000L))
     }
 

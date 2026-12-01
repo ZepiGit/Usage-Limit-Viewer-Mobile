@@ -38,14 +38,23 @@ enum NotificationScheduler {
     ///
     /// Each request carries the event's own key as its identifier. Re-posting the same key
     /// replaces rather than stacks, so even a bug upstream cannot produce two copies of one
-    /// alert sitting in Notification Centre.
-    static func post(_ events: [NotificationEvaluator.Event]) async {
+    /// alert sitting in Notification Centre. A standing finding keeps its key while it holds
+    /// (one per account and finding), so when the ledger hands it back reworded — three reset
+    /// credits instead of two — the new sentence replaces the old one.
+    ///
+    /// Returns the events the system refused, `notificationsNotAllowed` while notifications are
+    /// off among them, so the container can offer a refused standing finding again.
+    static func post(_ events: [NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event] {
         let centre = UNUserNotificationCenter.current()
+        var refused: [NotificationEvaluator.Event] = []
         for event in events {
             let content = UNMutableNotificationContent()
             content.title = "Usage Limits"
             content.body = event.line
-            content.sound = .default
+            // A standing finding restates a condition, so it arrives without sound; an edge,
+            // something that just changed, keeps it. One notification per event, so this is
+            // Android's rule (silent unless the post carries an alert) applied per post.
+            content.sound = event.isStanding ? nil : .default
             content.categoryIdentifier = categoryIdentifier
             // Opens the account rather than the app's last tab: the alert names one account, so
             // the tap should land on it.
@@ -53,8 +62,13 @@ enum NotificationScheduler {
 
             // No trigger: delivered immediately. These describe something that has already
             // happened, and a quota alert scheduled for later is a quota alert about the past.
-            try? await centre.add(
-                UNNotificationRequest(identifier: event.key, content: content, trigger: nil))
+            do {
+                try await centre.add(
+                    UNNotificationRequest(identifier: event.key, content: content, trigger: nil))
+            } catch {
+                refused.append(event)
+            }
         }
+        return refused
     }
 }

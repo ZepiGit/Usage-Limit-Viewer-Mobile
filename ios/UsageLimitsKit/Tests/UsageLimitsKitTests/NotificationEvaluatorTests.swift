@@ -14,10 +14,14 @@ final class NotificationEvaluatorTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_757_000_000)
     private let settings = NotificationSettings()
 
-    /// The publisher, reduced to the two things that decide what a user sees.
+    /// The ledger's own step, without its file: the evaluator, then `NotificationLedger.advance`
+    /// on an in-memory copy of what the ledger stores, then `record` of every post.
+    ///
+    /// A hand-written copy of the ledger here once appended every standing finding while the
+    /// real ledger dropped them all, so these tests passed while iOS never posted an expired
+    /// sign-in. Returning what `advance` returns keeps the two from drifting apart again.
     private final class Publisher {
-        private var consumed = Set<String>()
-        private var states: [String: NotificationEvaluator.AccountState] = [:]
+        private var memory = NotificationLedger.Stored()
 
         func sync(
             _ accounts: [AccountSummary],
@@ -26,16 +30,17 @@ final class NotificationEvaluatorTests: XCTestCase {
             percentDisplay: PercentDisplay = .left
         ) -> [String] {
             let outcome = NotificationEvaluator.evaluate(
-                accounts: accounts, settings: settings, states: states, now: now,
-                percentDisplay: percentDisplay)
-            states = Dictionary(uniqueKeysWithValues: outcome.states.map { ($0.accountId, $0) })
-            // Claim before posting, as the real publisher does.
-            let fresh = outcome.events.filter { consumed.insert($0.key).inserted }
-            return fresh.map(\.line).filter { !$0.isEmpty } + outcome.standingFindings
+                accounts: accounts, settings: settings,
+                states: Dictionary(uniqueKeysWithValues: memory.states.map { ($0.accountId, $0) }),
+                now: now, percentDisplay: percentDisplay)
+            let posts = NotificationLedger.advance(&memory, with: outcome, at: now)
+            // Every post is accepted, as on a device with notifications on.
+            NotificationLedger.record(posts, in: &memory)
+            return posts.map(\.line)
         }
 
         func state(_ accountId: String) -> NotificationEvaluator.AccountState? {
-            states[accountId]
+            memory.states.first { $0.accountId == accountId }
         }
     }
 
@@ -166,15 +171,17 @@ final class NotificationEvaluatorTests: XCTestCase {
     private struct ThresholdStep: Decodable {
         let remaining: Double?
         let fetchedOffsetMs: Int64
+        let nowOffsetMs: Int64
         let expectedLines: [String]
         let expectedEpisode: Int
         let expectedActive: Bool
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["remaining", "fetchedOffsetMs", "expectedLines", "expectedEpisode", "expectedActive"])
+            try requireExactKeys(decoder, ["remaining", "fetchedOffsetMs", "nowOffsetMs", "expectedLines", "expectedEpisode", "expectedActive"])
             let c = try decoder.container(keyedBy: Keys.self)
             remaining = try c.decodeIfPresent(Double.self, forKey: Keys("remaining"))
             fetchedOffsetMs = try c.decode(Int64.self, forKey: Keys("fetchedOffsetMs"))
+            nowOffsetMs = try c.decode(Int64.self, forKey: Keys("nowOffsetMs"))
             expectedLines = try c.decode([String].self, forKey: Keys("expectedLines"))
             expectedEpisode = try c.decode(Int.self, forKey: Keys("expectedEpisode"))
             expectedActive = try c.decode(Bool.self, forKey: Keys("expectedActive"))
@@ -192,7 +199,7 @@ final class NotificationEvaluatorTests: XCTestCase {
                 let context = "\(vector.name), reading \(index)"
                 XCTAssertEqual(publisher.sync([
                     account(remaining: step.remaining, fetchedAt: now.addingTimeInterval(Double(step.fetchedOffsetMs) / 1_000)),
-                ], settings, now), step.expectedLines, context)
+                ], settings, now.addingTimeInterval(Double(step.nowOffsetMs) / 1_000)), step.expectedLines, context)
                 let state = try XCTUnwrap(publisher.state("acct"), context)
                 XCTAssertEqual(state.lowQuotaEpisode, step.expectedEpisode, "\(context): episode")
                 XCTAssertEqual(state.lowQuotaActive, step.expectedActive, "\(context): active")
@@ -414,11 +421,12 @@ final class NotificationEvaluatorTests: XCTestCase {
                 "Account acct · a reset credit expires in 1h",
                 "Account acct · 1 reset credit available",
             ])
+        // The deadline was said, and the same one credit is still available: nothing new.
         XCTAssertEqual(
             publisher.sync(
                 [account(remaining: 80, fetchedAt: now.addingTimeInterval(1), credits: [credit])],
                 settings, now),
-            ["Account acct · 1 reset credit available"])
+            [])
     }
 
     func testACreditEnteringTheWindowLaterIsAnnounced() {

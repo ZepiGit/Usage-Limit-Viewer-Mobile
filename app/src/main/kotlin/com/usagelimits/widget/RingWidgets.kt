@@ -58,7 +58,7 @@ open class AccountRingsWidget(private val mini: Boolean) : GlanceAppWidget() {
             val ringSize = if (mini) (minOf((size.width.value - 8f) / columns, rowHeight.value) - 8f).coerceIn(16f, 52f).dp
                 else minOf(rowHeight - 8.dp, (size.width - 20.dp) / columns - (96f * fontScale.coerceAtLeast(1f)).dp).coerceAtLeast(40.dp)
             val verticalInset = if (mini) 4.dp else ((size.height - rowHeight) / 2).coerceIn(0.dp, 10.dp)
-            CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides mode) {
+            CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides mode, LocalWidgetZone provides view.zone) {
                 Column(GlanceModifier.fillMaxSize().panelCorner()
                     .background(style.background.color)
                     .padding(horizontal = if (mini) 4.dp else 10.dp, vertical = verticalInset)) {
@@ -105,7 +105,7 @@ private fun RingAccountRow(context: Context, group: List<WidgetAccount>, columns
                         account.restrictions.isNotEmpty() -> resources.getString(R.string.widget_ring_limited, account.restrictions.joinToString())
                         ringLimit(account)?.remainingPercent == null -> resources.getString(R.string.widget_ring_quota_unknown)
                         else -> ringLimit(account)?.let { limit ->
-                            limit.resetAt?.let { "${limit.labelText(resources)} · ${compactRingReset(context, it)}" }
+                            limit.resetAt?.let { "${limit.labelText(resources)} · ${compactRingReset(context, it, LocalWidgetZone.current)}" }
                         } ?: resources.getString(R.string.widget_ring_no_reset)
                     }, maxLines = 2,
                         style = widgetText(style.textSecondary, 11))
@@ -162,17 +162,18 @@ internal fun ringCentreFigure(p: WindowPresentation): String? {
  * What a screen reader hears for one ring. Shared by the placed widgets and the configuration
  * preview so the preview cannot describe a ring differently from the widget it stands for.
  */
-internal fun ringDescription(resources: Resources, account: WidgetAccount, presentation: WindowPresentation): String {
+internal fun ringDescription(resources: Resources, account: WidgetAccount, presentation: WindowPresentation,
+    nowMs: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     val window = ringLimit(account)
-    val reset = Countdown.absoluteResetLabel(window?.resetAt, System.currentTimeMillis(),
+    val reset = Countdown.absoluteResetLabel(window?.resetAt, nowMs, zone,
         locale = resources.configuration.locales[0], texts = ResourceCountdownTexts(resources))
     val reading = if (presentation.hasFigure) {
         "${percentFigure(presentation.token, resources)} ${resources.getString(percentSpokenClauseRes(presentation.side))}"
     } else resources.getString(R.string.widget_ring_quota_unknown)
     val validity = when {
         account.requiresReauthentication -> R.string.widget_ring_desc_reconnect
-        account.severity == Severity.ERROR -> R.string.widget_update_failed_last_known
-        account.severity == Severity.STALE && window?.resetElapsed != true -> R.string.widget_data_out_of_date
+        account.severity == Severity.ERROR -> if (account.measured) R.string.widget_update_failed_last_known else R.string.widget_update_failed_no_data
+        account.severity == Severity.STALE && window?.resetElapsed != true -> if (account.measured) R.string.widget_data_out_of_date else R.string.widget_not_read_yet
         else -> null
     }
     return listOfNotNull(
@@ -184,16 +185,14 @@ internal fun ringDescription(resources: Resources, account: WidgetAccount, prese
     ).joinToString(", ")
 }
 
-internal fun compactRingReset(context: Context, resetAt: Long): String {
-    val now = System.currentTimeMillis()
-    val texts = ResourceCountdownTexts(context.resources)
-    if (resetAt <= now) return texts.resetDue()
-    val zone = java.time.ZoneId.systemDefault()
-    val reset = java.time.Instant.ofEpochMilli(resetAt).atZone(zone)
-    return if (reset.toLocalDate() == java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) {
-        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(resetAt))
-    } else reset.format(java.time.format.DateTimeFormatter.ofPattern(texts.resetDatePattern(), java.util.Locale.getDefault()))
-}
+internal fun compactRingReset(context: Context, resetAt: Long, zone: java.time.ZoneId,
+    nowMs: Long = System.currentTimeMillis()): String = Countdown.absoluteResetStamp(
+    resetAt,
+    nowMs,
+    zone,
+    locale = context.resources.configuration.locales[0],
+    texts = ResourceCountdownTexts(context.resources),
+)!!
 
 /**
  * One ring: the displayed share as a data-hue arc over a track. The big rings carry the % in
@@ -213,7 +212,7 @@ private fun RingMark(account: WidgetAccount, size: androidx.compose.ui.unit.Dp, 
                 160,
                 p.fill?.times(100.0),
                 ringAccent(account, style).toArgb(), style.trackArgb)),
-            ringDescription(resources, account, p),
+            ringDescription(resources, account, p, zone = LocalWidgetZone.current),
             GlanceModifier.fillMaxSize())
         if (mini) {
             WidgetLogo(account, miniLogoSize(size, account.providerId))

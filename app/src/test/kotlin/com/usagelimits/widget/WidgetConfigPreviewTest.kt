@@ -27,6 +27,7 @@ import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.FigureFont
 import com.usagelimits.ui.theme.UsageLimitsTheme
 import org.junit.Assert.assertEquals
@@ -261,7 +262,8 @@ class WidgetConfigPreviewTest {
             UsageLimitsTheme {
                 androidx.compose.runtime.key(config) {
                     WidgetConfigScreen(stored, config, "Usage Bars", saving = false, error = null,
-                        percentDisplay = PercentDisplay.LEFT, onCancel = {}, onSave = { _, _, _, _, _ -> })
+                        percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+                        onCancel = {}, onSave = { _, _, _, _, _ -> })
                 }
             }
         }
@@ -285,7 +287,8 @@ class WidgetConfigPreviewTest {
         compose.setContent {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(fixtureUsage()), null, "Usage Bars", saving = false, error = null,
-                    percentDisplay = appMode, onCancel = {}, onSave = { _, _, _, _, _ -> })
+                    percentDisplay = appMode, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+                    onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }
         compose.waitForIdle()
@@ -294,5 +297,36 @@ class WidgetConfigPreviewTest {
         compose.waitForIdle()
         assertEquals("the app setting changes the preview", 1, texts("40% used").size)
         assertTrue("the previous figure is gone", texts("60% left").isEmpty())
+    }
+
+    /**
+     * The preview ages a reading at the placed widget's threshold: twice the sync interval, never
+     * under 45 minutes. A reading 90 minutes old is current at 180 minutes (threshold six hours)
+     * and stale at 30 (threshold one hour). The preview renders at a fixed instant, so neither the
+     * host clock nor the time this test takes can move the reading's age.
+     */
+    @Test
+    fun `the configuration preview ages a reading by the app's sync interval`() {
+        val now = 1_800_000_000_000L
+        val fetchedAt = now - 90 * 60_000L
+        val usage = AccountUsage(
+            ProviderAccount("a", ProviderId.CLAUDE, "ext", "fixture@example.invalid", null, "Pro", "ref", fetchedAt, fetchedAt),
+            UsageSnapshot("a", fetchedAt, SnapshotStatus.OK, windows = listOf(
+                UsageWindow("week", "Weekly", WindowCategory.WEEKLY, 40.0, 604_800, now + 86_400_000, false))),
+        )
+        var interval by mutableStateOf(180)
+        compose.setContent {
+            UsageLimitsTheme {
+                WidgetConfigScreen(listOf(usage), null, "Account Rings", saving = false, error = null,
+                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = interval, nowMs = now,
+                    onCancel = {}, onSave = { _, _, _, _, _ -> })
+            }
+        }
+        compose.waitForIdle()
+        assertEquals("the ring is previewed", 1, spoken("60% remaining").size)
+        assertTrue("at 180 minutes a 90-minute-old reading is current", spoken("Data is out of date").isEmpty())
+        compose.runOnIdle { interval = 30 }
+        compose.waitForIdle()
+        assertEquals("at 30 minutes the same reading is stale", 1, spoken("Data is out of date").size)
     }
 }

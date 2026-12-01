@@ -540,7 +540,7 @@ private fun OverviewAccountRow(
         Modifier
             .fillMaxWidth()
             // The whole row takes the press; its highlight is drawn inside the card's shape.
-            .then(if (onClick == null) Modifier else Modifier.clickable(interaction, indication = null, onClick = onClick))
+            .then(if (onClick == null) Modifier else Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick))
             .clip(shape)
             .background(UsageColors.Surface)
             .then(if (onClick == null) Modifier else Modifier.indication(interaction, ripple()))

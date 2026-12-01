@@ -165,8 +165,33 @@ data class CreditAccount(
         const val TEAM_ID_KEY = "teamId"
         const val LOW_THRESHOLD_KEY = "lowThreshold"
 
-        /** `credit-<provider>-<digest of the key>`: the same key pasted again is the same account. */
-        fun idFor(provider: CreditProviderId, keyDigest: String): String = "credit-${provider.id}-$keyDigest"
+        /**
+         * `credit-<provider>-<digest of the key>`, then `-<region>` for a region other than
+         * international and `-team-<digest of the team id>` for a team. The region and the team
+         * pick which balance the key reads, so one organisation-wide key added for two teams is
+         * two accounts. With neither it is the id every account had before they counted, so
+         * those accounts keep theirs. The same key, region and team pasted again is the same
+         * account.
+         */
+        fun idFor(
+            provider: CreditProviderId,
+            keyDigest: String,
+            region: ProviderRegion = ProviderRegion.INTL,
+            teamDigest: String? = null,
+        ): String = buildString {
+            append("credit-${provider.id}-$keyDigest")
+            if (region != ProviderRegion.INTL) append("-${region.id}")
+            if (teamDigest != null) append("-team-$teamDigest")
+        }
+
+        /**
+         * Where an account with neither a region other than international nor a team goes when
+         * its bare id ([idFor] without either) is held by an account from before they counted
+         * that carries a region or a team: the bare id plus `-unscoped`. [idFor] never appends
+         * that segment, so this id collides with none it produces. Only Android filed such
+         * accounts under the bare id; the Kit's older ids have another form.
+         */
+        fun unscopedIdFor(bareId: String): String = "$bareId-unscoped"
 
         fun referenceFor(id: String): String = "credit:$id"
     }

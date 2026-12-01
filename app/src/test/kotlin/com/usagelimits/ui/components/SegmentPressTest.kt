@@ -239,7 +239,8 @@ class SegmentPressTest {
         compose.setContent {
             UsageLimitsTheme(appTheme = AppTheme.WARM_DARK) {
                 WidgetConfigScreen(accounts = emptyList(), initial = null, kind = "Usage Bars", saving = false,
-                    error = null, percentDisplay = PercentDisplay.LEFT, onCancel = {},
+                    error = null, percentDisplay = PercentDisplay.LEFT,
+                    syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES, onCancel = {},
                     onSave = { _, _, _, _, _ -> error("A text tone choice must not save the widget") })
             }
         }

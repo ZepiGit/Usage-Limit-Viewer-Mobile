@@ -34,7 +34,7 @@ Widgets follow the launcher or WidgetKit family, not a fixed pixel size. Usage w
 | Account Rings | 4×3, 4×2, 2×2 |
 | Mini Rings | 4×1, 2×2, 1×2 |
 | Usage Bars | 4×4, 4×2, 2×2 |
-| Usage Summary | 4×2, 4×1, 2×2 |
+| Usage Summary | 4×1 target on Android 12+; width depends on the launcher, height is always one row (the two-row frames in Widgets are renders) |
 | Credits | 4×4, 4×2, 2×2 (always the dark widget panel). Android’s smallest Credits tile has a 110 × 110 dp minimum. |
 
 On iOS, the standard tiles have small, medium, large and rectangular Lock Screen forms. Usage Ring has small and circular Lock Screen forms. Pinned accounts has rectangular, circular and inline Lock Screen forms (see [Status icons](status-icons.md)). Credits widgets list up to one, three or six accounts depending on size, worst first.

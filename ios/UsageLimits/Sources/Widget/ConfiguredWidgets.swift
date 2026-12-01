@@ -126,7 +126,9 @@ struct ConfiguredUsageProvider: AppIntentTimelineProvider {
             Entry(date: date, snapshot: capture.selectedSnapshot(at: date),
                 transparent: configuration.transparent, tone: configuration.tone, outcome: outcome)
         }
-        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(900)))
+        // One budgeted reload, where the cached numbers turn wrong rather than merely old: the
+        // same rule as the legacy tiles, decided in the Kit from this capture.
+        return Timeline(entries: entries, policy: .after(capture.reloadDate(after: now)))
     }
 
     /// Resolves everything one request needs, once: one snapshot read, at most one preset
@@ -289,7 +291,7 @@ struct ConfiguredRingGrid: View {
                                         if account.connectionStatus == .reconnectRequired { Text("Reconnect").usageFont(.micro) }
                                         else if let message = account.statusMessage { Text(verbatim: DisplayText.stored(message)).usageFont(.micro).lineLimit(2) }
                                         // Passed resets need an overdue label; future-day resets need a date, not only a time.
-                                        else if let reset = GlanceText.resetLine(resetAt: limit?.resetAt, now: entry.date) {
+                                        else if let reset = GlanceText.resetLine(of: limit, in: account, now: entry.date) {
                                             Text(verbatim: reset).usageFont(.micro).lineLimit(1)
                                         }
                                     }.foregroundStyle(ink.primary)

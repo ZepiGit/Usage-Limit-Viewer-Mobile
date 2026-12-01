@@ -25,6 +25,7 @@ import com.usagelimits.core.model.ProviderId
 import com.usagelimits.feature.UsageUiState
 import com.usagelimits.feature.overview.OverviewScreen
 import com.usagelimits.ui.components.TextAction
+import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageLimitsTheme
 import org.junit.Assert.assertEquals
@@ -75,7 +76,7 @@ class ClickTargetTest {
     }
 
     @Test
-    fun `a List row takes a tap in every corner of its box`() {
+    fun `a List row is a button and takes a tap in every corner of its box`() {
         var opened = 0
         compose.setContent {
             UsageLimitsTheme {
@@ -87,9 +88,20 @@ class ClickTargetTest {
             }
         }
 
-        compose.onNode(hasClickAction() and hasAnyDescendant(hasContentDescription("Headline", substring = true))).tapEveryCorner()
+        compose.onNode(button and hasClickAction() and hasAnyDescendant(hasContentDescription("Headline", substring = true))).tapEveryCorner()
 
         assertEquals("taps taken in the four corners", 4, opened)
+    }
+
+    @Test
+    fun `a clickable card is announced as a button`() {
+        compose.setContent {
+            UsageLimitsTheme {
+                UsageCard(onClick = {}) {}
+            }
+        }
+
+        compose.onNode(button).assert(hasClickAction())
     }
 
     @Test

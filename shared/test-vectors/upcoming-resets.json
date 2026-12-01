@@ -1,0 +1,9 @@
+{
+  "description": "The Resets timeline lists a usage window only when its reset is strictly after now. A reset before now or exactly at now has already happened, and a window without a reset time has nothing to list. The listed windows keep the order they were given; sorting them soonest first is each screen's own step. Times are epoch milliseconds. Values are hand-written.",
+  "vectors": [
+    {"name":"only a reset strictly after now is listed","now":1800000000000,"windows":[{"id":"passed","resetAt":1799999940000},{"id":"atNow","resetAt":1800000000000},{"id":"oneSecondAhead","resetAt":1800000001000},{"id":"noReset","resetAt":null}],"listed":["oneSecondAhead"]},
+    {"name":"one millisecond after now is listed","now":1800000000000,"windows":[{"id":"justAhead","resetAt":1800000000001}],"listed":["justAhead"]},
+    {"name":"the remaining windows keep the order they came in","now":1800000000000,"windows":[{"id":"weekLater","resetAt":1800604800000},{"id":"passed","resetAt":1799999999000},{"id":"inOneSecond","resetAt":1800000001000},{"id":"atNow","resetAt":1800000000000},{"id":"inAnHour","resetAt":1800003600000}],"listed":["weekLater","inOneSecond","inAnHour"]},
+    {"name":"only passed resets list nothing","now":1800000000000,"windows":[{"id":"passed","resetAt":1799999999999},{"id":"atNow","resetAt":1800000000000}],"listed":[]}
+  ]
+}

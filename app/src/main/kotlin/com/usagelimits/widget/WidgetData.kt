@@ -87,6 +87,8 @@ data class WidgetAccount(
     val restrictions: List<String> = emptyList(),
     /** A usable quota can coexist with an unsuccessful optional endpoint. */
     val partialUpdate: Boolean = false,
+    /** False until a reading has succeeded, so a failure cannot speak of last known data. */
+    val measured: Boolean = true,
 ) {
     /**
      * Whether the cached reading itself is to be trusted: STALE or ERROR while it is not, null
@@ -271,11 +273,17 @@ object WidgetDataBuilder {
     /**
      * Tie-break within one rank: the tightest number the card actually shows, ascending.
      *
-     * An account with no readable number sorts last inside its rank — there is nothing to
-     * compare, and a known percentage is the more useful thing to put first.
+     * A headline the provider declares exhausted counts as 0 even when its figure is missing or
+     * positive (ADR 0004), as the Kit does: ranking such a headline by its raw figure made
+     * Android and iOS lead with different exhausted accounts from the same cache. An account
+     * with no readable number sorts last inside its rank — there is nothing to compare, and a
+     * known percentage is the more useful thing to put first. `MostCriticalOrderVectorsTest`
+     * proves this against `shared/test-vectors/most-critical-order.json`.
      */
-    private fun WidgetAccount.tightestRemaining(): Double =
-        representative?.remainingPercent ?: Double.MAX_VALUE
+    private fun WidgetAccount.tightestRemaining(): Double {
+        val headline = representative ?: return Double.MAX_VALUE
+        return if (headline.severity == Severity.EXHAUSTED) 0.0 else headline.remainingPercent ?: Double.MAX_VALUE
+    }
 
     /**
      * Five-point buckets, so sub-point drift cannot reorder a home screen.
@@ -343,6 +351,7 @@ object WidgetDataBuilder {
             representative = snapshot?.headlineAt(nowMs)?.toRow(fetchedAt, nowMs),
             restrictions = snapshot?.restrictedWindows.orEmpty().map { it.label },
             partialUpdate = snapshot?.status == com.usagelimits.core.model.SnapshotStatus.PARTIAL,
+            measured = measurementAt != null,
         )
     }
 

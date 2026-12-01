@@ -2,8 +2,13 @@ package com.usagelimits.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import com.usagelimits.UsageLimitsApp
 import com.usagelimits.core.sync.SyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * The receiver every placeable widget shares.
@@ -23,11 +28,33 @@ import com.usagelimits.core.sync.SyncWorker
  * because the same callback fires when a widget is dropped, and that must not cost a provider
  * round trip a minute after the last one. The fetch itself goes through WorkManager rather
  * than running here: a receiver has seconds, not a token refresh plus five provider calls.
+ *
+ * A time-zone change moves no cached reading and no presentation boundary, yet every reset and
+ * "As of" stamp a widget shows is local wall-clock time formatted when it renders. Without a
+ * repaint the home screen kept the old zone's times until the system's next tick or a sync.
+ * The zone broadcast is declared on one receiver in the manifest, so a change asks for one
+ * repaint of every widget, through the app's own presentation event.
  */
 abstract class UsageWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         SyncWorker.syncIfCacheAged(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action != Intent.ACTION_TIMEZONE_CHANGED) return
+        val container = (context.applicationContext as UsageLimitsApp).container
+        // The broadcast stays open until the publication has run. It suspends for its storage
+        // reads, so it starts on the main thread, as it does from the view model.
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            try {
+                container.publication.presentationChanged()
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }

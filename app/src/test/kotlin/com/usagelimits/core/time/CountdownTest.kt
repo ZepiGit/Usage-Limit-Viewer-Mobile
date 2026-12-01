@@ -1,5 +1,7 @@
 package com.usagelimits.core.time
 
+import com.usagelimits.core.model.SharedVectors
+import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -69,6 +71,20 @@ class CountdownTest {
         assertEquals("now", Countdown.format(0L))
         assertEquals("now", Countdown.format(-1L))
         assertEquals("now", Countdown.format(-5 * day))
+    }
+
+    @Serializable private data class UnderAMinuteFile(val description: String, val vectors: List<UnderAMinuteVector>)
+    @Serializable private data class UnderAMinuteVector(val name: String, val remainingMs: Long, val expected: String)
+
+    /** The last minute, read by the Kit's `CountdownTests` too. */
+    @Test
+    fun `the last minute matches the shared vectors`() {
+        val vectors = SharedVectors.parse(SharedVectors.file("countdown-under-a-minute.json").readText(),
+            UnderAMinuteFile.serializer()).vectors
+        assertTrue(vectors.isNotEmpty())
+        for (vector in vectors) {
+            assertEquals(vector.name, vector.expected, Countdown.format(vector.remainingMs))
+        }
     }
 
     // endregion

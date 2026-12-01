@@ -4,6 +4,7 @@
     <string name="widget_compact_description">Kompakte Zeile: 5‑Std.-Limit, Wöchentlich, nächster Reset und Status</string>
     <string name="widget_detailed_description">Verbrauchsbalken und Reset-Zeiten für deine ausgewählten Konten</string>
     <string name="widget_minimal_description">Verbrauchsringe mit Kontonamen und Reset-Zeiten</string>
+    <string name="widget_mini_rings_description">Ein kleiner Verbrauchsring pro Konto</string>
     <string name="widget_credits_description">Prepaid-API-Guthaben, niedrigstes zuerst</string>
 
     <!-- Countdown and freshness labels (core/time/Countdown.kt). Unit abbreviations take no plural. -->
@@ -278,6 +279,7 @@
     <string name="account_remove_confirm">Entfernen</string>
     <string name="reset_credits_none_available">Keine verfügbar</string>
     <string name="reset_credits_none_apply">Aktuell nicht auf dein Limit anwendbar</string>
+    <string name="reset_credits_expired">Abgelaufen</string>
     <string name="reset_credits_expires_in">Läuft in %1$s ab</string>
     <string name="reset_credits_empty_hint">Credits erscheinen hier, sobald dein Tarif einen gewährt</string>
     <string name="reset_credits_reset_limit">Limit zurücksetzen</string>
@@ -370,6 +372,8 @@
     <string name="message_reset_failed">Der Reset konnte nicht ausgeführt werden</string>
     <string name="message_changes_save_failed">Die Änderungen konnten nicht gespeichert werden. Versuche es erneut.</string>
     <string name="message_credit_remove_failed">Das Guthabenkonto konnte nicht entfernt werden. Versuche es erneut.</string>
+    <string name="message_account_remove_failed">Das Konto konnte nicht entfernt werden. Versuche es erneut.</string>
+    <string name="message_account_remove_cleanup_failed">Das Konto wurde entfernt, aber seine Anheftung für das Statusleisten-Symbol konnte nicht gelöscht werden. Die Widgets wurden zur Aktualisierung aufgefordert.</string>
 
     <!-- Navigation tabs (navigation/UsageLimitsNavigation.kt). -->
     <string name="tab_overview">Übersicht</string>
@@ -412,6 +416,8 @@
     <string name="widget_reconnect_account">Konto neu verbinden</string>
     <string name="widget_update_failed_last_known">Aktualisierung fehlgeschlagen · zuletzt bekannte Daten</string>
     <string name="widget_data_out_of_date">Daten sind veraltet</string>
+    <string name="widget_update_failed_no_data">Aktualisierung fehlgeschlagen · noch keine Daten</string>
+    <string name="widget_not_read_yet">Noch nicht gelesen</string>
     <string name="widget_some_limits_not_updated">Einige Limits konnten nicht aktualisiert werden</string>
     <string name="widget_ring_out_partial">Leer · Teilweise aktualisiert</string>
     <string name="widget_ring_partial">Teilweise aktualisiert</string>
@@ -535,6 +541,8 @@
     <string name="stored_offline">Keine Netzwerkverbindung</string>
     <string name="stored_malformed">Unerwartete Antwort vom Anbieter</string>
     <string name="stored_login_cancelled">Anmeldung abgebrochen</string>
+    <string name="stored_login_port_in_use">Port %1$d wird bereits verwendet, daher kann die Anmeldung nicht empfangen werden. Beende, was den Port belegt, und versuche es erneut.</string>
+    <string name="stored_login_listener_unavailable">Die Anmeldung konnte keinen lokalen Empfänger für die Antwort des Browsers öffnen. Versuche es erneut.</string>
     <string name="stored_refresh_failed">Aktualisierung fehlgeschlagen</string>
     <string name="stored_unexpected">Unerwarteter Fehler beim Aktualisieren</string>
     <string name="stored_dns">%1$s konnte nicht aufgelöst werden. Prüfe die Verbindung oder einen DNS-Filter, der die Adresse blockieren könnte.</string>

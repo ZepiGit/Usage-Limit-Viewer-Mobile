@@ -267,6 +267,40 @@ class GermanWidgetRenderTest {
         } finally { RuntimeEnvironment.setFontScale(originalScale) }
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun `a narrow German Bars row shows a next-day midnight reset with its whole time at both font scales`() = runTest {
+        val instant = Instant.ofEpochMilli(System.currentTimeMillis())
+        // A zone whose local hour is noon now, so the reset at the next local midnight is one
+        // date ahead (weekday tier) whenever the test runs; the zone, not the hour, is chosen.
+        val zone = ZoneOffset.ofHours(12 - instant.atOffset(ZoneOffset.UTC).hour)
+        val previousZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zone))
+        val originalScale = app.resources.configuration.fontScale
+        try {
+            val reset = instant.atOffset(zone).toLocalDate().plusDays(1).atStartOfDay(zone)
+            val locale = app.resources.configuration.locales[0]
+            val stamp = java.time.format.DateTimeFormatter.ofPattern("EEE", locale).format(reset) + " 00:00"
+            val id = seed(UsageWindow("week", "Weekly", WindowCategory.WEEKLY, 63.0, 604_800,
+                reset.toInstant().toEpochMilli(), false))
+            for (scale in listOf(1f, 1.6f)) {
+                RuntimeEnvironment.setFontScale(scale)
+                inEachMode { mode ->
+                    inspect("DetailedUsageWidget", id, DpSize(180.dp, 260.dp)) { root ->
+                        val cell = textViews(root).singleOrNull { it.text.toString() == stamp }
+                            ?: error("$mode at ${scale}x: one '$stamp' reset, got ${textViews(root).map { it.text }}")
+                        assertCompleteText(root, cell)
+                        val start = stamp.indexOf("00:00")
+                        assertEquals("$mode at ${scale}x: the time is on one line of '$stamp'",
+                            cell.layout.getLineForOffset(start), cell.layout.getLineForOffset(start + 4))
+                    }
+                }
+            }
+        } finally {
+            RuntimeEnvironment.setFontScale(originalScale)
+            TimeZone.setDefault(previousZone)
+        }
+    }
+
     private fun assertCompleteText(root: View, text: TextView) {
         val layout = text.layout
         assertTrue("'${text.text}' is laid out", layout.lineCount > 0)

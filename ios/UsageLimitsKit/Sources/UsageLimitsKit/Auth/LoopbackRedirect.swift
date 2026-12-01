@@ -49,11 +49,14 @@ public enum LoopbackRedirect {
     ///     not mistaken for the redirect.
     ///   - expectedState: the `state` issued for this attempt. Compared in constant time, before
     ///     anything else in the URL is read.
+    ///   - provider: whose redirect this listener waits for, which decides where its state may
+    ///     arrive; see `OAuthFlows.code(from:expectedState:provider:)`.
     ///   - expectedPort: the port this listener is bound to, checked against the request's `Host`.
     public static func interpret(
         request: String,
         expectedPath: String,
         expectedState: String,
+        provider: ProviderID,
         expectedPort: UInt16? = nil
     ) -> Outcome {
         // The request line is the first line, and its shape is `METHOD SP target SP version`.
@@ -83,7 +86,8 @@ public enum LoopbackRedirect {
         guard url.path == expectedPath else { return .ignored }
 
         do {
-            return .code(try OAuthFlows.code(from: url, expectedState: expectedState))
+            return .code(try OAuthFlows.code(
+                from: url, expectedState: expectedState, provider: provider))
         } catch let error as OAuthCallbackError {
             switch error {
             case .stateMismatch:

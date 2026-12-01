@@ -16,9 +16,14 @@ final class DeviceLoginTests: XCTestCase {
 
     private actor Transport: HTTPTransport {
         private var replies: [(status: Int, body: String)]
+        /// Sent with every reply.
+        private let headers: [String: String]
         private(set) var requests: [URLRequest] = []
 
-        init(_ replies: [(status: Int, body: String)]) { self.replies = replies }
+        init(_ replies: [(status: Int, body: String)], headers: [String: String] = [:]) {
+            self.replies = replies
+            self.headers = headers
+        }
 
         func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
             requests.append(request)
@@ -30,15 +35,22 @@ final class DeviceLoginTests: XCTestCase {
             }
             let response = HTTPURLResponse(
                 url: request.url ?? URL(string: "https://example.invalid")!,
-                statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: [:])!
+                statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: headers)!
             return (Data(reply.body.utf8), response)
         }
     }
 
-    private func client(_ replies: [(status: Int, body: String)]) -> (UsageHTTPClient, Transport) {
-        let transport = Transport(replies)
-        return (UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now }),
-                transport)
+    /// `appRetryBudget` builds the client as the app does, with its default retry budget, so a
+    /// test sees requests the app would retry.
+    private func client(
+        _ replies: [(status: Int, body: String)], headers: [String: String] = [:],
+        appRetryBudget: Bool = false
+    ) -> (UsageHTTPClient, Transport) {
+        let transport = Transport(replies, headers: headers)
+        let http = appRetryBudget
+            ? UsageHTTPClient(transport: transport, now: { [now] in now })
+            : UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now })
+        return (http, transport)
     }
 
     /// A JWT whose payload carries the given claims. Header and signature are placeholders —
@@ -259,6 +271,178 @@ final class DeviceLoginTests: XCTestCase {
                 let sent = await transport.requests
                 XCTAssertEqual(sent.count, 1, "no poll after a terminal answer")
             }
+        }
+    }
+
+    // MARK: - HTTP 429 while polling
+
+    /// One of the device logins: the three RFC 8628 ones, or Codex's own. Its waits are recorded
+    /// and move `clock` instead of sleeping, so a device code can expire without any wall time
+    /// passing.
+    private func pollingLogin(
+        _ provider: ProviderID, _ http: UsageHTTPClient, clock: MovableClock, waits: PollWaits
+    ) -> any DeviceLoginProvider {
+        let now: @Sendable () -> Date = { clock.now }
+        let wait: @Sendable (TimeInterval) async throws -> Void = { seconds in
+            await waits.append(seconds)
+            clock.advance(by: seconds)
+        }
+        switch provider {
+        case .kimi:
+            var login = KimiDeviceLogin(httpClient: http, now: now)
+            login.waitForPoll = wait
+            return login
+        case .meta:
+            var login = MetaDeviceLogin(httpClient: http, now: now)
+            login.waitForPoll = wait
+            return login
+        case .codex:
+            var login = CodexDeviceLogin(httpClient: http, now: now)
+            login.waitForPoll = wait
+            return login
+        default:
+            var login = XaiDeviceLogin(httpClient: http, now: now)
+            login.waitForPoll = wait
+            return login
+        }
+    }
+
+    private func pollingChallenge(expiresIn lifetime: TimeInterval) -> DeviceLoginChallenge {
+        DeviceLoginChallenge(
+            userCode: "SYNTHETIC", verificationURI: "https://example.invalid",
+            expiresAt: now.addingTimeInterval(lifetime), pollInterval: 5,
+            // Codex reads the last two; the RFC 8628 logins read the first two.
+            continuation: ["device_code": "synthetic-device", "token_endpoint": "https://auth.x.ai/token",
+                           "device_auth_id": "synthetic-device-auth", "user_code": "SYNTHETIC"])
+    }
+
+    private static let approvedAfterThrottle: [(status: Int, body: String)] = [
+        (429, ""),
+        (400, #"{"error":"authorization_pending"}"#),
+        (200, #"{"access_token":"synthetic-access"}"#),
+        // Meta exchanges the approved token for its API key; xAI and Kimi never ask.
+        (200, #"{"api_key":"synthetic-key"}"#),
+    ]
+
+    func testHTTP429SlowsThePollDownAndTheSignInStillCompletes() async throws {
+        for provider in [ProviderID.xai, .kimi, .meta] {
+            let (http, transport) = client(Self.approvedAfterThrottle)
+            let waits = PollWaits()
+
+            let credentials = try await pollingLogin(provider, http, clock: MovableClock(now), waits: waits)
+                .complete(pollingChallenge(expiresIn: 60))
+
+            XCTAssertEqual(credentials.accessToken, provider == .meta ? "synthetic-key" : "synthetic-access")
+            let delays = await waits.values
+            XCTAssertEqual(delays, [10, 10], "\(provider): the 429 lengthens this wait and every later one")
+            let sent = await transport.requests
+            XCTAssertEqual(sent.count, provider == .meta ? 4 : 3)
+        }
+    }
+
+    func testRetryAfterOnHTTP429IsHonouredButNeverOutlivesTheCode() async throws {
+        for provider in [ProviderID.xai, .kimi, .meta] {
+            // A 30-second hint is waited out in full and leaves the interval as it was.
+            let (http, _) = client(Self.approvedAfterThrottle, headers: ["Retry-After": "30"])
+            let waits = PollWaits()
+            _ = try await pollingLogin(provider, http, clock: MovableClock(now), waits: waits)
+                .complete(pollingChallenge(expiresIn: 60))
+            let delays = await waits.values
+            XCTAssertEqual(delays, [30, 5], "\(provider)")
+
+            // An hour-long hint on a code with a minute left waits only that minute.
+            let (throttled, transport) = client([(429, "")], headers: ["Retry-After": "3600"])
+            let clock = MovableClock(now)
+            let expiring = PollWaits()
+            do {
+                _ = try await pollingLogin(provider, throttled, clock: clock, waits: expiring)
+                    .complete(pollingChallenge(expiresIn: 60))
+                XCTFail("\(provider) resolved a code that only ever drew 429")
+            } catch let error as DeviceLoginError {
+                XCTAssertEqual(error, .expired)
+            }
+            let expiringDelays = await expiring.values
+            XCTAssertEqual(expiringDelays, [60], "\(provider)")
+            XCTAssertEqual(clock.now, now.addingTimeInterval(60))
+            let sent = await transport.requests
+            XCTAssertEqual(sent.count, 1)
+        }
+    }
+
+    func testADatedRetryAfterIsMeasuredFromTheServersClockNotThePhones() async throws {
+        // The phone's clock runs a minute fast: it reads 15:33:20 while the server sends its
+        // reply at 15:32:20 and asks for 30 seconds. Measured against the phone the hint has
+        // already passed, and the poll would hit the throttled endpoint again after 5 seconds.
+        let headers = ["Date": "Thu, 04 Sep 2025 15:32:20 GMT", "Retry-After": "Thu, 04 Sep 2025 15:32:50 GMT"]
+        for provider in [ProviderID.xai, .kimi, .meta] {
+            let (http, _) = client(Self.approvedAfterThrottle, headers: headers)
+            let waits = PollWaits()
+            _ = try await pollingLogin(provider, http, clock: MovableClock(now), waits: waits)
+                .complete(pollingChallenge(expiresIn: 60))
+            let delays = await waits.values
+            XCTAssertEqual(delays, [30, 5], "\(provider): the server's 30 seconds, then the unchanged interval")
+        }
+    }
+
+    func testAPollThatKeepsDrawingHTTP429EndsWhenTheCodeExpires() async throws {
+        for provider in [ProviderID.xai, .kimi, .meta] {
+            let (http, transport) = client([(429, "")])
+            let clock = MovableClock(now)
+            let waits = PollWaits()
+            do {
+                _ = try await pollingLogin(provider, http, clock: clock, waits: waits)
+                    .complete(pollingChallenge(expiresIn: 60))
+                XCTFail("\(provider) resolved a code that only ever drew 429")
+            } catch let error as DeviceLoginError {
+                XCTAssertEqual(error, .expired)
+            }
+            // Polls at 0, 10, 25 and 45 seconds. The last wait would be 25 seconds but stops at
+            // the code's expiry, so the sheet reports the expired code at 60 seconds, not 70.
+            let delays = await waits.values
+            XCTAssertEqual(delays, [10, 15, 20, 15], "\(provider)")
+            XCTAssertEqual(clock.now, now.addingTimeInterval(60), "\(provider)")
+            let sent = await transport.requests
+            XCTAssertEqual(sent.count, 4)
+        }
+    }
+
+    func testNoWaitOfADevicePollRunsPastTheCodesExpiry() async throws {
+        // A 58-second code polled every 5 seconds is polled at 0, 5, … 55 seconds, and the last
+        // wait stops at 58 instead of running to 60: the sheet reports the expired code then.
+        // slow_down, and Codex's 429, poll at 0, 10, 25 and 45 seconds, and the last wait of 25
+        // stops at 13. The client has the app's retry budget and every poll is one request: a
+        // retry inside the client would sleep past both the capped wait and the expiry.
+        let pending: (status: Int, body: String) = (400, #"{"error":"authorization_pending"}"#)
+        let slowDown: (status: Int, body: String) = (400, #"{"error":"slow_down"}"#)
+        let unavailable: (status: Int, body: String) = (503, "")
+        let notYet: (status: Int, body: String) = (403, "not yet")
+        let throttled: (status: Int, body: String) = (429, "")
+        let steady: [TimeInterval] = Array(repeating: 5, count: 11) + [3]
+        let growing: [TimeInterval] = [10, 15, 20, 13]
+        let cases: [(provider: ProviderID, reply: (status: Int, body: String), waits: [TimeInterval])] = [
+            (.xai, pending, steady), (.kimi, pending, steady), (.meta, pending, steady), (.codex, notYet, steady),
+            (.xai, slowDown, growing), (.kimi, slowDown, growing), (.meta, slowDown, growing),
+            (.xai, unavailable, steady), (.kimi, unavailable, steady), (.meta, unavailable, steady),
+            (.codex, unavailable, steady), (.codex, throttled, growing),
+        ]
+        for (provider, reply, expected) in cases {
+            let label = "\(provider) \(reply.status) \(reply.body)"
+            let (http, transport) = client([reply], appRetryBudget: true)
+            let clock = MovableClock(now)
+            let waits = PollWaits()
+            do {
+                _ = try await pollingLogin(provider, http, clock: clock, waits: waits)
+                    .complete(pollingChallenge(expiresIn: 58))
+                XCTFail("\(label) resolved a code nobody approved")
+            } catch let error as DeviceLoginError {
+                XCTAssertEqual(error, .expired, label)
+            }
+            let delays = await waits.values
+            XCTAssertEqual(delays, expected, label)
+            XCTAssertEqual(clock.now, now.addingTimeInterval(58), label)
+            // One request per poll, and every poll is followed by one wait.
+            let sent = await transport.requests
+            XCTAssertEqual(sent.count, expected.count, label)
         }
     }
 

@@ -16,6 +16,8 @@ import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.keyIdentity
+import com.usagelimits.providers.pollWaitMs
+import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 
@@ -105,7 +107,8 @@ class KimiProvider(
      * Polls the token endpoint until the user approves, denies, or the code expires.
      *
      * OAuth error bodies are interpreted on both 2xx and HTTP 400/403. Only pending,
-     * slow_down and temporary transport/server failures continue; a refusal ends the attempt.
+     * slow_down, HTTP 429 and temporary transport/server failures continue; a refusal ends the
+     * attempt.
      */
     private suspend fun pollForTokens(challenge: LoginChallenge.DeviceCode): OAuthCredentials {
         val packed = challenge.userCode.split(CODE_SEPARATOR)
@@ -142,22 +145,29 @@ class KimiProvider(
                 null
             } catch (e: ProviderException.ServerError) {
                 null
+            } catch (e: ProviderException.RateLimited) {
+                // A 429 means slow down, not a failed sign-in: the code is still valid.
+                val throttled = throttledWait(e.retryAfterMs, intervalMs, challenge.expiresAt - nowMs())
+                intervalMs = throttled.intervalMs
+                delay(throttled.waitMs)
+                continue
             }
 
+            // No wait runs past the code's expiry: the loop then ends as expired at the expiry.
             if (payload == null) {
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
             }
 
             when (val error = JsonSupport.string(payload, "error")) {
                 null -> return toCredentials(payload, region)
 
-                ERROR_AUTHORIZATION_PENDING -> delay(intervalMs)
+                ERROR_AUTHORIZATION_PENDING -> delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
 
                 ERROR_SLOW_DOWN -> {
                     // RFC 8628 §3.5: the increase is permanent for the rest of the poll.
                     intervalMs = Math.addExact(intervalMs, SLOW_DOWN_STEP_MS)
-                    delay(intervalMs)
+                    delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
                 ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->

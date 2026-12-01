@@ -3,70 +3,60 @@
   "openrouterKeyWindow": [
     {
       "name": "a daily key limit reports the remaining share and resets at the next UTC midnight",
-      "status": 200,
       "body": {"data": {"label": "sk-or-v1-a", "limit": 10, "limit_remaining": 2.5, "limit_reset": "daily", "usage_monthly": 7.5, "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "2.5", "total": "10", "usedPercent": 75, "resetAt": "2026-11-26T00:00:00Z"}]}
     },
     {
       "name": "a weekly key limit resets on Monday 00:00 UTC, not the end of the UTC week on Sunday",
-      "status": 200,
       "body": {"data": {"limit": 40, "limit_remaining": 10, "limit_reset": "weekly", "effective_budget": null}},
       "now": "2026-11-22T23:59:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "10", "total": "40", "usedPercent": 75, "resetAt": "2026-11-23T00:00:00Z"}]}
     },
     {
       "name": "a monthly key limit read on 31 December resets on 1 January of the next year",
-      "status": 200,
       "body": {"data": {"limit": 200, "limit_remaining": 50, "limit_reset": "monthly", "effective_budget": null}},
       "now": "2026-12-31T10:00:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "50", "total": "200", "usedPercent": 75, "resetAt": "2027-01-01T00:00:00Z"}]}
     },
     {
       "name": "a null limit_reset keeps the plain Key limit row and adds no reset",
-      "status": 200,
       "body": {"data": {"limit": 50, "limit_remaining": 40.25, "limit_reset": null, "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "40.25", "total": "50", "usedPercent": 19.5, "resetAt": null}]}
     },
     {
       "name": "an unrecognised limit_reset invents no reset",
-      "status": 200,
       "body": {"data": {"limit": 10, "limit_remaining": 5, "limit_reset": "yearly", "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "5", "total": "10", "usedPercent": 50, "resetAt": null}]}
     },
     {
       "name": "a remainder above the limit clamps the used share to 0",
-      "status": 200,
       "body": {"data": {"limit": 10, "limit_remaining": 12.5, "limit_reset": "daily", "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "12.5", "total": "10", "usedPercent": 0, "resetAt": "2026-11-26T00:00:00Z"}]}
     },
     {
       "name": "a negative remainder clamps the used share to 100",
-      "status": 200,
       "body": {"data": {"limit": 10, "limit_remaining": -2.5, "limit_reset": "monthly", "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "-2.5", "total": "10", "usedPercent": 100, "resetAt": "2026-12-01T00:00:00Z"}]}
     },
     {
       "name": "a zero limit stays a plain row with no bar and no reset",
-      "status": 200,
       "body": {"data": {"limit": 0, "limit_remaining": 5, "limit_reset": "daily", "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "5", "total": "0", "usedPercent": null, "resetAt": null}]}
     },
     {
       "name": "an effective budget row is unchanged and carries no key-limit reset",
-      "status": 200,
       "body": {"data": {"limit": 50, "limit_remaining": 40, "limit_reset": "monthly", "effective_budget": {"limit_usd": 20, "spend_usd": 5, "remaining_usd": 15, "reset_interval": "monthly", "resets_at": "2026-12-01T00:00:00.000Z"}}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"balances": [{"currency": "USD", "amount": "15", "total": "20", "usedPercent": 25, "resetAt": null}]}
     },
     {
       "name": "a limit whose remainder is missing stays unknown, never a zero balance",
-      "status": 200,
       "body": {"data": {"label": "sk-or-v1-b", "limit": 10, "limit_reset": "daily", "effective_budget": null}},
       "now": "2026-11-25T13:45:00Z",
       "expect": {"error": "unknown"}
@@ -493,6 +483,104 @@
           {"id": "general:5h", "usedPercent": null, "resetAt": "2026-01-01T05:00:00Z"},
           {"id": "MiniMax-M2:5h", "usedPercent": null, "resetAt": "2026-01-01T05:00:00Z"},
           {"id": "video:5h", "usedPercent": null, "resetAt": "2026-01-01T05:00:00Z"}
+        ]
+      }
+    }
+  ],
+  "devin": [
+    {
+      "name": "the documented userStatus.planStatus reports what remains, so 54 and 77 left are 46 and 23 used",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "planInfo": {"planName": "Pro"},
+            "dailyQuotaRemainingPercent": 54,
+            "weeklyQuotaRemainingPercent": 77,
+            "dailyQuotaResetAtUnix": "1789372800",
+            "weeklyQuotaResetAtUnix": 1789891200
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-daily", "usedPercent": 46, "resetAt": "2026-09-14T08:00:00Z"},
+          {"id": "devin-weekly", "usedPercent": 23, "resetAt": "2026-09-20T08:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a planStatus with neither percentage nor reset stamp is a failed read that keeps the previous readings, not an empty one",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "email": "devin@example.test",
+          "planStatus": {
+            "planInfo": {"planName": "Pro"}
+          }
+        }
+      },
+      "expect": {"error": "unknown"}
+    },
+    {
+      "name": "an empty status object states no window either and fails the same way",
+      "status": 200,
+      "body": {},
+      "expect": {"error": "unknown"}
+    },
+    {
+      "name": "a fractional reset string is malformed, not a reset, so the daily window it stands alone in is dropped rather than read as exhausted",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "dailyQuotaResetAtUnix": "1789372800.5",
+            "weeklyQuotaRemainingPercent": 77,
+            "weeklyQuotaResetAtUnix": 1789891200
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-weekly", "usedPercent": 23, "resetAt": "2026-09-20T08:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a fractional reset number is malformed too, so the weekly window it stands alone in is dropped rather than read as exhausted",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "dailyQuotaRemainingPercent": 54,
+            "dailyQuotaResetAtUnix": "1789372800",
+            "weeklyQuotaResetAtUnix": 1789891200.5
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-daily", "usedPercent": 46, "resetAt": "2026-09-14T08:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "resets are Unix seconds, so a stamp at or past 10000000000 (millis, or past the year 2286) is no reset and each window keeps its percentage without one",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "dailyQuotaRemainingPercent": 54,
+            "dailyQuotaResetAtUnix": 1789372800000,
+            "weeklyQuotaRemainingPercent": 77,
+            "weeklyQuotaResetAtUnix": "1789891200000"
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-daily", "usedPercent": 46, "resetAt": null},
+          {"id": "devin-weekly", "usedPercent": 23, "resetAt": null}
         ]
       }
     }

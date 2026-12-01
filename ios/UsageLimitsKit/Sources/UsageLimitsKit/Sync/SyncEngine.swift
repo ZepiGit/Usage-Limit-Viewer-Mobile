@@ -386,7 +386,15 @@ public actor SyncEngine {
                 return Exchange(credentials: current, exchanged: false)
             }
 
-            let response = try await provider.refresh(credentials: current)
+            let response: OAuthCredentials
+            do {
+                response = try await provider.refresh(credentials: current)
+            } catch ProviderError.forbidden {
+                // A refused renewal refuses the credential, not a usage read. Reported as access
+                // denied, it would clear the reconnect a dead grant needs (AccountRepository);
+                // token exchanges already read a 403 so (TokenExchange), Meta's key mint did not.
+                throw ProviderError.unauthorised
+            }
 
             // A token response is not a complete credential. Providers that do not rotate their
             // refresh token omit it from the response entirely, and storing the response as-is

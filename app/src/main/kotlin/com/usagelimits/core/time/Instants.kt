@@ -40,7 +40,12 @@ object Instants {
     /** Disambiguates epoch seconds from epoch millis by magnitude. */
     fun fromEpochNumber(value: Long): Long? {
         if (value <= 0) return null
-        return if (value < SECONDS_UPPER_BOUND) value * 1000 else value
+        if (value < SECONDS_UPPER_BOUND) return value * 1000
+        // Millis, and only up to that bound in millis: ten trillion, the year 2286 again. Past it
+        // no quota window resets. A finite number too large for a Long saturates to
+        // Long.MAX_VALUE on its way here, and read as millis that is a reset in the year 292
+        // million that displaced the valid reset beside it.
+        return value.takeIf { it < SECONDS_UPPER_BOUND * 1000 }
     }
 
     /** Converts a "resets in N seconds" offset into an absolute instant. */

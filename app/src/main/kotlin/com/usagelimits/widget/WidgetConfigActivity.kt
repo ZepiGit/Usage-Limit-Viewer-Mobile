@@ -54,6 +54,7 @@ import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.database.WidgetConfigEntity
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.WidgetScope
 import com.usagelimits.core.model.withPercentSign
 import com.usagelimits.core.settings.AppTheme
@@ -115,6 +116,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     catch (_: Exception) { error = getString(R.string.widget_config_load_failed) }
                 }
                 if (loaded) WidgetConfigScreen(accounts, initial, kind, saving, error, settings.percentDisplay,
+                    settings.syncIntervalMinutes,
                     onCancel = { finish() }, onSave = { scope, accountId, providerId, style, custom ->
                         if (!saving) {
                             saving = true
@@ -150,6 +152,10 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     saving: Boolean, error: String?,
     // Required so the preview follows the app's mode rather than defaulting to LEFT.
     percentDisplay: PercentDisplay,
+    // Required so the preview ages a reading at the placed widget's threshold, not the default hour.
+    syncIntervalMinutes: Int,
+    // The instant the preview ages readings against; a parameter so a test can fix it.
+    nowMs: Long = System.currentTimeMillis(),
     onCancel: () -> Unit,
     onSave: (WidgetScope, String?, String?, WidgetStyle, List<String>) -> Unit) {
     var scopeName by rememberSaveable { mutableStateOf(WidgetScope.fromName(initial?.scope).name) }
@@ -181,7 +187,8 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
         }
     }
     val scope = WidgetScope.fromName(scopeName)
-    val preview = WidgetDataBuilder.build(accounts, System.currentTimeMillis(), scope, accountId, providerId,
+    val preview = WidgetDataBuilder.build(accounts, nowMs, scope, accountId, providerId,
+        Severity.staleAfterMs(syncIntervalMinutes),
         customAccountIds = currentOrder.filter { it in selected }, providerIcons = LocalProviderIcons.current)
     val valid = when (scope) {
         WidgetScope.ACCOUNT -> accounts.any { it.account.localId == accountId }

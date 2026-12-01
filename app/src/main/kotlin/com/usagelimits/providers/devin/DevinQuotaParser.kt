@@ -41,6 +41,13 @@ object DevinQuotaParser {
     private const val DAILY_SECONDS = 24L * 60 * 60
     private const val WEEKLY_SECONDS = 7L * 24 * 60 * 60
 
+    /**
+     * Resets are Unix seconds. At or past this bound (about the year 2286, the figure `Instants`
+     * and the Kit use to tell seconds from millis) a stamp is millis or garbage, not a reset;
+     * iOS read it as millis while this side read it as seconds tens of millennia away.
+     */
+    private const val RESET_SECONDS_BOUND = 10_000_000_000L
+
     /** Parses the daily and weekly windows that are present in [payload]. */
     fun parse(payload: JsonObject): List<UsageWindow> {
         val status = planStatus(payload) ?: return emptyList()
@@ -143,12 +150,13 @@ object DevinQuotaParser {
             val numeric = primitive.doubleOrNull
                 ?.takeIf { it.isFinite() && it >= 0.0 && it % 1.0 == 0.0 }
                 ?: return null
-            return JsonSupport.secondsToMillis(numeric.toLong())?.takeIf { it > 0 }
+            val seconds = numeric.toLong().takeIf { it < RESET_SECONDS_BOUND } ?: return null
+            return JsonSupport.secondsToMillis(seconds)?.takeIf { it > 0 }
         }
 
         val raw = JsonSupport.string(status, *names) ?: return null
         raw.toLongOrNull()
-            ?.takeIf { it > 0 }
+            ?.takeIf { it > 0 && it < RESET_SECONDS_BOUND }
             ?.let { JsonSupport.secondsToMillis(it) }
             ?.takeIf { it > 0 }
             ?.let { return it }

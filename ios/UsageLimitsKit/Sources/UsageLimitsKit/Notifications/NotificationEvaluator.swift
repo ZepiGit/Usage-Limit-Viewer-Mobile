@@ -42,9 +42,10 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     /// Accounts that should never notify, by local id.
     ///
     /// A preference about an account rather than a fact about it, so it lives here with the
-    /// other notification choices instead of on the account record. A stale id left behind by a
-    /// deleted account is inert: ids are UUIDs, so re-adding the same provider account mints a
-    /// new one and cannot inherit an old mute.
+    /// other notification choices instead of on the account record. Ids are
+    /// `provider:externalAccountID`, so signing in to the same provider account again files it
+    /// under the same id: `UsageLimitsContainer.remove(id:)` drops the id from here, or the
+    /// account added back would stay silent without the user having muted it.
     public var mutedAccountIDs: Set<String> = []
 
     public init() {}
@@ -144,9 +145,14 @@ public enum NotificationEvaluator {
         /// sync would look like a brand-new dip.
         public var lowQuotaActive: Bool = false
 
-        /// The `fetchedAt` of the newest snapshot whose edges have fired. Server time, not
-        /// local receive time, so a re-delivered or out-of-order snapshot is recognisable
-        /// and cannot re-fire its edges.
+        /// The `fetchedAt` of the newest snapshot whose edges have fired, so a re-delivered or
+        /// out-of-order snapshot is recognisable and cannot re-fire its edges.
+        ///
+        /// Local receive time from the device clock, not server time: `SyncEngine` stamps the
+        /// outcome with its own `now()` and the repository stores that as `fetchedAt`. A stamp
+        /// later than the evaluation's `now` was therefore written while the clock ran ahead,
+        /// and `evaluate` does not hold a reading taken since against it; see the guard there.
+        /// It never moves back.
         public var lastProcessedFetchedAt: Date? = nil
 
         /// The episode each WINDOW is in, keyed by `windowKey`.
@@ -206,15 +212,25 @@ public enum NotificationEvaluator {
     /// be consumed — a superseded tier, a disabled setting, or a credit already counted — so
     /// that nothing is said now and nothing can be said later for the same key. `accountId`
     /// is carried separately so consumers never have to parse it back out of the key.
+    ///
+    /// A standing finding travels in the same shape. Its key names the account and the finding
+    /// (`acct|needs-reconnect`, `acct|credits-available`) and stays the same while the condition
+    /// holds, so a changed sentence replaces the notification posted under that key.
     public struct Event: Sendable, Equatable {
         public let accountId: String
         public let key: String
         public let line: String
 
-        public init(accountId: String, key: String, line: String) {
+        /// True for a standing finding. Its notification is posted without sound: it restates a
+        /// condition rather than announcing a change, as on Android, where a post that carries
+        /// only standing findings is silent and one with an edge sounds.
+        public let isStanding: Bool
+
+        public init(accountId: String, key: String, line: String, isStanding: Bool = false) {
             self.accountId = accountId
             self.key = key
             self.line = line
+            self.isStanding = isStanding
         }
     }
 
@@ -224,17 +240,21 @@ public enum NotificationEvaluator {
     /// `states` covers every account processed this pass plus any carried over from before,
     /// sorted by account id because dictionary order is unstable. `events` follow the
     /// supplied account order, each account contributing its quota tiers, then
-    /// reset-approaching, then credit-expiring edges. `standingFindings` state levels, not
-    /// transitions, so the caller renders them rather than notifying them.
+    /// reset-approaching, then credit-expiring edges. `standing` states levels, not
+    /// transitions: `NotificationLedger` posts each one when it first appears or its sentence
+    /// changes, never on every sync.
     public struct Outcome: Sendable, Equatable {
         public let states: [AccountState]
         public let events: [Event]
-        public let standingFindings: [String]
+        public let standing: [Event]
 
-        public init(states: [AccountState], events: [Event], standingFindings: [String]) {
+        /// The sentences of `standing`, in order.
+        public var standingFindings: [String] { standing.map(\.line) }
+
+        public init(states: [AccountState], events: [Event], standing: [Event]) {
             self.states = states
             self.events = events
-            self.standingFindings = standingFindings
+            self.standing = standing
         }
     }
 
@@ -255,7 +275,7 @@ public enum NotificationEvaluator {
     ) -> Outcome {
         var carried = states
         var events: [Event] = []
-        var findings: [String] = []
+        var findings: [Event] = []
 
         for account in accounts {
             let id = account.accountId
@@ -282,13 +302,24 @@ public enum NotificationEvaluator {
                     // No separator, unlike every other line: this one reads as a sentence, and
                     // it is worded identically on Android. Two platforms phrasing the same
                     // condition differently is the divergence this shared kit exists to stop.
-                    findings.append(texts.needsReconnect(name: account.label))
+                    findings.append(Event(
+                        accountId: id, key: "\(id)|needs-reconnect",
+                        line: texts.needsReconnect(name: account.label), isStanding: true))
                 }
                 continue
             }
 
+            // A stamp later than `now` came from a clock that has since moved back. Trusted, it
+            // made every reading taken since a "replay" until the clock caught up, and quota
+            // alerts stayed silent for that long. So a reading taken at or before `now` is not
+            // judged against it; `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            // A true replay survives that: the same snapshot again opens no new episode, and its
+            // keys are already claimed. A reading itself later than `now` was taken before the
+            // clock moved back and is judged against the stamp as usual, so a copy of it that
+            // arrives after a newer reading has been processed is still a replay.
             if let lastProcessed = state.lastProcessedFetchedAt,
-               snapshot.fetchedAt <= lastProcessed {
+               snapshot.fetchedAt <= lastProcessed,
+               !(lastProcessed > now && snapshot.fetchedAt <= now) {
                 // Already fired once: re-delivering the same snapshot must not repeat its
                 // QUOTA edges, but the facts it states are as true as they were — and its
                 // deadlines are a property of the clock, not of the fetch. A reset two hours
@@ -297,6 +328,7 @@ public enum NotificationEvaluator {
                 // cannot say anything twice. Same rule as Android.
                 if !muted {
                     appendCreditsAvailableFinding(
+                        accountId: id,
                         accountLabel: account.label,
                         settings: settings,
                         snapshot: snapshot,
@@ -393,6 +425,7 @@ public enum NotificationEvaluator {
             )
             if !muted {
                 appendCreditsAvailableFinding(
+                    accountId: id,
                     accountLabel: account.label,
                     settings: settings,
                     snapshot: snapshot,
@@ -402,7 +435,10 @@ public enum NotificationEvaluator {
                 )
             }
 
-            state.lastProcessedFetchedAt = snapshot.fetchedAt
+            // Never moved back: after the clock moves back, the stamp has to keep recognising the
+            // readings taken before. Readings taken since pass the guard above until the clock
+            // catches up, also one arriving out of order among them.
+            state.lastProcessedFetchedAt = max(state.lastProcessedFetchedAt ?? snapshot.fetchedAt, snapshot.fetchedAt)
             carried[id] = state
         }
 
@@ -423,7 +459,7 @@ public enum NotificationEvaluator {
                     ? Event(accountId: event.accountId, key: event.key, line: "")
                     : event
             },
-            standingFindings: findings)
+            standing: findings)
     }
 
     // MARK: Quota tiers
@@ -641,16 +677,17 @@ public enum NotificationEvaluator {
 
     /// A still-true fact rather than an edge.
     ///
-    /// It repeats on every sync by design: "you hold two credits" stays true until one is
-    /// spent, and the notification is replaced rather than stacked, so a standing fact stays
-    /// visible without alerting again.
+    /// Stated on every sync by design: "you hold two credits" stays true until one is spent.
+    /// `NotificationLedger` posts it only when it first appears or its count changes, under
+    /// one key per account, so a dismissed one does not come back unchanged.
     private static func appendCreditsAvailableFinding(
+        accountId: String,
         accountLabel: String,
         settings: NotificationSettings,
         snapshot: UsageSnapshot,
         now: Date,
         texts: any NotificationTexts,
-        into findings: inout [String]
+        into findings: inout [Event]
     ) {
         guard settings.notifyOnResetCreditAvailable else { return }
 
@@ -664,6 +701,8 @@ public enum NotificationEvaluator {
         let count = snapshot.spendableResetCredits(at: now)
         guard count > 0 else { return }
 
-        findings.append(texts.creditsAvailable(name: accountLabel, count: count))
+        findings.append(Event(
+            accountId: accountId, key: "\(accountId)|credits-available",
+            line: texts.creditsAvailable(name: accountLabel, count: count), isStanding: true))
     }
 }

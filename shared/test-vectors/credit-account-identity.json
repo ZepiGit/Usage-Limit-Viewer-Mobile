@@ -1,0 +1,16 @@
+{
+  "description": "The id a credit account is filed under, the same on Android and iOS. digest(text) is the first 8 bytes of SHA-256 over the UTF-8 bytes of text, written as 16 lowercase hex digits. The id is \"credit-\" + provider + \"-\" + digest(key). A region other than intl appends \"-\" + region. A nonempty team id then appends \"-team-\" + digest(team id); an empty one counts as no team. Without a region other than intl and without a team the id is the one Android used before team ids and regions counted, so those accounts keep their ids. The key is the pasted key after trimming, as the add form stores it. Expected digests were computed with sha256sum over the UTF-8 bytes, not with either app.",
+  "schema": "cases: nonempty array of { name: string; provider: credit provider id; key: nonempty string; region: string or null (null: no region stored); teamId: string or null (null: no team stored); expected: string }. Every key is present.",
+  "cases": [
+    {"name":"a key with no region and no team keeps the bare key id","provider":"deepseek","key":"ds-secret","region":null,"teamId":null,"expected":"credit-deepseek-befed5230f178855"},
+    {"name":"the international region adds nothing","provider":"moonshot","key":"ms-key","region":"intl","teamId":null,"expected":"credit-moonshot-9854d87e646df67a"},
+    {"name":"the China region is appended","provider":"moonshot","key":"ms-key","region":"cn","teamId":null,"expected":"credit-moonshot-9854d87e646df67a-cn"},
+    {"name":"a team appends the digest of its id","provider":"xai","key":"mk-org","region":null,"teamId":"team-a","expected":"credit-xai-7679b174f7780b84-team-96c2886c51d1dfb4"},
+    {"name":"the same key for another team is another account","provider":"xai","key":"mk-org","region":null,"teamId":"team-b","expected":"credit-xai-7679b174f7780b84-team-e618ceaa77728baa"},
+    {"name":"a team id with a slash is digested rather than copied","provider":"vercel","key":"vck-abc","region":null,"teamId":"team/1","expected":"credit-vercel-5617ee4b0b97141e-team-89b6c50ee09db6ae"},
+    {"name":"a vercel key without a team keeps the bare key id","provider":"vercel","key":"vck-abc","region":null,"teamId":null,"expected":"credit-vercel-5617ee4b0b97141e"},
+    {"name":"an empty team id counts as no team","provider":"vercel","key":"vck-abc","region":null,"teamId":"","expected":"credit-vercel-5617ee4b0b97141e"},
+    {"name":"a non-ASCII key and team are digested as UTF-8","provider":"vercel","key":"schl\u00fcssel","region":null,"teamId":"\u00e9quipe","expected":"credit-vercel-ccec7a8e3e039f0b-team-8caf821ef26c0697"},
+    {"name":"the region comes before the team","provider":"xai","key":"mk-org","region":"cn","teamId":"team-a","expected":"credit-xai-7679b174f7780b84-cn-team-96c2886c51d1dfb4"}
+  ]
+}

@@ -40,6 +40,43 @@ final class CountdownTests: XCTestCase {
         XCTAssertEqual(Countdown.format(until: now.addingTimeInterval(-1), from: now), "now")
     }
 
+    /// The last minute, read by Android's `CountdownTest` too. A reset under a second ahead
+    /// used to read "now" here and "<1m" there.
+    func testTheLastMinuteMatchesTheSharedVectors() throws {
+        let file = try SharedVectors.parse(UnderAMinuteFile.self,
+            from: Data(contentsOf: SharedVectors.file("countdown-under-a-minute.json")))
+        XCTAssertFalse(file.vectors.isEmpty)
+        // The reference date stores the offset itself, with no large base to round a millisecond.
+        let now = Date(timeIntervalSinceReferenceDate: 0)
+        for vector in file.vectors {
+            let resetAt = now.addingTimeInterval(TimeInterval(vector.remainingMs) / 1_000)
+            XCTAssertEqual(Countdown.format(until: resetAt, from: now), vector.expected, vector.name)
+        }
+    }
+
+    private struct UnderAMinuteFile: Decodable {
+        let vectors: [UnderAMinuteVector]
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["description", "vectors"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            _ = try c.decode(String.self, forKey: Keys("description"))
+            vectors = try c.decode([UnderAMinuteVector].self, forKey: Keys("vectors"))
+        }
+    }
+
+    private struct UnderAMinuteVector: Decodable {
+        let name: String
+        let remainingMs: Int64
+        let expected: String
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["name", "remainingMs", "expected"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: Keys("name"))
+            remainingMs = try c.decode(Int64.self, forKey: Keys("remainingMs"))
+            expected = try c.decode(String.self, forKey: Keys("expected"))
+        }
+    }
+
     func testAnAbsoluteTimeOmitsTheDateOnlyForToday() {
         // The date is noise for the common case and essential for every other one: "09:30"
         // alone cannot say whether a weekly limit returns this morning or next Tuesday.
