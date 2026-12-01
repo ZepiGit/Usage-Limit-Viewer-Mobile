@@ -68,19 +68,22 @@ class NotificationPublisher(
 ) {
 
     /**
-     * One publication at a time, from its claim through its post.
+     * One publication at a time, from its cache read through its post.
      *
      * The transaction orders the claims, but not the posts after it: a publisher resumes from
      * its commit whenever its dispatcher lets it. Unserialised, an older publication that resumes
      * late posts its findings over the newer one's under the single [NOTIFICATION_ID]: the newer
      * alert leaves the shade with its key already spent, so no later sync announces it again,
-     * and the older standing fingerprint is the one stored. Serialised, the newest claim posts
-     * last and its fingerprint is kept. The lock wraps the transaction; no transaction stays
-     * open across `notify`.
+     * and the older standing fingerprint is the one stored. The cache read is inside the lock
+     * for the same reason: a reading taken before it can be older than one a publication ahead
+     * of it already posted. Serialised, the newest reading posts last and its fingerprint is
+     * kept. The lock wraps the transaction; no transaction stays open across `notify`.
      */
     private val serial = Mutex()
 
-    suspend fun publishFor(accounts: List<AccountUsage>): Unit = serial.withLock { publish(accounts) }
+    /** Publishes alerts for the accounts [readAccounts] returns, read once this publication's turn has come. */
+    suspend fun publishFor(readAccounts: suspend () -> List<AccountUsage>): Unit =
+        serial.withLock { publish(readAccounts()) }
 
     private suspend fun publish(accounts: List<AccountUsage>) {
         val settings = settingsStore.settings.first()

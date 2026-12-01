@@ -102,7 +102,7 @@ class PublisherDeletedAccountTest {
         )
 
         // Both were read before "gone" was disconnected; only one still exists.
-        publisher.publishFor(listOf(usage("gone", 5.0), usage("alive", 5.0)))
+        publisher.publishFor { listOf(usage("gone", 5.0), usage("alive", 5.0)) }
 
         assertTrue("the surviving account's keys are claimed", dao.events.values.any { it.accountId == "alive" })
         assertTrue("nothing was written for the vanished one", dao.events.values.none { it.accountId == "gone" })
@@ -118,7 +118,7 @@ class PublisherDeletedAccountTest {
             context, SettingsStore(context), dao, now = { now }, transactions = RecordingRunner(dao),
         )
 
-        publisher.publishFor(listOf(usage("alive", 5.0)))
+        publisher.publishFor { listOf(usage("alive", 5.0)) }
 
         // The read is the one that matters: a transaction that opens after `allStates()` lets
         // a second publisher read the same episode and reuse the number this one retires.

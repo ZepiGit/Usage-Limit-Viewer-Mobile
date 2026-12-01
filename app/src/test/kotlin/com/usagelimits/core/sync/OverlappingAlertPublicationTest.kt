@@ -42,9 +42,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The older one read a failed refresh asking for the account to be reconnected. The newer one
  * read the refresh after reconnecting, where the 5h limit is exhausted, and claims that alert.
- * The older one is held after its claim, as a publisher resuming late from its commit is, and
- * lets go only once the newer one has gone as far as the publisher allows. Every alert shares
- * one notification id, so whichever posts last is what the shade holds.
+ * The older one is held either inside its cache read or after its claim, as a publisher resuming
+ * late from either is, and lets go only once the newer one has gone as far as the publisher
+ * allows. Every alert shares one notification id, so whichever posts last is what the shade
+ * holds.
  */
 @RunWith(RobolectricTestRunner::class)
 class OverlappingAlertPublicationTest {
@@ -74,17 +75,27 @@ class OverlappingAlertPublicationTest {
         override suspend fun pruneEventsBefore(cutoff: Long) = Unit
     }
 
-    /** Commits the first publication's claims, then holds it until [release] opens. */
-    private class HoldFirstAfterClaim : TransactionRunner {
-        val olderClaimed = CompletableDeferred<Unit>()
+    /** Where the older publication is held. */
+    private enum class Hold { IN_CACHE_READ, AFTER_CLAIM }
+
+    /** Holds the first publication that reaches it until [release] opens; later ones pass. */
+    private class Gate {
+        val reached = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
-        override suspend fun <T> inTransaction(block: suspend () -> T): T {
-            val result = block()
-            if (!olderClaimed.isCompleted) {
-                olderClaimed.complete(Unit)
+        suspend fun holdFirst() {
+            if (!reached.isCompleted) {
+                reached.complete(Unit)
                 release.await()
             }
+        }
+    }
+
+    /** Commits the claims, then passes [gate] when there is one. */
+    private class GatedRunner(private val gate: Gate?) : TransactionRunner {
+        override suspend fun <T> inTransaction(block: suspend () -> T): T {
+            val result = block()
+            gate?.holdFirst()
             return result
         }
     }
@@ -125,31 +136,36 @@ class OverlappingAlertPublicationTest {
 
     /**
      * Runs both publications on one test scheduler, advanced until nothing more can run: the
-     * older one up to its gate, then the newer one as far as the publisher lets it, then the
-     * older one to its end. No sleep decides the order, and both jobs end inside the test.
+     * older one up to its gate at [hold], then the newer one as far as the publisher lets it,
+     * then the older one to its end. No sleep decides the order, and both jobs end inside the
+     * test.
      */
-    private fun overlappingPublications() = runTest(timeout = 30.seconds) {
-        val runner = HoldFirstAfterClaim()
+    private fun overlappingPublications(hold: Hold) = runTest(timeout = 30.seconds) {
+        val gate = Gate()
+        val readGate = gate.takeIf { hold == Hold.IN_CACHE_READ }
         val publisher = NotificationPublisher(
-            context, SettingsStore(DefaultSettings), InMemoryNotificationDao(), now = { now }, transactions = runner,
+            context, SettingsStore(DefaultSettings), InMemoryNotificationDao(), now = { now },
+            transactions = GatedRunner(gate.takeIf { hold == Hold.AFTER_CLAIM }),
         )
 
-        val older = launch { publisher.publishFor(listOf(needsReconnect)) }
+        val older = launch {
+            publisher.publishFor {
+                readGate?.holdFirst()
+                listOf(needsReconnect)
+            }
+        }
         advanceUntilIdle()
-        assertTrue("the older publication is held after its claim", runner.olderClaimed.isCompleted && !older.isCompleted)
+        assertTrue("the older publication is held at its gate", gate.reached.isCompleted && !older.isCompleted)
 
-        val newer = launch { publisher.publishFor(listOf(exhausted)) }
+        val newer = launch { publisher.publishFor { listOf(exhausted) } }
         advanceUntilIdle()
-        runner.release.complete(Unit)
+        gate.release.complete(Unit)
         advanceUntilIdle()
 
         assertTrue("both publications ran to their end", older.isCompleted && newer.isCompleted)
     }
 
-    @Test
-    fun `an older publication resuming late does not replace the newer alert in the shade`() {
-        overlappingPublications()
-
+    private fun assertShadeHoldsNewestAlert() {
         val manager = context.getSystemService(NotificationManager::class.java)
         val shown = manager.activeNotifications.filter { it.notification.channelId == NotificationPublisher.CHANNEL_ID }
         assertEquals(1, shown.size)
@@ -158,14 +174,35 @@ class OverlappingAlertPublicationTest {
         assertEquals("the newest claimed alert is what the shade holds", listOf("Codex · 5h limit exhausted"), lines)
     }
 
-    @Test
-    fun `an older publication resuming late does not store its older standing fingerprint`() {
-        overlappingPublications()
-
+    private fun assertNewestFingerprintStored() {
         val stored = context.getSharedPreferences(NotificationPublisher.STANDING_PREFS, Context.MODE_PRIVATE)
             .getString(NotificationPublisher.STANDING_FINGERPRINT, null)
         // The newer reading has no standing finding; the older one's was the reconnect line.
         assertEquals("the newer publication's standing set, which is empty", "", stored)
+    }
+
+    @Test
+    fun `an older publication resuming late does not replace the newer alert in the shade`() {
+        overlappingPublications(Hold.AFTER_CLAIM)
+        assertShadeHoldsNewestAlert()
+    }
+
+    @Test
+    fun `an older publication resuming late does not store its older standing fingerprint`() {
+        overlappingPublications(Hold.AFTER_CLAIM)
+        assertNewestFingerprintStored()
+    }
+
+    @Test
+    fun `an older cache read resuming late does not replace the newer alert in the shade`() {
+        overlappingPublications(Hold.IN_CACHE_READ)
+        assertShadeHoldsNewestAlert()
+    }
+
+    @Test
+    fun `an older cache read resuming late does not store its older standing fingerprint`() {
+        overlappingPublications(Hold.IN_CACHE_READ)
+        assertNewestFingerprintStored()
     }
 
     private companion object {
