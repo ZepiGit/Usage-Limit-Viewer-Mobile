@@ -737,53 +737,100 @@ class ScreenRenderTest {
         it.copy(snapshot = it.snapshot!!.copy(errorMessage = pauseNotice))
     }
 
+    private val creditBase get() = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun creditResources(locale: Locale) = creditBase.createConfigurationContext(
+        Configuration(creditBase.resources.configuration).apply { setLocale(locale) },
+    ).resources
+
+    private fun heldCredit(id: String, expiresAt: Long?) =
+        ResetCredit(id = id, grantedAt = null, expiresAt = expiresAt, status = "available")
+
+    /** The detail of an account holding [credits], in [language], at the fixed [now]. */
+    private fun renderCreditDetail(
+        language: androidx.compose.runtime.State<Locale>,
+        credits: androidx.compose.runtime.State<List<ResetCredit>>,
+        resetCreditCount: Int? = null,
+        applicableResetCreditCount: Int? = null,
+    ) = render {
+        val configuration = Configuration(creditBase.resources.configuration).apply { setLocale(language.value) }
+        val context = creditBase.createConfigurationContext(configuration)
+        val creditUsage = usage().let {
+            it.copy(snapshot = it.snapshot!!.copy(
+                resetCredits = credits.value,
+                resetCreditCount = resetCreditCount,
+                applicableResetCreditCount = applicableResetCreditCount,
+            ))
+        }
+        CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
+            AccountDetailScreen(
+                usage = creditUsage,
+                nowMs = now,
+                staleAfterMs = 3_600_000,
+                percentDisplay = PercentDisplay.LEFT,
+                resetInFlight = false,
+                supportsResetCredits = true,
+                onRefresh = {},
+                onConsumeResetCredit = {},
+                onRemove = {},
+                notificationsEnabled = true,
+                onNotificationsChange = {},
+            )
+        }
+    }
+
     @Test
     @Config(qualifiers = "en-rGB-w393dp-h1600dp")
     fun `an expired reset credit says so in English and German while a future one counts down`() {
-        val base = ApplicationProvider.getApplicationContext<Context>()
         val language = mutableStateOf(Locale.ENGLISH)
-        val expiresAt = mutableStateOf(now - 1)
-        render {
-            val configuration = Configuration(base.resources.configuration).apply { setLocale(language.value) }
-            val context = base.createConfigurationContext(configuration)
-            val creditUsage = usage().let {
-                it.copy(snapshot = it.snapshot!!.copy(
-                    resetCredits = listOf(ResetCredit(
-                        id = "held", grantedAt = null, expiresAt = expiresAt.value, status = "available",
-                    )),
-                    resetCreditCount = 1,
-                    applicableResetCreditCount = 1,
-                ))
-            }
-            CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
-                AccountDetailScreen(
-                    usage = creditUsage,
-                    nowMs = now,
-                    staleAfterMs = 3_600_000,
-                    percentDisplay = PercentDisplay.LEFT,
-                    resetInFlight = false,
-                    supportsResetCredits = true,
-                    onRefresh = {},
-                    onConsumeResetCredit = {},
-                    onRemove = {},
-                    notificationsEnabled = true,
-                    onNotificationsChange = {},
-                )
-            }
-        }
+        val credits = mutableStateOf(listOf(heldCredit("held", now - 1)))
+        renderCreditDetail(language, credits, resetCreditCount = 1, applicableResetCreditCount = 1)
 
         for (locale in listOf(Locale.ENGLISH, Locale.GERMAN)) {
-            compose.runOnIdle { language.value = locale; expiresAt.value = now - 1 }
-            val resources = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
-                setLocale(locale)
-            }).resources
+            compose.runOnIdle { language.value = locale; credits.value = listOf(heldCredit("held", now - 1)) }
+            val resources = creditResources(locale)
             compose.onNodeWithText(resources.getString(R.string.reset_credits_expired)).assertIsDisplayed()
             compose.onNodeWithText(resources.getString(R.string.reset_credits_expires_in,
                 resources.getString(R.string.countdown_now))).assertDoesNotExist()
 
-            compose.runOnIdle { expiresAt.value = now + 60_000 }
+            compose.runOnIdle { credits.value = listOf(heldCredit("held", now + 60_000)) }
             compose.onNodeWithText(resources.getString(R.string.reset_credits_expires_in,
                 resources.getString(R.string.countdown_minutes, 1))).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w393dp-h1600dp")
+    fun `a lapsed reset credit beside a live one counts down to the live one in English and German`() {
+        val language = mutableStateOf(Locale.ENGLISH)
+        // One credit lapsed an hour ago, the other is good for four more hours; no provider counts.
+        val credits = mutableStateOf(listOf(heldCredit("lapsed", now - 3_600_000), heldCredit("live", now + 4 * 3_600_000)))
+        renderCreditDetail(language, credits)
+
+        for (locale in listOf(Locale.ENGLISH, Locale.GERMAN)) {
+            compose.runOnIdle { language.value = locale }
+            val resources = creditResources(locale)
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expires_in,
+                resources.getString(R.string.countdown_hours, 4))).assertIsDisplayed()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expired)).assertDoesNotExist()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_none_apply)).assertDoesNotExist()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_reset_limit)).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w393dp-h1600dp")
+    fun `a lapsed reset credit says expired rather than not applicable in English and German`() {
+        val language = mutableStateOf(Locale.ENGLISH)
+        val credits = mutableStateOf(listOf(heldCredit("lapsed", now - 3_600_000)))
+        renderCreditDetail(language, credits)
+
+        for (locale in listOf(Locale.ENGLISH, Locale.GERMAN)) {
+            compose.runOnIdle { language.value = locale }
+            val resources = creditResources(locale)
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expired)).assertIsDisplayed()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_none_apply)).assertDoesNotExist()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_reset_limit)).assertDoesNotExist()
         }
     }
 

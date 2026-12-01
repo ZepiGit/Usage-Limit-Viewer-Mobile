@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.dp
 import com.usagelimits.R
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.PercentDisplay
+import com.usagelimits.core.model.ResetCredit
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.meansAvailable
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.ui.components.Dot
@@ -239,8 +241,9 @@ fun AccountDetailScreen(
             item {
                 ResetCreditCard(
                     heldCount = snapshot?.heldResetCredits ?: 0,
-                    spendableCount = snapshot?.spendableResetCredits ?: 0,
-                    expiresAt = snapshot?.resetCredits?.mapNotNull { it.expiresAt }?.minOrNull(),
+                    // The screen's clock, as for the expiry line, so the button and the text agree.
+                    spendableCount = snapshot?.spendableResetCreditsAt(nowMs) ?: 0,
+                    credits = snapshot?.resetCredits.orEmpty(),
                     nowMs = nowMs,
                     inFlight = resetInFlight,
                     onConsume = onConsumeResetCredit,
@@ -316,7 +319,7 @@ internal fun AccountStorageError(onRetry: () -> Unit, modifier: Modifier = Modif
 private fun ResetCreditCard(
     heldCount: Int,
     spendableCount: Int,
-    expiresAt: Long?,
+    credits: List<ResetCredit>,
     nowMs: Long,
     inFlight: Boolean,
     onConsume: () -> Unit,
@@ -329,6 +332,13 @@ private fun ResetCreditCard(
     // told they have none, while gating the button on the spendable count keeps the app from
     // offering a tap the provider will refuse.
     val heldButUnspendable = heldCount > 0 && spendableCount == 0
+    val heldRows = credits.filter { it.status.meansAvailable() }
+    // The next expiry still ahead: a lapsed credit beside a live one does not speak for the card.
+    val nextExpiry = heldRows.mapNotNull { it.expiresAt }.filter { it > nowMs }.minOrNull()
+    // Expired only when the rows cover every held credit and each has lapsed; a provider count
+    // above the row count may include credits the list does not show.
+    val allExpired = heldCount > 0 && heldRows.size >= heldCount &&
+        heldRows.all { it.expiresAt != null && it.expiresAt <= nowMs }
 
     UsageCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,10 +351,10 @@ private fun ResetCreditCard(
                 )
                 Text(
                     text = when {
+                        allExpired -> stringResource(R.string.reset_credits_expired)
                         heldButUnspendable -> stringResource(R.string.reset_credits_none_apply)
-                        expiresAt != null && expiresAt <= nowMs -> stringResource(R.string.reset_credits_expired)
-                        expiresAt != null -> stringResource(
-                            R.string.reset_credits_expires_in, Countdown.format(expiresAt - nowMs, countdownTexts),
+                        nextExpiry != null -> stringResource(
+                            R.string.reset_credits_expires_in, Countdown.format(nextExpiry - nowMs, countdownTexts),
                         )
                         else -> stringResource(R.string.reset_credits_empty_hint)
                     },
