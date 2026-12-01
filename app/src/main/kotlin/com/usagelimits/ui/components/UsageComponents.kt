@@ -460,7 +460,7 @@ fun UsageCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(interaction, indication = null, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
             .clip(MaterialTheme.shapes.medium)
             .background(UsageColors.Surface)
             .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)
