@@ -57,7 +57,7 @@ struct UsageRingWidgetView: View {
 
     var body: some View {
         Group {
-            if let focus = WidgetFocus(snapshot: entry.snapshot) {
+            if let focus = WidgetFocus(snapshot: entry.snapshot, at: entry.date) {
                 content(for: focus)
             } else {
                 WidgetEmptyStateView(reason: entry.unavailable ?? .noAccounts, ink: ink)
@@ -71,12 +71,6 @@ struct UsageRingWidgetView: View {
 
     private func content(for focus: WidgetFocus) -> some View {
         let severity = focus.account.displaySeverity(of: focus.row, at: entry.date, staleAfter: entry.snapshot.staleAfter)
-        // Same rule as the small tile: a row whose own reset has passed shows that instant,
-        // not some other window's still-future one. See `UsageWidgetSmallView`.
-        let shownReset: Date? = {
-            if let rowReset = focus.row?.resetAt, rowReset <= entry.date { return rowReset }
-            return entry.snapshot.nextResetAt
-        }()
         // Built from the raw row; the aged `severity` above only colours the figure.
         let p = presentation(for: focus)
         return VStack(spacing: 6) {
@@ -102,7 +96,7 @@ struct UsageRingWidgetView: View {
             }
             .accessibilityElement()
             .accessibilityLabel(WidgetRingSpeech.label(account: focus.account, row: focus.row,
-                presentation: p, date: entry.date, staleAfter: entry.snapshot.staleAfter, resetAt: shownReset))
+                presentation: p, date: entry.date, staleAfter: entry.snapshot.staleAfter))
 
             Text(verbatim: focus.account.title)
                 .usageFont(.smallStrong)
@@ -111,7 +105,9 @@ struct UsageRingWidgetView: View {
             if let message = focus.account.statusMessage {
                 Text(verbatim: DisplayText.stored(message)).usageFont(.micro).foregroundColor(ink.secondary).lineLimit(2)
             }
-            if let reset = GlanceText.resetLine(resetAt: shownReset, now: entry.date) {
+            // The shown window's own reset, as the configured rings say it: another window's
+            // reset beside this figure would promise this figure back at the wrong time.
+            if let reset = GlanceText.resetLine(resetAt: focus.row?.resetAt, now: entry.date) {
                 Text(verbatim: reset)
                     .usageFont(.micro)
                     .foregroundColor(ink.secondary)
