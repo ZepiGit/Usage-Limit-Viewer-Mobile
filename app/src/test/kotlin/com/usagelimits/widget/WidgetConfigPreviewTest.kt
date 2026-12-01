@@ -302,12 +302,12 @@ class WidgetConfigPreviewTest {
     /**
      * The preview ages a reading at the placed widget's threshold: twice the sync interval, never
      * under 45 minutes. A reading 90 minutes old is current at 180 minutes (threshold six hours)
-     * and stale at 30 (threshold one hour). Both thresholds are at least 30 minutes away from the
-     * reading's age, so the time this test takes cannot move it across either.
+     * and stale at 30 (threshold one hour). The preview renders at a fixed instant, so neither the
+     * host clock nor the time this test takes can move the reading's age.
      */
     @Test
     fun `the configuration preview ages a reading by the app's sync interval`() {
-        val now = System.currentTimeMillis()
+        val now = 1_800_000_000_000L
         val fetchedAt = now - 90 * 60_000L
         val usage = AccountUsage(
             ProviderAccount("a", ProviderId.CLAUDE, "ext", "fixture@example.invalid", null, "Pro", "ref", fetchedAt, fetchedAt),
@@ -318,7 +318,7 @@ class WidgetConfigPreviewTest {
         compose.setContent {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(usage), null, "Account Rings", saving = false, error = null,
-                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = interval,
+                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = interval, nowMs = now,
                     onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }

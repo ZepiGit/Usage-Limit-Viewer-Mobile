@@ -154,6 +154,8 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     percentDisplay: PercentDisplay,
     // Required so the preview ages a reading at the placed widget's threshold, not the default hour.
     syncIntervalMinutes: Int,
+    // The instant the preview ages readings against; a parameter so a test can fix it.
+    nowMs: Long = System.currentTimeMillis(),
     onCancel: () -> Unit,
     onSave: (WidgetScope, String?, String?, WidgetStyle, List<String>) -> Unit) {
     var scopeName by rememberSaveable { mutableStateOf(WidgetScope.fromName(initial?.scope).name) }
@@ -185,7 +187,7 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
         }
     }
     val scope = WidgetScope.fromName(scopeName)
-    val preview = WidgetDataBuilder.build(accounts, System.currentTimeMillis(), scope, accountId, providerId,
+    val preview = WidgetDataBuilder.build(accounts, nowMs, scope, accountId, providerId,
         Severity.staleAfterMs(syncIntervalMinutes),
         customAccountIds = currentOrder.filter { it in selected }, providerIcons = LocalProviderIcons.current)
     val valid = when (scope) {
