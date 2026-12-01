@@ -49,18 +49,6 @@ struct UsageEntry: TimelineEntry {
 /// Supplies the widget's timeline from the App Group cache.
 struct UsageProvider: TimelineProvider {
 
-    /// Routine reload cadence when nothing is about to change; comfortably inside
-    /// the system's daily budget, so the greedy requests that get a widget
-    /// throttled are never made in the first place.
-    private static let routineReloadInterval: TimeInterval = 4 * 60 * 60
-
-    /// A cache whose reset has already passed is wrong, not merely old, so it gets
-    /// a prompt retry — prompt, not instant: WidgetKit throttles greed.
-    private static let overdueReloadInterval: TimeInterval = 15 * 60
-
-    /// Grace after a reset for the app to rewrite the cache before we reload.
-    private static let postResetGrace: TimeInterval = 2 * 60
-
     func placeholder(in context: Context) -> UsageEntry {
         // The gallery placeholder is deliberately the empty state rather than
         // plausible-looking sample numbers: a preview that invents "12 %" invites
@@ -97,7 +85,7 @@ struct UsageProvider: TimelineProvider {
         completion(
             Timeline(
                 entries: entries,
-                policy: .after(Self.refreshDate(now: now, nextResetAt: snapshot.nextResetAt))
+                policy: .after(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: snapshot.nextResetAt))
             )
         )
     }
@@ -153,6 +141,9 @@ struct UsageProvider: TimelineProvider {
     ///    old.
     /// 3. Falls back to a four-hourly reload when no reset is near, picking up
     ///    whatever the app has since written, still comfortably inside budget.
+    ///
+    /// The reload in 2 and 3 is `WidgetReloadPolicy` in the Kit, which the configured
+    /// widgets share.
     private static func entryDates(now: Date, nextResetAt reset: Date?) -> [Date] {
         var dates = [now]
         guard let reset, reset > now else { return dates }
@@ -170,22 +161,6 @@ struct UsageProvider: TimelineProvider {
         // The boundary entry: crosses the reset so the view can stop claiming one is pending.
         dates.append(reset)
         return dates
-    }
-
-    /// The single budgeted reload point; see `entryDates(now:nextResetAt:)`'s
-    /// discussion for the shape of the policy.
-    private static func refreshDate(now: Date, nextResetAt reset: Date?) -> Date {
-        guard let reset else {
-            return now.addingTimeInterval(routineReloadInterval)
-        }
-        if reset <= now {
-            return now.addingTimeInterval(overdueReloadInterval)
-        }
-        // Whichever comes first: just after the reset, or the routine check.
-        return min(
-            reset.addingTimeInterval(postResetGrace),
-            now.addingTimeInterval(routineReloadInterval)
-        )
     }
 }
 // MARK: - Snapshot cache

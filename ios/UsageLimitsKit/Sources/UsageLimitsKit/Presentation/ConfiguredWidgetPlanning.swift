@@ -89,4 +89,41 @@ public struct ConfiguredWidgetCapture: Sendable, Equatable {
         guard case .loaded = source else { return [] }
         return selectedSnapshot(at: date).presentationBoundaries(after: date)
     }
+
+    /// When WidgetKit should rebuild this request's timeline: the usage widgets' one reload rule,
+    /// anchored at the reset of the row the selection leads with at `now`.
+    ///
+    /// A snapshot unreadable before first unlock asks again after 15 minutes, as the pinned
+    /// accounts widget does: only a reload can replace "Locked", and the app may not run after
+    /// the unlock to publish. Every other outcome changes only when the app publishes, and each
+    /// publication already reloads every timeline.
+    public func reloadDate(after now: Date) -> Date {
+        if case .unreadable = source { return now.addingTimeInterval(WidgetReloadPolicy.promptRetryInterval) }
+        return WidgetReloadPolicy.reloadDate(now: now, nextResetAt: selectedSnapshot(at: now).nextResetAt)
+    }
+}
+
+/// The single budgeted reload a usage widget's timeline asks for.
+///
+/// WidgetKit hands a widget a small reload budget (tens of system-scheduled loads per day) and
+/// throttles greed: requesting a reload every few minutes earns fewer reloads, not more.
+/// Replaying entries already supplied is free, so the timelines carry entries for every
+/// presentation boundary and spend one reload where the cached numbers turn wrong rather than
+/// merely old:
+///
+/// 1. two minutes after the next reset, the grace in which the app rewrites the cache;
+/// 2. 15 minutes ahead when that reset has already passed, a prompt retry that does not
+///    invite throttling;
+/// 3. otherwise, and never later than, four hours ahead, which picks up whatever the app has
+///    since written and stays comfortably inside the budget.
+public enum WidgetReloadPolicy {
+    static let routineInterval: TimeInterval = 4 * 60 * 60
+    static let promptRetryInterval: TimeInterval = 15 * 60
+    static let postResetGrace: TimeInterval = 2 * 60
+
+    public static func reloadDate(now: Date, nextResetAt reset: Date?) -> Date {
+        guard let reset else { return now.addingTimeInterval(routineInterval) }
+        if reset <= now { return now.addingTimeInterval(promptRetryInterval) }
+        return min(reset.addingTimeInterval(postResetGrace), now.addingTimeInterval(routineInterval))
+    }
 }
