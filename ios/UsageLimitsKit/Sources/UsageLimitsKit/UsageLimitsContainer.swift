@@ -469,6 +469,9 @@ public actor UsageLimitsContainer {
         }
         let id = existing?.id ?? computed
         let reference = existing?.credentialReference ?? "credit:\(id)"
+        // The last point before anything is written: an add the user cancelled while the key was
+        // being checked must not leave the key or the account behind.
+        try Task.checkCancellation()
         try await credentials.save(
             OAuthCredentials(accessToken: trimmed, refreshToken: nil, idToken: nil, expiresAt: nil, providerData: [:]),
             reference: reference)
