@@ -84,6 +84,12 @@ object NotificationEvaluator {
         val lowQuotaEpisode: Int = 0,
         /** Whether ANY window of this account is mid-episode. */
         val lowQuotaActive: Boolean = false,
+        /**
+         * The `fetchedAt` of the newest snapshot whose edges have fired. Local receive time from
+         * the device clock (`SyncEngine` stamps it with `nowMs()`), not server time, so a stamp
+         * later than the evaluation's `nowMs` was written while the clock ran ahead and is not
+         * used as a replay guard.
+         */
         val lastProcessedFetchedAt: Long? = null,
         /**
          * The episode each WINDOW is in, keyed by [windowKey].
@@ -169,9 +175,14 @@ object NotificationEvaluator {
 
             // Reprocessing a snapshot already seen must produce nothing: WorkManager reruns
             // happen, and every event below would otherwise fire a second time.
-            if (previous.lastProcessedFetchedAt != null &&
-                snapshot.fetchedAt <= previous.lastProcessedFetchedAt
-            ) {
+            //
+            // A stamp later than `nowMs` came from a clock that has since moved back. Trusted,
+            // it made every new reading a "replay" until the clock caught up, and quota alerts
+            // stayed silent for that long. Ignored, the new reading is evaluated, which a true
+            // replay survives too: the same snapshot again opens no new episode, and its keys
+            // are already claimed. `RateLimitCooldown` likewise distrusts a deadline too far ahead.
+            val lastProcessed = previous.lastProcessedFetchedAt
+            if (lastProcessed != null && lastProcessed <= nowMs && snapshot.fetchedAt <= lastProcessed) {
                 newStates[id] = previous
                 if (!muted) standing += standingFindings(usage, snapshot, settings, nowMs, texts)
                 // Quota edges are a property of the snapshot and fire once; DEADLINES are a

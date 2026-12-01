@@ -144,9 +144,13 @@ public enum NotificationEvaluator {
         /// sync would look like a brand-new dip.
         public var lowQuotaActive: Bool = false
 
-        /// The `fetchedAt` of the newest snapshot whose edges have fired. Server time, not
-        /// local receive time, so a re-delivered or out-of-order snapshot is recognisable
-        /// and cannot re-fire its edges.
+        /// The `fetchedAt` of the newest snapshot whose edges have fired, so a re-delivered or
+        /// out-of-order snapshot is recognisable and cannot re-fire its edges.
+        ///
+        /// Local receive time from the device clock, not server time: `SyncEngine` stamps the
+        /// outcome with its own `now()` and the repository stores that as `fetchedAt`. A stamp
+        /// later than the evaluation's `now` was therefore written while the clock ran ahead,
+        /// and `evaluate` does not treat it as a replay guard; see the guard there.
         public var lastProcessedFetchedAt: Date? = nil
 
         /// The episode each WINDOW is in, keyed by `windowKey`.
@@ -287,7 +291,13 @@ public enum NotificationEvaluator {
                 continue
             }
 
+            // A stamp later than `now` came from a clock that has since moved back. Trusted, it
+            // made every new reading a "replay" until the clock caught up, and quota alerts
+            // stayed silent for that long. Ignored, the new reading is evaluated, which a true
+            // replay survives too: the same snapshot again opens no new episode, and its keys
+            // are already claimed. `RateLimitCooldown` likewise distrusts a deadline too far ahead.
             if let lastProcessed = state.lastProcessedFetchedAt,
+               lastProcessed <= now,
                snapshot.fetchedAt <= lastProcessed {
                 // Already fired once: re-delivering the same snapshot must not repeat its
                 // QUOTA edges, but the facts it states are as true as they were — and its

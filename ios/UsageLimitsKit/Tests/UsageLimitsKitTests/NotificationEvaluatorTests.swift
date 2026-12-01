@@ -166,15 +166,17 @@ final class NotificationEvaluatorTests: XCTestCase {
     private struct ThresholdStep: Decodable {
         let remaining: Double?
         let fetchedOffsetMs: Int64
+        let nowOffsetMs: Int64
         let expectedLines: [String]
         let expectedEpisode: Int
         let expectedActive: Bool
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["remaining", "fetchedOffsetMs", "expectedLines", "expectedEpisode", "expectedActive"])
+            try requireExactKeys(decoder, ["remaining", "fetchedOffsetMs", "nowOffsetMs", "expectedLines", "expectedEpisode", "expectedActive"])
             let c = try decoder.container(keyedBy: Keys.self)
             remaining = try c.decodeIfPresent(Double.self, forKey: Keys("remaining"))
             fetchedOffsetMs = try c.decode(Int64.self, forKey: Keys("fetchedOffsetMs"))
+            nowOffsetMs = try c.decode(Int64.self, forKey: Keys("nowOffsetMs"))
             expectedLines = try c.decode([String].self, forKey: Keys("expectedLines"))
             expectedEpisode = try c.decode(Int.self, forKey: Keys("expectedEpisode"))
             expectedActive = try c.decode(Bool.self, forKey: Keys("expectedActive"))
@@ -192,7 +194,7 @@ final class NotificationEvaluatorTests: XCTestCase {
                 let context = "\(vector.name), reading \(index)"
                 XCTAssertEqual(publisher.sync([
                     account(remaining: step.remaining, fetchedAt: now.addingTimeInterval(Double(step.fetchedOffsetMs) / 1_000)),
-                ], settings, now), step.expectedLines, context)
+                ], settings, now.addingTimeInterval(Double(step.nowOffsetMs) / 1_000)), step.expectedLines, context)
                 let state = try XCTUnwrap(publisher.state("acct"), context)
                 XCTAssertEqual(state.lowQuotaEpisode, step.expectedEpisode, "\(context): episode")
                 XCTAssertEqual(state.lowQuotaActive, step.expectedActive, "\(context): active")
