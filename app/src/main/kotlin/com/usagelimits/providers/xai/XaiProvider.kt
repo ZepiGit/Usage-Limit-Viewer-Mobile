@@ -364,7 +364,13 @@ class XaiProvider(
             else -> creditsThrottle
         }
         if (creditsFailure != null && billingFailure != null) {
-            throw rateLimit ?: if (creditsFailure is ProviderException.Unauthorized) creditsFailure else billingFailure
+            // A throttle first, then what one renewal may repair, then a refusal no retry will
+            // change, and only then the monthly view's own failure. Same order as iOS.
+            val failures = listOf(creditsFailure, billingFailure)
+            throw rateLimit
+                ?: failures.firstOrNull { it is ProviderException.Unauthorized }
+                ?: failures.firstOrNull { it is ProviderException.Forbidden }
+                ?: billingFailure
         }
 
         val authFailure = creditsFailure is ProviderException.Unauthorized ||

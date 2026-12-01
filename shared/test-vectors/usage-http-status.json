@@ -1,12 +1,13 @@
 {
-  "description": "What a usage read does with an HTTP error status, on both platforms. The account is an Ollama API key and the balance endpoint answers every request with `status`. `kind` is the failure the provider client raises: `unauthorized` (Android ProviderException.Unauthorized, iOS ProviderError.unauthorised), `forbidden` (Forbidden / forbidden), `rateLimited` (RateLimited / rateLimited), `unavailable` (Android ServerError, iOS noData). `renews` says whether the sync engine asks the provider to renew the credential before it gives up; `reconnect` whether the stored reading then asks for a new sign-in; `message` is the sentence stored with the failed reading, per platform. Only 401 means a lost sign-in. A 403 refuses a credential that still works (Ollama answers it for a suspended account, docs/providers/ollama.md), so a renewed token cannot help and the account is not sent to sign in again. The 5xx sentences differ: Android names the status, iOS names the endpoint that answered. That wording difference predates this file and is recorded here as it stands; on both platforms a 5xx is an ordinary failure that renews nothing and asks for no new sign-in.",
+  "description": "What a usage read does with an HTTP error status, on both platforms. In `cases` the account is an Ollama API key and the balance endpoint answers every request with `status`. `kind` is the failure the provider client raises: `unauthorized` (Android ProviderException.Unauthorized, iOS ProviderError.unauthorised), `forbidden` (Forbidden / forbidden), `rateLimited` (RateLimited / rateLimited), `unavailable` (Android ServerError, iOS noData). `renewals` is how many times the sync engine asks the provider to renew the credential before it gives up; `reconnect` whether the stored reading then asks for a new sign-in; `pauseSeconds` how long after the read the stored pause of automatic reads ends, or null for no pause (the cooldown rule itself is pinned in rate-limit-cooldown.json); `message` is the sentence stored with the failed reading, per platform. Only 401 means a lost sign-in. A 403 refuses a credential that still works (Ollama answers it for a suspended account, docs/providers/ollama.md), so a renewed token cannot help and the account is not sent to sign in again. The 5xx sentences differ: Android names the status, iOS names the endpoint that answered. That wording difference predates this file and is recorded here as it stands; on both platforms a 5xx is an ordinary failure that renews nothing and asks for no new sign-in. In `xaiRoutes` both xAI billing routes fail, the credits route with `credits` and the billing route with `billing`, and `kind` is the failure the read reports: a throttle first, then a rejected credential, then a refusal, and only then the billing route's own failure, whichever route answered first.",
   "cases": [
     {
       "name": "a 401 is a lost sign-in: renew once, then ask for a new sign-in",
       "status": 401,
       "kind": "unauthorized",
-      "renews": true,
+      "renewals": 1,
       "reconnect": true,
+      "pauseSeconds": null,
       "message": {
         "android": "Sign-in expired — reconnect this account",
         "ios": "Sign-in expired — reconnect this account"
@@ -16,19 +17,21 @@
       "name": "a 403 for a suspended Ollama account is a refusal: no renewal and no new sign-in",
       "status": 403,
       "kind": "forbidden",
-      "renews": false,
+      "renewals": 0,
       "reconnect": false,
+      "pauseSeconds": null,
       "message": {
         "android": "Access denied for this account",
         "ios": "Access denied for this account"
       }
     },
     {
-      "name": "a 429 pauses automatic reads without touching the credential",
+      "name": "a 429 without Retry-After pauses automatic reads for fifteen minutes without touching the credential",
       "status": 429,
       "kind": "rateLimited",
-      "renews": false,
+      "renewals": 0,
       "reconnect": false,
+      "pauseSeconds": 900,
       "message": {
         "android": "Rate limited. Automatic refresh is paused. Refresh manually to try now.",
         "ios": "Rate limited. Automatic refresh is paused. Refresh manually to try now."
@@ -38,8 +41,9 @@
       "name": "a 500 is the provider's trouble, not the credential's",
       "status": 500,
       "kind": "unavailable",
-      "renews": false,
+      "renewals": 0,
       "reconnect": false,
+      "pauseSeconds": null,
       "message": {
         "android": "Provider is having trouble (500)",
         "ios": "No usage could be read (ollama balance answered HTTP 500)."
@@ -49,12 +53,45 @@
       "name": "a 503 is the provider's trouble, not the credential's",
       "status": 503,
       "kind": "unavailable",
-      "renews": false,
+      "renewals": 0,
       "reconnect": false,
+      "pauseSeconds": null,
       "message": {
         "android": "Provider is having trouble (503)",
         "ios": "No usage could be read (ollama balance answered HTTP 503)."
       }
+    }
+  ],
+  "xaiRoutes": [
+    {
+      "name": "a refusal on the billing route is not hidden behind the credits route's outage",
+      "credits": 503,
+      "billing": 403,
+      "kind": "forbidden"
+    },
+    {
+      "name": "a refusal on the credits route is not hidden behind the billing route's outage",
+      "credits": 403,
+      "billing": 503,
+      "kind": "forbidden"
+    },
+    {
+      "name": "a rejected credential on the billing route outranks a refusal on the credits route",
+      "credits": 403,
+      "billing": 401,
+      "kind": "unauthorized"
+    },
+    {
+      "name": "a rejected credential on the credits route outranks a refusal on the billing route",
+      "credits": 401,
+      "billing": 403,
+      "kind": "unauthorized"
+    },
+    {
+      "name": "a throttle outranks a refusal",
+      "credits": 403,
+      "billing": 429,
+      "kind": "rateLimited"
     }
   ]
 }

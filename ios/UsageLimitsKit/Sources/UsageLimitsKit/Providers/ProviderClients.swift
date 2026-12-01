@@ -680,17 +680,19 @@ public struct XaiClient: SyncProvider, Sendable {
     }
 
     /// A final throttle takes priority over renewal. Without throttling, one token refresh
-    /// may repair both routes at once.
-    private static func preferredFailure(_ first: Error?, _ second: Error?) -> Error {
-        if let rateLimit = preferredRateLimit(first, second) { return rateLimit }
-        for candidate in [first, second].compactMap({ $0 }) {
-            if let providerError = candidate as? ProviderError, case .unauthorised = providerError {
-                return providerError
-            }
+    /// may repair both routes at once. A refusal comes next, because no retry changes it and a
+    /// generic failure beside it would read as an outage; then the billing route's own failure.
+    /// Same order as Android.
+    private static func preferredFailure(_ credits: Error?, _ billing: Error?) -> Error {
+        if let rateLimit = preferredRateLimit(credits, billing) { return rateLimit }
+        let failures = [credits, billing].compactMap { $0 }
+        for candidate in failures {
+            if case .unauthorised? = candidate as? ProviderError { return candidate }
         }
-        if let first { return first }
-        if let second { return second }
-        return ProviderError.noData("both billing routes failed")
+        for candidate in failures {
+            if case .forbidden? = candidate as? ProviderError { return candidate }
+        }
+        return billing ?? credits ?? ProviderError.noData("both billing routes failed")
     }
 }
 

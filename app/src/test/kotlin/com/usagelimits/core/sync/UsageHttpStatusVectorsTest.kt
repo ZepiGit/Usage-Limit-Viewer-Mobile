@@ -12,10 +12,12 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.network.HttpClient
+import com.usagelimits.core.network.ProviderEndpoints.Xai
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.providers.ProviderRegistry
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.ollama.OllamaProvider
+import com.usagelimits.providers.xai.XaiProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -31,23 +33,28 @@ import org.junit.Test
 
 /**
  * What a usage read does with 401, 403, 429 and 5xx, proven against the vector file
- * `UsageHTTPStatusVectorsTests.swift` reads too: the failure the client raises, whether the
- * engine spends a renewal on it, and what the failed reading stores.
+ * `UsageHTTPStatusVectorsTests.swift` reads too: the failure the client raises, how many renewals
+ * the engine spends on it, and what the failed reading stores. It also pins which failure an xAI
+ * read reports when both of its billing routes fail.
  */
 class UsageHttpStatusVectorsTest {
 
     @Serializable
-    private data class VectorFile(val description: String, val cases: List<Vector>)
+    private data class VectorFile(val description: String, val cases: List<Vector>, val xaiRoutes: List<XaiRoute>)
 
     @Serializable
     private data class Vector(
         val name: String,
         val status: Int,
         val kind: String,
-        val renews: Boolean,
+        val renewals: Int,
         val reconnect: Boolean,
+        val pauseSeconds: Long?,
         val message: Messages,
     )
+
+    @Serializable
+    private data class XaiRoute(val name: String, val credits: Int, val billing: Int, val kind: String)
 
     @Serializable
     private data class Messages(val android: String, val ios: String)
@@ -116,9 +123,10 @@ class UsageHttpStatusVectorsTest {
         else -> failure::class.simpleName.orEmpty()
     }
 
-    private fun parse(text: String): List<Vector> {
-        val vectors = SharedVectors.parse(text, VectorFile.serializer()).cases
-        require(vectors.isNotEmpty()) { "the usage status vector file holds no cases" }
+    private fun parse(text: String): VectorFile {
+        val vectors = SharedVectors.parse(text, VectorFile.serializer())
+        require(vectors.cases.isNotEmpty()) { "the usage status vector file holds no cases" }
+        require(vectors.xaiRoutes.isNotEmpty()) { "the usage status vector file holds no xAI route cases" }
         return vectors
     }
 
@@ -127,7 +135,7 @@ class UsageHttpStatusVectorsTest {
     // runTest, so the client's backoff between attempts at a 429 or a 5xx runs on virtual time.
     @Test
     fun `every status is classified, renewed and stored as both platforms agree`() = runTest {
-        for (vector in parse(file.readText())) {
+        for (vector in parse(file.readText()).cases) {
             val provider = OllamaProvider(http(vector.status))
             val raised = try {
                 provider.fetchUsage(account, OAuthCredentials("synthetic-ollama-key", null, null, null))
@@ -150,7 +158,8 @@ class UsageHttpStatusVectorsTest {
             ).syncAccount(account)
 
             val stored = snapshots.written.last()
-            assertEquals("${vector.name}: renews", vector.renews, counting.renewals > 0)
+            assertEquals("${vector.name}: renewals", vector.renewals, counting.renewals)
+            assertEquals("${vector.name}: pause", vector.pauseSeconds?.let { now + it * 1_000 }, stored.backgroundNotBefore)
             assertEquals("${vector.name}: message", vector.message.android, stored.errorMessage)
             assertEquals(
                 "${vector.name}: reconnect",
@@ -161,10 +170,35 @@ class UsageHttpStatusVectorsTest {
     }
 
     @Test
+    fun `when both xAI billing routes fail the read reports the failure both platforms agree on`() = runTest {
+        for (route in parse(file.readText()).xaiRoutes) {
+            val http = HttpClient(OkHttpClient.Builder().addInterceptor { chain ->
+                val status = when (chain.request().url.toString()) {
+                    Xai.BILLING_CREDITS_URL -> route.credits
+                    Xai.BILLING_URL -> route.billing
+                    else -> error("unexpected request ${chain.request().url}")
+                }
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("scripted")
+                    .body("{}".toResponseBody(HttpClient.JSON_MEDIA_TYPE)).build()
+            }.build())
+            val raised = try {
+                XaiProvider(http, nowMs = { now }).fetchUsage(
+                    account.copy(provider = ProviderId.XAI), OAuthCredentials("synthetic-xai-token", null, null, null),
+                )
+                null
+            } catch (e: ProviderException) {
+                e
+            }
+            assertEquals(route.name, route.kind, raised?.let(::kind))
+        }
+    }
+
+    @Test
     fun `an unknown key fails the suite instead of skipping the case`() {
         val renamed = """
-            {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renews": false,
-              "reconnect": false, "message": {"android": "a", "ios": "a"}, "retries": 0}]}
+            {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renewals": 0,
+              "reconnect": false, "pauseSeconds": null, "message": {"android": "a", "ios": "a"}, "retries": 0}],
+             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}]}
         """.trimIndent()
 
         assertThrows(SerializationException::class.java) { parse(renamed) }
@@ -173,6 +207,8 @@ class UsageHttpStatusVectorsTest {
     @Test
     fun `an empty file or an empty case list fails the suite`() {
         assertThrows(SerializationException::class.java) { parse("") }
-        assertThrows(IllegalArgumentException::class.java) { parse("""{"description": "", "cases": []}""") }
+        assertThrows(IllegalArgumentException::class.java) {
+            parse("""{"description": "", "cases": [], "xaiRoutes": []}""")
+        }
     }
 }

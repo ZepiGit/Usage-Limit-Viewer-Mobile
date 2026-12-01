@@ -6,19 +6,22 @@ import FoundationNetworking
 #endif
 
 /// What a usage read does with 401, 403, 429 and 5xx, proven against the vector file
-/// `UsageHttpStatusVectorsTest.kt` reads too: the failure the client raises, whether the engine
-/// spends a renewal on it, and what the failed reading stores.
+/// `UsageHttpStatusVectorsTest.kt` reads too: the failure the client raises, how many renewals
+/// the engine spends on it, and what the failed reading stores. It also pins which failure an
+/// xAI read reports when both of its billing routes fail.
 final class UsageHTTPStatusVectorsTests: XCTestCase {
 
     private struct VectorFile: Decodable {
         let description: String
         let cases: [Vector]
+        let xaiRoutes: [XaiRoute]
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["description", "cases"])
+            try requireExactKeys(decoder, ["description", "cases", "xaiRoutes"])
             let c = try decoder.container(keyedBy: Keys.self)
             description = try c.decode(String.self, forKey: Keys("description"))
             cases = try c.decode([Vector].self, forKey: Keys("cases"))
+            xaiRoutes = try c.decode([XaiRoute].self, forKey: Keys("xaiRoutes"))
         }
     }
 
@@ -26,19 +29,38 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         let name: String
         let status: Int
         let kind: String
-        let renews: Bool
+        let renewals: Int
         let reconnect: Bool
+        let pauseSeconds: TimeInterval?
         let message: Messages
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["name", "status", "kind", "renews", "reconnect", "message"])
+            try requireExactKeys(
+                decoder, ["name", "status", "kind", "renewals", "reconnect", "pauseSeconds", "message"])
             let c = try decoder.container(keyedBy: Keys.self)
             name = try c.decode(String.self, forKey: Keys("name"))
             status = try c.decode(Int.self, forKey: Keys("status"))
             kind = try c.decode(String.self, forKey: Keys("kind"))
-            renews = try c.decode(Bool.self, forKey: Keys("renews"))
+            renewals = try c.decode(Int.self, forKey: Keys("renewals"))
             reconnect = try c.decode(Bool.self, forKey: Keys("reconnect"))
+            pauseSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: Keys("pauseSeconds"))
             message = try c.decode(Messages.self, forKey: Keys("message"))
+        }
+    }
+
+    private struct XaiRoute: Decodable {
+        let name: String
+        let credits: Int
+        let billing: Int
+        let kind: String
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["name", "credits", "billing", "kind"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: Keys("name"))
+            credits = try c.decode(Int.self, forKey: Keys("credits"))
+            billing = try c.decode(Int.self, forKey: Keys("billing"))
+            kind = try c.decode(String.self, forKey: Keys("kind"))
         }
     }
 
@@ -54,14 +76,14 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         }
     }
 
-    /// Answers every request with one status.
+    /// Answers each request with the status `status` gives for its URL.
     private struct Transport: HTTPTransport {
-        let status: Int
+        let status: @Sendable (String) -> Int
 
         func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            let url = request.url ?? URL(string: "https://example.invalid")!
             let response = HTTPURLResponse(
-                url: request.url ?? URL(string: "https://example.invalid")!,
-                statusCode: status, httpVersion: "HTTP/1.1", headerFields: [:])!
+                url: url, statusCode: status(url.absoluteString), httpVersion: "HTTP/1.1", headerFields: [:])!
             return (Data("{}".utf8), response)
         }
     }
@@ -110,9 +132,12 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         }
     }
 
-    private static func parse(_ data: Data) throws -> [Vector] {
-        let vectors = try SharedVectors.parse(VectorFile.self, from: data).cases
-        guard !vectors.isEmpty else { throw VectorFileError(description: "the usage status vector file holds no cases") }
+    private static func parse(_ data: Data) throws -> VectorFile {
+        let vectors = try SharedVectors.parse(VectorFile.self, from: data)
+        guard !vectors.cases.isEmpty else { throw VectorFileError(description: "the usage status vector file holds no cases") }
+        guard !vectors.xaiRoutes.isEmpty else {
+            throw VectorFileError(description: "the usage status vector file holds no xAI route cases")
+        }
         return vectors
     }
 
@@ -120,9 +145,10 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
 
     func testEveryStatusIsClassifiedRenewedAndStoredAsBothPlatformsAgree() async throws {
         let credentials = OAuthCredentials(accessToken: "synthetic-ollama-key")
-        for vector in try Self.parse(Data(contentsOf: Self.file)) {
+        for vector in try Self.parse(Data(contentsOf: Self.file)).cases {
             // No retries, so a 429 or a 5xx answers at once instead of after a real backoff.
-            let http = UsageHTTPClient(transport: Transport(status: vector.status), maxRetries: 0, now: { [now] in now })
+            let status = vector.status
+            let http = UsageHTTPClient(transport: Transport { _ in status }, maxRetries: 0, now: { [now] in now })
             let client = OllamaClient(httpClient: http)
             var raised: String?
             do {
@@ -151,22 +177,44 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
 
             let stored = await repository.usage().first?.snapshot
             let renewals = await counting.counter.renewals
-            XCTAssertEqual(renewals > 0, vector.renews, "\(vector.name): renews")
+            let pausedUntil = await repository.automaticSyncNotBefore(accountID: saved.id)
+            XCTAssertEqual(renewals, vector.renewals, "\(vector.name): renewals")
+            XCTAssertEqual(
+                pausedUntil, vector.pauseSeconds.map { now.timeIntervalSince1970 + $0 }, "\(vector.name): pause")
             XCTAssertEqual(stored?.errorMessage, vector.message.ios, "\(vector.name): message")
             XCTAssertEqual(stored?.connectionStatus == .reconnectRequired, vector.reconnect, "\(vector.name): reconnect")
         }
     }
 
+    func testWhenBothXaiBillingRoutesFailTheReadReportsTheFailureBothPlatformsAgreeOn() async throws {
+        for route in try Self.parse(Data(contentsOf: Self.file)).xaiRoutes {
+            let credits = route.credits
+            let billing = route.billing
+            // The credits route is the billing URL with a `format=credits` query.
+            let transport = Transport { url in url.contains("format=credits") ? credits : billing }
+            let http = UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now })
+            var raised: String?
+            do {
+                _ = try await XaiClient(httpClient: http, now: { [now] in now })
+                    .fetchUsage(credentials: OAuthCredentials(accessToken: "synthetic-xai-token"), attributes: [:])
+            } catch {
+                raised = Self.kind(error)
+            }
+            XCTAssertEqual(raised, route.kind, route.name)
+        }
+    }
+
     func testAnUnknownKeyFailsTheSuiteInsteadOfSkippingTheCase() {
         let renamed = """
-            {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renews": false,
-              "reconnect": false, "message": {"android": "a", "ios": "a"}, "retries": 0}]}
+            {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renewals": 0,
+              "reconnect": false, "pauseSeconds": null, "message": {"android": "a", "ios": "a"}, "retries": 0}],
+             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}]}
             """
         XCTAssertThrowsError(try Self.parse(Data(renamed.utf8)))
     }
 
     func testAnEmptyFileOrAnEmptyCaseListFailsTheSuite() {
         XCTAssertThrowsError(try Self.parse(Data()))
-        XCTAssertThrowsError(try Self.parse(Data(#"{"description": "", "cases": []}"#.utf8)))
+        XCTAssertThrowsError(try Self.parse(Data(#"{"description": "", "cases": [], "xaiRoutes": []}"#.utf8)))
     }
 }
