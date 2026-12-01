@@ -2,8 +2,10 @@ package com.usagelimits.core.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -107,7 +109,18 @@ data class SyncDiagnostics(
     val lastWidgetRefreshAt: Long? = null,
 )
 
-private val Context.dataStore by preferencesDataStore(name = "usage_limits_settings")
+/**
+ * A settings file that no longer parses falls back to the defaults instead of failing every read.
+ * Only preferences are lost: accounts, readings and credentials live in Room and the Keystore
+ * store. Without this the app crashed on every launch, and clearing its data was the only way out.
+ */
+internal val settingsCorruptionHandler =
+    ReplaceFileCorruptionHandler<Preferences>(produceNewData = { emptyPreferences() })
+
+private val Context.dataStore by preferencesDataStore(
+    name = "usage_limits_settings",
+    corruptionHandler = settingsCorruptionHandler,
+)
 
 /**
  * Reads and writes [AppSettings].
