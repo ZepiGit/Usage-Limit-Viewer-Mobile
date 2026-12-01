@@ -278,6 +278,7 @@
     <string name="account_remove_confirm">Entfernen</string>
     <string name="reset_credits_none_available">Keine verfügbar</string>
     <string name="reset_credits_none_apply">Aktuell nicht auf dein Limit anwendbar</string>
+    <string name="reset_credits_expired">Abgelaufen</string>
     <string name="reset_credits_expires_in">Läuft in %1$s ab</string>
     <string name="reset_credits_empty_hint">Credits erscheinen hier, sobald dein Tarif einen gewährt</string>
     <string name="reset_credits_reset_limit">Limit zurücksetzen</string>

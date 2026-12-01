@@ -291,6 +291,7 @@
     <string name="account_remove_confirm">Remove</string>
     <string name="reset_credits_none_available">None available</string>
     <string name="reset_credits_none_apply">None apply to your current limit yet</string>
+    <string name="reset_credits_expired">Expired</string>
     <string name="reset_credits_expires_in">Expires in %1$s</string>
     <string name="reset_credits_empty_hint">Credits appear here when your plan grants one</string>
     <string name="reset_credits_reset_limit">Reset limit</string>

@@ -342,6 +342,7 @@ private fun ResetCreditCard(
                 Text(
                     text = when {
                         heldButUnspendable -> stringResource(R.string.reset_credits_none_apply)
+                        expiresAt != null && expiresAt <= nowMs -> stringResource(R.string.reset_credits_expired)
                         expiresAt != null -> stringResource(
                             R.string.reset_credits_expires_in, Countdown.format(expiresAt - nowMs, countdownTexts),
                         )

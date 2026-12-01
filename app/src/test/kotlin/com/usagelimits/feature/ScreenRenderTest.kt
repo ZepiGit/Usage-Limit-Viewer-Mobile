@@ -37,7 +37,13 @@ import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.R
+import com.usagelimits.core.model.ResetCredit
+import java.util.Locale
 import com.usagelimits.feature.accounts.AccountDetailScreen
 import com.usagelimits.feature.accounts.AddAccountScreen
 import com.usagelimits.feature.accounts.AddAccountState
@@ -725,6 +731,56 @@ class ScreenRenderTest {
 
     private fun pausedAntigravity() = usage(provider = ProviderId.ANTIGRAVITY).let {
         it.copy(snapshot = it.snapshot!!.copy(errorMessage = pauseNotice))
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w393dp-h1600dp")
+    fun `an expired reset credit says so in English and German while a future one counts down`() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val language = mutableStateOf(Locale.ENGLISH)
+        val expiresAt = mutableStateOf(now - 1)
+        render {
+            val configuration = Configuration(base.resources.configuration).apply { setLocale(language.value) }
+            val context = base.createConfigurationContext(configuration)
+            val creditUsage = usage().let {
+                it.copy(snapshot = it.snapshot!!.copy(
+                    resetCredits = listOf(ResetCredit(
+                        id = "held", grantedAt = null, expiresAt = expiresAt.value, status = "available",
+                    )),
+                    resetCreditCount = 1,
+                    applicableResetCreditCount = 1,
+                ))
+            }
+            CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides configuration) {
+                AccountDetailScreen(
+                    usage = creditUsage,
+                    nowMs = now,
+                    staleAfterMs = 3_600_000,
+                    percentDisplay = PercentDisplay.LEFT,
+                    resetInFlight = false,
+                    supportsResetCredits = true,
+                    onRefresh = {},
+                    onConsumeResetCredit = {},
+                    onRemove = {},
+                    notificationsEnabled = true,
+                    onNotificationsChange = {},
+                )
+            }
+        }
+
+        for (locale in listOf(Locale.ENGLISH, Locale.GERMAN)) {
+            compose.runOnIdle { language.value = locale; expiresAt.value = now - 1 }
+            val resources = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
+                setLocale(locale)
+            }).resources
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expired)).assertIsDisplayed()
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expires_in,
+                resources.getString(R.string.countdown_now))).assertDoesNotExist()
+
+            compose.runOnIdle { expiresAt.value = now + 60_000 }
+            compose.onNodeWithText(resources.getString(R.string.reset_credits_expires_in,
+                resources.getString(R.string.countdown_minutes, 1))).assertIsDisplayed()
+        }
     }
 
     @Test
