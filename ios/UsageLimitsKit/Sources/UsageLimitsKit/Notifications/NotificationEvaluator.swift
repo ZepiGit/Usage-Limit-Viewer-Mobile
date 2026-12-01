@@ -42,9 +42,10 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     /// Accounts that should never notify, by local id.
     ///
     /// A preference about an account rather than a fact about it, so it lives here with the
-    /// other notification choices instead of on the account record. A stale id left behind by a
-    /// deleted account is inert: ids are UUIDs, so re-adding the same provider account mints a
-    /// new one and cannot inherit an old mute.
+    /// other notification choices instead of on the account record. Ids are
+    /// `provider:externalAccountID`, so signing in to the same provider account again files it
+    /// under the same id: `UsageLimitsContainer.remove(id:)` drops the id from here, or the
+    /// account added back would stay silent without the user having muted it.
     public var mutedAccountIDs: Set<String> = []
 
     public init() {}

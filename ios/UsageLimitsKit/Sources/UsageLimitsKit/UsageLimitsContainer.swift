@@ -582,6 +582,14 @@ public actor UsageLimitsContainer {
         // same account added again.
         if let removed { try? await settingsStore.releasePin(removed.pinKey) }
 
+        // The mute goes with the account. Ids are `provider:externalAccountID`, so the same
+        // account signed in again comes back under this id, and a mute left behind kept it
+        // silent although the user never muted it. Best-effort, like the pin.
+        var settings = await settingsStore.settings()
+        if settings.notifications.mutedAccountIDs.remove(id) != nil {
+            _ = try? await settingsStore.save(settings)
+        }
+
         // The ledger is cleared too. Its keys embed the account id, so an account removed and
         // added back under the same id would inherit records saying every one of its edges had
         // already been announced — and go silent while genuinely low. Best-effort: a ledger that
