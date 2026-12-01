@@ -295,5 +295,7 @@ fun ProviderException.userMessage(): String = when (this) {
     // iOS stores the same sentence for the same conflict (`LoopbackListener.ListenError`).
     is ProviderException.LoopbackPortInUse ->
         "Port $port is in use, so the sign-in cannot be received. Close whatever is using it and try again."
+    is ProviderException.LoopbackUnavailable ->
+        "The sign-in could not open a local listener for the browser's reply. Try again."
     is ProviderException.Unexpected -> "Refresh failed"
 }

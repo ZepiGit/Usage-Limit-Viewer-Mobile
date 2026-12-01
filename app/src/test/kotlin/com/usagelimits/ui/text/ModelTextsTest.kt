@@ -123,7 +123,7 @@ class ModelTextsEnglishTest {
             ProviderException.Unauthorized("x"), ProviderException.Forbidden("x"), ProviderException.RateLimited(null),
             ProviderException.ServerError(503, "x"), ProviderException.Offline(), ProviderException.MalformedPayload("x"),
             ProviderException.LoginCancelled("x"), ProviderException.LoopbackPortInUse(54545),
-            ProviderException.Unexpected("x"),
+            ProviderException.LoopbackUnavailable(), ProviderException.Unexpected("x"),
         )
         for (failure in failures) assertEquals(failure.userMessage(), storedMessageText(resources, failure.userMessage()))
         val stored = listOf(

@@ -8,6 +8,7 @@ import java.io.BufferedReader
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
@@ -36,6 +37,15 @@ class LoopbackServer(
     private val port: Int,
     /** The words of the result page; the caller that has resources supplies them. */
     private val texts: LoopbackPageTexts = EnglishLoopbackPageTexts,
+    /** Opens the listening socket; a test hands in the failure a device would raise. */
+    private val openSocket: (port: Int) -> ServerSocket = { requested ->
+        // A backlog with room for the browser's speculative connections. Chrome opens
+        // sockets it may never speak on ahead of a navigation it predicts, and with a
+        // backlog of one the connection carrying the real redirect could be refused while
+        // two idle ones sat in the queue — the browser then showed "can't reach this page"
+        // for a listener that was running.
+        ServerSocket(requested, ACCEPT_BACKLOG, InetAddress.getByName("127.0.0.1"))
+    },
 ) : Closeable {
 
     private var serverSocket: ServerSocket? = null
@@ -55,14 +65,14 @@ class LoopbackServer(
     fun start() {
         if (serverSocket != null) return
         serverSocket = try {
-            // A backlog with room for the browser's speculative connections. Chrome opens
-            // sockets it may never speak on ahead of a navigation it predicts, and with a
-            // backlog of one the connection carrying the real redirect could be refused while
-            // two idle ones sat in the queue — the browser then showed "can't reach this page"
-            // for a listener that was running.
-            ServerSocket(port, ACCEPT_BACKLOG, InetAddress.getByName("127.0.0.1"))
-        } catch (e: Exception) {
+            openSocket(port)
+        } catch (e: BindException) {
+            // Only a fixed port can be taken by another app. Port zero lets the OS choose, so
+            // naming it would send the user looking for something they cannot free.
+            if (port == 0) throw ProviderException.LoopbackUnavailable(e)
             throw ProviderException.LoopbackPortInUse(port, e)
+        } catch (e: Exception) {
+            throw ProviderException.LoopbackUnavailable(e)
         }
     }
 

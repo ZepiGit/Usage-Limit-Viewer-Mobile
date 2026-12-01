@@ -34,12 +34,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
 
 /**
  * A browser sign-in whose loopback port another app holds is told so, in words the user can act
  * on. It used to share the sync wording of every unexpected failure and read "Refresh failed".
+ * A listener that fails for any other reason names no port, since freeing one would not help.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -52,12 +55,12 @@ class SignInPortInUseTest {
         (app as? UsageLimitsApp)?.drainActivityFixtureWork()
     }
 
-    /** Binds its listener to [port] the way the redirect providers do, and goes no further. */
-    private class RedirectProvider(private val port: Int) : UsageProvider {
+    /** Starts [listener] the way the redirect providers do, and goes no further. */
+    private class RedirectProvider(private val listener: LoopbackServer) : UsageProvider {
         override val providerId = ProviderId.CLAUDE
         override suspend fun beginLogin(): LoginChallenge {
-            LoopbackServer(port).start()
-            error("the port was free")
+            listener.start()
+            error("the listener opened")
         }
         override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?): OAuthCredentials =
             error("unused")
@@ -67,19 +70,26 @@ class SignInPortInUseTest {
             error("unused")
     }
 
+    /** The sign-in failure shown when [listener] cannot open. */
+    private fun failureShown(listener: LoopbackServer): String {
+        val container = object : AppContainer(app) {
+            override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to RedirectProvider(listener)))
+        }
+        val vm = AddAccountViewModel(container)
+        vm.startLogin(app, ProviderId.CLAUDE)
+        shadowOf(Looper.getMainLooper()).idle()
+        return (vm.state.value as AddAccountState.Failed).message
+    }
+
     /** The sign-in failure shown while another socket holds the listener's port. */
     private fun failureWhilePortIsTaken(): String {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { held ->
-            val container = object : AppContainer(app) {
-                override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to RedirectProvider(held.localPort)))
-            }
-            val vm = AddAccountViewModel(container)
-            vm.startLogin(app, ProviderId.CLAUDE)
-            shadowOf(Looper.getMainLooper()).idle()
-            val failed = vm.state.value as AddAccountState.Failed
-            return failed.message.replace(held.localPort.toString(), "<port>")
+            return failureShown(LoopbackServer(held.localPort)).replace(held.localPort.toString(), "<port>")
         }
     }
+
+    /** A listener the OS was to place on a port of its choosing, failing as a device can. */
+    private fun systemPortListener() = LoopbackServer(0, openSocket = { throw BindException("Address already in use") })
 
     @Test
     fun `a taken sign-in port names the port instead of a refresh failure`() {
@@ -100,12 +110,28 @@ class SignInPortInUseTest {
     }
 
     @Test
+    fun `a listener that fails for any other reason names no port`() {
+        val sentence = "The sign-in could not open a local listener for the browser's reply. Try again."
+        assertEquals(sentence, failureShown(systemPortListener()))
+        assertEquals(sentence, failureShown(LoopbackServer(54545, openSocket = { throw SocketException("no socket") })))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun `a listener that fails for any other reason is explained in German too`() {
+        assertEquals(
+            "Die Anmeldung konnte keinen lokalen Empfänger für die Antwort des Browsers öffnen. Versuche es erneut.",
+            failureShown(systemPortListener()),
+        )
+    }
+
+    @Test
     fun `an unexpected sync failure still reads Refresh failed`() = runBlocking {
         val account = ProviderAccount(
             localId = "a", provider = ProviderId.CLAUDE, externalAccountId = "ext-a", email = null,
             displayName = null, plan = null, credentialReference = "claude_a", createdAt = 0L, lastSuccessfulSync = null,
         )
-        val provider = object : UsageProvider by RedirectProvider(0) {
+        val provider = object : UsageProvider by RedirectProvider(LoopbackServer(0)) {
             override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult =
                 throw ProviderException.Unexpected("HTTP 404", statusCode = 404)
         }

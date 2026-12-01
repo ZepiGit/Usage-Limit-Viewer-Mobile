@@ -541,6 +541,7 @@
     <string name="stored_malformed">Unerwartete Antwort vom Anbieter</string>
     <string name="stored_login_cancelled">Anmeldung abgebrochen</string>
     <string name="stored_login_port_in_use">Port %1$d wird bereits verwendet, daher kann die Anmeldung nicht empfangen werden. Beende, was den Port belegt, und versuche es erneut.</string>
+    <string name="stored_login_listener_unavailable">Die Anmeldung konnte keinen lokalen Empfänger für die Antwort des Browsers öffnen. Versuche es erneut.</string>
     <string name="stored_refresh_failed">Aktualisierung fehlgeschlagen</string>
     <string name="stored_unexpected">Unerwarteter Fehler beim Aktualisieren</string>
     <string name="stored_dns">%1$s konnte nicht aufgelöst werden. Prüfe die Verbindung oder einen DNS-Filter, der die Adresse blockieren könnte.</string>
