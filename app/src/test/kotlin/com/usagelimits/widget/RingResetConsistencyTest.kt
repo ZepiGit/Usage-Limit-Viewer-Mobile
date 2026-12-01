@@ -37,7 +37,7 @@ class RingResetConsistencyTest {
                 val localized = context.createConfigurationContext(configuration)
                 val row = WidgetRow("Weekly", WindowCategory.WEEKLY, 60.0, resetAt, Severity.HEALTHY)
                 val account = WidgetAccount("a", "Claude", null, listOf(row), Severity.HEALTHY, representative = row)
-                val visible = compactRingReset(localized, resetAt, nowMs = now)
+                val visible = compactRingReset(localized, resetAt, ZoneOffset.UTC, nowMs = now)
                 val spoken = ringDescription(localized.resources, account,
                     row.presentation(null, PercentDisplay.LEFT), nowMs = now)
                 val reset = Instant.ofEpochMilli(resetAt).atZone(ZoneOffset.UTC)

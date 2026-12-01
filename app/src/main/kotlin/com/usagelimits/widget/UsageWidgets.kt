@@ -90,6 +90,12 @@ internal val LocalWidgetStyle = staticCompositionLocalOf { WidgetStyle() }
 internal val LocalPercentMode = staticCompositionLocalOf { PercentDisplay.LEFT }
 
 /**
+ * The zone this widget formats its local times in. Provided by each widget's composition root
+ * from the observed view, so a zone change that reaches the view redraws every stamp in it.
+ */
+internal val LocalWidgetZone = staticCompositionLocalOf<java.time.ZoneId> { java.time.ZoneId.systemDefault() }
+
+/**
  * A usage bar.
  *
  * Glance's own LinearProgressIndicator fills the width it is given, so the bar is correct at
@@ -168,8 +174,8 @@ private fun TileDivider(height: Dp = 36.dp) {
 }
 
 /** "As of 14:50", or nothing when the widget has never been fed. */
-private fun asOf(updatedAt: Long?, texts: CountdownTexts): String? =
-    updatedAt?.let { Countdown.asOfLabel(it, nowMs = System.currentTimeMillis(), texts = texts) }
+private fun asOf(updatedAt: Long?, zone: java.time.ZoneId, texts: CountdownTexts): String? =
+    updatedAt?.let { Countdown.asOfLabel(it, zone, nowMs = System.currentTimeMillis(), texts = texts) }
 
 /**
  * The refresh control both list widgets carry: a bare glyph in a touch target.
@@ -223,7 +229,7 @@ class CompactUsageWidget : GlanceAppWidget() {
             val width = LocalSize.current.width.value
             val fontScale = androidx.glance.LocalContext.current.resources.configuration.fontScale
             GlanceTheme {
-                CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides view.percentDisplay) {
+                CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides view.percentDisplay, LocalWidgetZone provides view.zone) {
                     val root = GlanceModifier
                         .fillMaxSize()
                         .panelCorner()
@@ -282,7 +288,7 @@ class CompactUsageWidget : GlanceAppWidget() {
                 // only when its worker runs, so "in 20m" rendered half an hour ago
                 // is not stale but wrong — the limit has already reset.
                 label = resources.getString(R.string.widget_next_reset),
-                value = nextResetStamp(snapshot, texts) ?: "—",
+                value = nextResetStamp(snapshot, LocalWidgetZone.current, texts) ?: "—",
                 row = null,
                 // One step down from the percentage tiles so "4:50 PM" stays whole at 420dp.
                 valueSize = 14,
@@ -369,7 +375,7 @@ class CompactUsageWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.height(4.dp))
             Text(
                 text = listOfNotNull(
-                    nextResetStamp(snapshot, texts),
+                    nextResetStamp(snapshot, LocalWidgetZone.current, texts),
                     "${snapshot.statusLabel(resources)}: ${resources.getString(statusWordRes(snapshot.overallSeverity))}",
                 ).joinToString(" · ").ifEmpty { "—" },
                 style = widgetText(style.textSecondary, 11),
@@ -455,8 +461,12 @@ class CompactUsageWidget : GlanceAppWidget() {
 }
 
 /** The soonest reset of the leading account as a bare stamp for a tile that says "Next reset" itself. */
-private fun nextResetStamp(snapshot: WidgetSnapshot, texts: CountdownTexts): String? =
-    snapshot.nextResetAt?.let { Countdown.absoluteResetStamp(it, System.currentTimeMillis(), texts = texts) }
+internal fun nextResetStamp(
+    snapshot: WidgetSnapshot,
+    zone: java.time.ZoneId,
+    texts: CountdownTexts,
+    nowMs: Long = System.currentTimeMillis(),
+): String? = snapshot.nextResetAt?.let { Countdown.absoluteResetStamp(it, nowMs, zone, texts = texts) }
 
 /**
  * The larger 2×4 widget: a header plus one block per account, each with its 5h and weekly bars.
@@ -475,7 +485,7 @@ class DetailedUsageWidget : GlanceAppWidget() {
             val snapshot = view.snapshot
             val style = view.style
             GlanceTheme {
-                CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides view.percentDisplay) {
+                CompositionLocalProvider(LocalWidgetStyle provides style, LocalPercentMode provides view.percentDisplay, LocalWidgetZone provides view.zone) {
                     Column(
                         GlanceModifier.fillMaxSize().panelCorner()
                             .background(style.background.color).padding(10.dp)
@@ -488,7 +498,7 @@ class DetailedUsageWidget : GlanceAppWidget() {
                                     Text(
                                         listOfNotNull(
                                             context.resources.getQuantityString(R.plurals.widget_accounts_count, snapshot.accountCount, snapshot.accountCount),
-                                            asOf(snapshot.updatedAt, ResourceCountdownTexts(context.resources)),
+                                            asOf(snapshot.updatedAt, view.zone, ResourceCountdownTexts(context.resources)),
                                         ).joinToString(" · "),
                                         style = widgetText(style.textSecondary, 11), maxLines = 1,
                                     )
@@ -612,7 +622,7 @@ class DetailedUsageWidget : GlanceAppWidget() {
                             UsageBar(row, GlanceModifier.defaultWeight(), validity = validity)
                             Spacer(GlanceModifier.width(8.dp))
                             Text(
-                                row.resetAt?.let { compactRingReset(context, it) } ?: "—", modifier = GlanceModifier.width(56.dp), maxLines = 1,
+                                row.resetAt?.let { compactRingReset(context, it, LocalWidgetZone.current) } ?: "—", modifier = GlanceModifier.width(56.dp), maxLines = 1,
                                 style = widgetText(style.textSecondary, 11, mono = true),
                             )
                         }

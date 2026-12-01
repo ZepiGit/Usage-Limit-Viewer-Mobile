@@ -75,7 +75,7 @@ class CreditsWidget : GlanceAppWidget() {
             val shown = snapshot.rows.take(fit)
             val more = snapshot.rows.size - shown.size
             GlanceTheme {
-                CompositionLocalProvider(LocalWidgetStyle provides style) {
+                CompositionLocalProvider(LocalWidgetStyle provides style, LocalWidgetZone provides snapshot.zone) {
                     val panelInset = if (size == SMALL) PANEL_INSET / context.resources.configuration.fontScale.coerceAtLeast(1f) else PANEL_INSET.toFloat()
                     Column(
                         GlanceModifier.fillMaxSize().panelCorner().background(style.background.color)
@@ -97,7 +97,7 @@ class CreditsWidget : GlanceAppWidget() {
                                     )
                                     snapshot.rows.mapNotNull { it.fetchedAt }.maxOrNull()?.let {
                                         Text(
-                                            Countdown.asOfLabel(it, nowMs = System.currentTimeMillis(), texts = texts), maxLines = 1,
+                                            Countdown.asOfLabel(it, snapshot.zone, nowMs = System.currentTimeMillis(), texts = texts), maxLines = 1,
                                             style = widgetText(style.textSecondary, 11, mono = true),
                                         )
                                     }
@@ -145,7 +145,7 @@ class CreditsWidget : GlanceAppWidget() {
             row.fetchedAt == null -> texts.notReadYet()
             row.severity == Severity.STALE -> resources.getString(statusWordRes(Severity.STALE))
             else -> {
-                val asOf = Countdown.asOfLabel(row.fetchedAt, locale = locale, nowMs = System.currentTimeMillis(), texts = texts)
+                val asOf = Countdown.asOfLabel(row.fetchedAt, LocalWidgetZone.current, locale, nowMs = System.currentTimeMillis(), texts = texts)
                 if (row.balances.firstOrNull()?.unlimited == true) {
                     CreditFormat.line(row.balances.first(), locale, spentThisMonth = texts::spentThisMonth).removePrefix(amount).trim() + " · " + asOf
                 } else asOf
@@ -251,7 +251,7 @@ class CreditsWidget : GlanceAppWidget() {
                 }
             }
             Text(
-                statusText(row, texts), maxLines = 1,
+                statusText(row, texts, LocalWidgetZone.current), maxLines = 1,
                 style = widgetText(if (refreshFailed(row)) style.textPrimary else style.textSecondary, 11),
             )
         }
@@ -305,15 +305,19 @@ internal fun refreshFailed(row: CreditWidgetRow): Boolean = row.statusMessage !=
  * A failure's reason is the message stored with the snapshot when the refresh failed, in English;
  * [CreditWidgetTexts.stored] reads it in the screen's language without touching what is stored.
  */
-internal fun statusText(row: CreditWidgetRow, texts: CreditWidgetTexts = EnglishCreditWidgetTexts): String {
-    val now = System.currentTimeMillis()
+internal fun statusText(
+    row: CreditWidgetRow,
+    texts: CreditWidgetTexts = EnglishCreditWidgetTexts,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    now: Long = System.currentTimeMillis(),
+): String {
     return when {
         row.severity == Severity.ERROR -> row.statusMessage?.let(texts::stored) ?: texts.couldNotBeRead()
         refreshFailed(row) -> texts.refreshFailed(texts.stored(row.statusMessage.orEmpty())) +
-            (row.fetchedAt?.let { " · " + Countdown.asOfLabel(it, nowMs = now, texts = texts) } ?: "")
+            (row.fetchedAt?.let { " · " + Countdown.asOfLabel(it, zone, nowMs = now, texts = texts) } ?: "")
         row.fetchedAt == null -> texts.notReadYet()
-        row.severity == Severity.STALE -> texts.outOfDate(Countdown.asOfLabel(row.fetchedAt, nowMs = now, texts = texts))
-        else -> row.providerName + " · " + Countdown.asOfStamp(row.fetchedAt, nowMs = now)
+        row.severity == Severity.STALE -> texts.outOfDate(Countdown.asOfLabel(row.fetchedAt, zone, nowMs = now, texts = texts))
+        else -> row.providerName + " · " + Countdown.asOfStamp(row.fetchedAt, zone, nowMs = now)
     }
 }
 
