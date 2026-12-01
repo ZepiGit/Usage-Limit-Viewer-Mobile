@@ -280,12 +280,13 @@ final class ConfiguredWidgetPlanningTests: XCTestCase {
 
     // MARK: one budgeted reload, where the cached numbers turn wrong
 
-    private func resetting(at reset: Date) -> GlanceSnapshot {
+    private func resetting(at reset: Date, fetchedAt: Date? = nil) -> GlanceSnapshot {
+        let fetched = fetchedAt ?? now
         let usage = AccountUsage(
             account: ProviderAccount(id: "r", provider: .codex, externalAccountID: "r",
                 email: "r@example.com", displayName: "r", plan: "Plus", credentialReference: "r",
-                createdAt: now, lastSuccessfulSync: now),
-            snapshot: UsageSnapshot(accountID: "r", fetchedAt: now, status: .ok,
+                createdAt: now, lastSuccessfulSync: fetched),
+            snapshot: UsageSnapshot(accountID: "r", fetchedAt: fetched, status: .ok,
                 windows: [UsageWindow(id: "short", label: "5h limit", category: .fiveHour,
                     usedPercent: 90, periodSeconds: 18_000, resetAt: reset, exhausted: false)]))
         return GlanceModel.build([usage], now: now, scope: .allAccounts)
@@ -319,5 +320,23 @@ final class ConfiguredWidgetPlanningTests: XCTestCase {
         let retry = now.addingTimeInterval(15 * 60)
         XCTAssertEqual(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: now.addingTimeInterval(-60)), retry)
         XCTAssertEqual(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: now), retry)
+    }
+
+    // The lead's only window reset a minute ago, after its reading: the tile says the refresh is
+    // pending, and selection has no future reset left to hand over. The reload is the prompt
+    // retry, not the routine four hours.
+    func testOverdueResetThroughSelectionRetriesAfterFifteenMinutes() throws {
+        let passed = now.addingTimeInterval(-60)
+        let request = capture(.loaded(resetting(at: passed, fetchedAt: now.addingTimeInterval(-10 * 60))))
+        let lead = try XCTUnwrap(request.selectedSnapshot(at: now).accounts.first)
+        XCTAssertEqual(Countdown.resetLine(resetAt: lead.rows.first?.resetAt, now: now), "Reset · refresh pending")
+        XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(15 * 60))
+    }
+
+    // A reading taken after its reset already describes the new window: nothing is pending, so
+    // the passed reset earns no prompt retry.
+    func testResetConfirmedByALaterReadingKeepsTheRoutineReload() {
+        let request = capture(.loaded(resetting(at: now.addingTimeInterval(-60))))
+        XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(4 * 3600))
     }
 }

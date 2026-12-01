@@ -99,7 +99,7 @@ public struct ConfiguredWidgetCapture: Sendable, Equatable {
     /// publication already reloads every timeline.
     public func reloadDate(after now: Date) -> Date {
         if case .unreadable = source { return now.addingTimeInterval(WidgetReloadPolicy.promptRetryInterval) }
-        return WidgetReloadPolicy.reloadDate(now: now, nextResetAt: selectedSnapshot(at: now).nextResetAt)
+        return WidgetReloadPolicy.reloadDate(now: now, selected: selectedSnapshot(at: now))
     }
 }
 
@@ -121,7 +121,20 @@ public enum WidgetReloadPolicy {
     static let promptRetryInterval: TimeInterval = 15 * 60
     static let postResetGrace: TimeInterval = 2 * 60
 
-    public static func reloadDate(now: Date, nextResetAt reset: Date?) -> Date {
+    /// The reload for a selection built at `now`, anchored at its lead account.
+    ///
+    /// Selection keeps only future resets in `nextResetAt`, so a lead whose last reset passed
+    /// after its reading would otherwise hand over none and wait the routine four hours while
+    /// its tile says "Reset · refresh pending". Such a still-due reset earns the prompt retry.
+    public static func reloadDate(now: Date, selected: GlanceSnapshot) -> Date {
+        if let next = selected.nextResetAt { return reloadDate(now: now, nextResetAt: next) }
+        let lead = selected.accounts.first
+        let overdue = lead?.candidates.filter { $0.resetDue(fetchedAt: lead?.fetchedAt, at: now) }
+            .compactMap(\.resetAt).max()
+        return reloadDate(now: now, nextResetAt: overdue)
+    }
+
+    static func reloadDate(now: Date, nextResetAt reset: Date?) -> Date {
         guard let reset else { return now.addingTimeInterval(routineInterval) }
         if reset <= now { return now.addingTimeInterval(promptRetryInterval) }
         return min(reset.addingTimeInterval(postResetGrace), now.addingTimeInterval(routineInterval))

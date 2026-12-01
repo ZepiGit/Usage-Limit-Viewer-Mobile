@@ -85,7 +85,7 @@ struct UsageProvider: TimelineProvider {
         completion(
             Timeline(
                 entries: entries,
-                policy: .after(WidgetReloadPolicy.reloadDate(now: now, nextResetAt: snapshot.nextResetAt))
+                policy: .after(WidgetReloadPolicy.reloadDate(now: now, selected: snapshot))
             )
         )
     }
