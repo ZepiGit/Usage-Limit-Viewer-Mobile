@@ -23,6 +23,8 @@ import com.usagelimits.core.notifications.NotificationEvaluator
 import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.ui.text.ResourceNotificationTexts
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -65,7 +67,22 @@ class NotificationPublisher(
     private val transactions: TransactionRunner = DirectTransactionRunner,
 ) {
 
-    suspend fun publishFor(accounts: List<AccountUsage>) {
+    /**
+     * One publication at a time, from its claim through its post.
+     *
+     * The transaction orders the claims, but not the posts after it: a publisher resumes from
+     * its commit whenever its dispatcher lets it. Unserialised, an older publication that resumes
+     * late posts its findings over the newer one's under the single [NOTIFICATION_ID]: the newer
+     * alert leaves the shade with its key already spent, so no later sync announces it again,
+     * and the older standing fingerprint is the one stored. Serialised, the newest claim posts
+     * last and its fingerprint is kept. The lock wraps the transaction; no transaction stays
+     * open across `notify`.
+     */
+    private val serial = Mutex()
+
+    suspend fun publishFor(accounts: List<AccountUsage>): Unit = serial.withLock { publish(accounts) }
+
+    private suspend fun publish(accounts: List<AccountUsage>) {
         val settings = settingsStore.settings.first()
         val nowMs = now()
         // Read per run, not held: the language can change between syncs, and a line is composed
@@ -218,8 +235,8 @@ class NotificationPublisher(
 
     companion object {
         private val WINDOWS_SERIALIZER = MapSerializer(String.serializer(), NotificationEvaluator.WindowState.serializer())
-        private const val STANDING_PREFS = "usage_limits_notifications"
-        private const val STANDING_FINGERPRINT = "standing_fingerprint"
+        internal const val STANDING_PREFS = "usage_limits_notifications"
+        internal const val STANDING_FINGERPRINT = "standing_fingerprint"
 
         /** Order-independent identity of a set of standing lines; empty set is the empty string. */
         fun fingerprint(standing: List<String>): String = standing.sorted().joinToString("\u0000")
