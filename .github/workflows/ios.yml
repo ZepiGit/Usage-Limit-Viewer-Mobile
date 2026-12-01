@@ -41,7 +41,8 @@ jobs:
     name: UsageLimitsKit (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    container: swift:6.0.3
+    # Pinned to the image index the 6.0.3 tag named on 2026-12-01; a tag can be moved.
+    container: swift:6.0.3@sha256:e6aab687b7ec16a68abcf485c6bca8afd481e33fb9c8bd9e74e7abffded12bc4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Shims catch missing declarations; real Apple SDK validation runs on macOS.
