@@ -283,6 +283,37 @@ class PercentModeWidgetRenderingTest {
         }
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun `a Bars row shows a next-day midnight reset with its whole time at both font scales`() = runTest {
+        val instant = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
+        // A zone whose local hour is noon now, so the reset at the next local midnight is one
+        // date ahead (weekday tier) whenever the test runs; the zone, not the hour, is chosen.
+        val zone = java.time.ZoneOffset.ofHours(12 - instant.atOffset(java.time.ZoneOffset.UTC).hour)
+        val previousZone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(zone))
+        try {
+            val reset = instant.atOffset(zone).toLocalDate().plusDays(1).atStartOfDay(zone)
+            val locale = app.resources.configuration.locales[0]
+            val time = java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT)
+                .withLocale(locale).format(reset)
+            assertTrue("the English case is the 12-hour form, got '$time'", time.endsWith("AM"))
+            val stamp = java.time.format.DateTimeFormatter.ofPattern("EEE", locale).format(reset) + " " + time
+            val id = seedAccount(UsageWindow("week", "Weekly", WindowCategory.WEEKLY, 63.0, 604_800,
+                reset.toInstant().toEpochMilli(), false))
+            for (scale in listOf(1f, 1.5f)) atFontScale(scale) {
+                inEachMode { mode ->
+                    inspect("DetailedUsageWidget", listOf(id), DpSize(300.dp, 260.dp)) { root ->
+                        val cell = textViews(root).singleOrNull { it.text.toString() == stamp }
+                            ?: error("$mode at ${scale}x: one '$stamp' reset, got ${textViews(root).map { it.text }}")
+                        assertWholeStamp(root, cell, time, "$mode at ${scale}x")
+                    }
+                }
+            }
+        } finally {
+            java.util.TimeZone.setDefault(previousZone)
+        }
+    }
+
     // endregion
 
     // region Account Rings
@@ -739,6 +770,26 @@ class PercentModeWidgetRenderingTest {
         } finally {
             RuntimeEnvironment.setFontScale(original)
         }
+    }
+
+    /** [cell] shows all of its text inside [root], with [time] unbroken on one line. */
+    private fun assertWholeStamp(root: View, cell: TextView, time: String, case: String) {
+        val layout = cell.layout
+        val text = cell.text.toString()
+        for (line in 0 until layout.lineCount) {
+            assertEquals("$case: '$text' has no ellipsis on line $line", 0, layout.getEllipsisCount(line))
+            assertTrue("$case: '$text' fits line $line",
+                layout.getLineWidth(line) <= cell.width - cell.totalPaddingLeft - cell.totalPaddingRight)
+        }
+        assertEquals("$case: '$text' keeps its ending", text.length, layout.getLineEnd(layout.lineCount - 1))
+        assertTrue("$case: every line of '$text' is shown",
+            layout.height <= cell.height - cell.totalPaddingTop - cell.totalPaddingBottom)
+        val start = text.indexOf(time)
+        assertEquals("$case: the time '$time' is on one line of '$text'",
+            layout.getLineForOffset(start), layout.getLineForOffset(start + time.length - 1))
+        val bounds = Rect(0, 0, cell.width, cell.height)
+        (root as ViewGroup).offsetDescendantRectToMyCoords(cell, bounds)
+        assertTrue("$case: '$text' stays inside the host: $bounds", Rect(0, 0, root.width, root.height).contains(bounds))
     }
 
     private fun progressBars(view: View): List<ProgressBar> = buildList {

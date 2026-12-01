@@ -469,6 +469,22 @@ internal fun nextResetStamp(
 ): String? = snapshot.nextResetAt?.let { Countdown.absoluteResetStamp(it, nowMs, zone, texts = texts) }
 
 /**
+ * The width of one account's reset column in Usage Bars: its longest stamp on one line at the
+ * current font scale, so "Thu 12:00 AM" keeps its time. Never narrower than the 56dp the column
+ * always had, so the bars of an account still line up, and never wider than half the row; a
+ * stamp that needs more wraps at its space instead of losing its end.
+ */
+private fun resetColumnWidth(context: Context, stamps: List<String>, rowWidthDp: Float): Dp {
+    val metrics = context.resources.displayMetrics
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValueCompat.spToPx(11f, metrics)
+        typeface = Typeface.MONOSPACE
+    }
+    val longest = (stamps.maxOfOrNull { paint.measureText(it) } ?: 0f) / metrics.density
+    return ceil(longest + 1f).coerceAtMost(maxOf(56f, rowWidthDp / 2f)).coerceAtLeast(56f).dp
+}
+
+/**
  * The larger 2×4 widget: a header plus one block per account, each with its 5h and weekly bars.
  *
  * A single selected account fills the widget and carries its own refresh control; several
@@ -582,15 +598,19 @@ class DetailedUsageWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun AccountLimitRows(context: Context, rows: List<WidgetRow>, validity: Severity?) {
+    private fun AccountLimitRows(context: Context, rows: List<WidgetRow>, validity: Severity?, stampWidth: Dp? = null) {
         val style = LocalWidgetStyle.current
+        val zone = LocalWidgetZone.current
+        val width = stampWidth ?: resetColumnWidth(context,
+            rows.map { row -> row.resetAt?.let { compactRingReset(context, it, zone) } ?: "—" },
+            LocalSize.current.width.value - 20f)
         // Glance truncates a Column after ten direct children. Keep each limit together,
         // and split larger provider lists so neither the block nor a row group hits that cap.
         Column(GlanceModifier.fillMaxWidth()) {
             if (rows.size > 10) {
                 val middle = rows.size / 2
-                AccountLimitRows(context, rows.subList(0, middle), validity)
-                AccountLimitRows(context, rows.subList(middle, rows.size), validity)
+                AccountLimitRows(context, rows.subList(0, middle), validity, width)
+                AccountLimitRows(context, rows.subList(middle, rows.size), validity, width)
             } else {
                 rows.forEach { row ->
                     Column(GlanceModifier.fillMaxWidth()) {
@@ -622,7 +642,7 @@ class DetailedUsageWidget : GlanceAppWidget() {
                             UsageBar(row, GlanceModifier.defaultWeight(), validity = validity)
                             Spacer(GlanceModifier.width(8.dp))
                             Text(
-                                row.resetAt?.let { compactRingReset(context, it, LocalWidgetZone.current) } ?: "—", modifier = GlanceModifier.width(56.dp), maxLines = 1,
+                                row.resetAt?.let { compactRingReset(context, it, zone) } ?: "—", modifier = GlanceModifier.width(width),
                                 style = widgetText(style.textSecondary, 11, mono = true),
                             )
                         }
