@@ -30,6 +30,13 @@ enum GlanceText {
         Countdown.resetLine(resetAt: resetAt, now: now, texts: LocalizedCountdownTexts())
     }
 
+    /// The reset line for one shown window: pending only when the reset passed since `account`
+    /// was read, so a reading taken after its reported reset says nothing rather than asking
+    /// for a refresh that already happened (`GlanceAccount.resetLine(of:at:)`).
+    static func resetLine(of row: GlanceRow?, in account: GlanceAccount, now: Date) -> String? {
+        account.resetLine(of: row, at: now, texts: LocalizedCountdownTexts())
+    }
+
     /// "As of 12:40" — the data's own timestamp, or nothing if the cache states none.
     static func asOfLine(updatedAt: Date?, now: Date) -> String? {
         Countdown.asOfLine(updatedAt: updatedAt, now: now, texts: LocalizedCountdownTexts())
@@ -65,7 +72,7 @@ enum WidgetRingSpeech {
         if let message = account.statusMessage { parts.append(DisplayText.stored(message)) }
         let severity = account.displaySeverity(of: row, at: date, staleAfter: staleAfter)
         if severity != .healthy { parts.append(SeverityPalette.label(severity)) }
-        if let reset = GlanceText.resetLine(resetAt: row?.resetAt, now: date) { parts.append(reset) }
+        if let reset = GlanceText.resetLine(of: row, in: account, now: date) { parts.append(reset) }
         if let stamp = GlanceText.asOfLine(updatedAt: account.fetchedAt, now: date) { parts.append(stamp) }
         return parts.joined(separator: ", ")
     }

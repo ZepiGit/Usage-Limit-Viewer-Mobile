@@ -58,4 +58,41 @@ final class OneWindowWidgetHeadlineTests: XCTestCase {
         XCTAssertEqual(after.row?.resetAt, fiveHourReset)
         XCTAssertEqual(figure(after, at: weeklyReset), "80")
     }
+
+    // MARK: - The reset sentence beside the shown window
+
+    /// A one-account selection whose weekly window reports a reset two minutes ago.
+    private func passedWeekly(fetchedAgo: TimeInterval, withFiveHour: Bool) -> GlanceSnapshot {
+        let weekly = GlanceRow(label: "Weekly", category: .weekly, remainingPercent: 5,
+            resetAt: now.addingTimeInterval(-120), severity: .low)
+        let fiveHour = GlanceRow(label: "5h limit", category: .fiveHour, remainingPercent: 80,
+            resetAt: fiveHourReset, severity: .healthy)
+        let account = GlanceAccount(id: "codex", title: "OpenAI Codex", subtitle: nil,
+            rows: withFiveHour ? [fiveHour, weekly] : [weekly], severity: .low,
+            fetchedAt: now.addingTimeInterval(-fetchedAgo), providerID: "codex", connectionStatus: .connected)
+        return GlanceSnapshot(accounts: [account], accountCount: 1, updatedAt: account.fetchedAt,
+            nextResetAt: withFiveHour ? fiveHourReset : nil, overallSeverity: .low,
+            summaryLineShort: nil, summaryLineLong: nil, staleAfter: staleAfter, percentDisplay: .left,
+            statusIconsEnabled: false, pinnedAccountIDs: [])
+    }
+
+    func testAReadingTakenAfterItsReportedResetIsCurrentAndAsksForNoRefresh() throws {
+        // Read a minute ago, after the weekly reset the provider still reports.
+        let focus = try XCTUnwrap(WidgetFocus(snapshot: passedWeekly(fetchedAgo: 60, withFiveHour: true), at: now))
+
+        XCTAssertEqual(focus.row?.label, "Weekly")
+        XCTAssertEqual(figure(focus, at: now), "5")
+        XCTAssertEqual(focus.account.readingValidity(of: focus.row, at: now, staleAfter: staleAfter), .current)
+        XCTAssertNil(focus.account.resetLine(of: focus.row, at: now),
+            "a fresh reading must not say a refresh is pending")
+    }
+
+    func testAResetPassedSinceTheReadSaysARefreshIsPending() throws {
+        // Read ten minutes ago, before the weekly reset two minutes ago: no open window is left.
+        let focus = try XCTUnwrap(WidgetFocus(snapshot: passedWeekly(fetchedAgo: 600, withFiveHour: false), at: now))
+
+        XCTAssertEqual(focus.row?.label, "Weekly")
+        XCTAssertEqual(focus.account.readingValidity(of: focus.row, at: now, staleAfter: staleAfter), .resetDue)
+        XCTAssertEqual(focus.account.resetLine(of: focus.row, at: now), "Reset · refresh pending")
+    }
 }

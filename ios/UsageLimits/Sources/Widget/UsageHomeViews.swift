@@ -102,9 +102,9 @@ struct UsageWidgetSmallView: View {
     private func content(for focus: WidgetFocus) -> some View {
         // The shown window's own reset, never another window's: naming some other window's
         // reset beside this figure — "0%, Resets Friday" — is the pairing that made a
-        // pre-reset reading look explained. A passed instant reads "Reset · refresh pending";
-        // nothing synthesises post-reset availability from clock arithmetic.
-        let shownReset = focus.row?.resetAt
+        // pre-reset reading look explained. A reset passed since the fetch reads "Reset ·
+        // refresh pending"; nothing synthesises post-reset availability from clock arithmetic.
+        let resetLine = GlanceText.resetLine(of: focus.row, in: focus.account, now: entry.date)
         // Aged to THIS entry's date, not to the moment the app wrote the snapshot. A timeline
         // holds several entries built from one snapshot, so a frozen verdict means a tile that
         // was healthy at write time still reads healthy hours later with nothing behind it.
@@ -151,7 +151,7 @@ struct UsageWidgetSmallView: View {
                 ink: ink
             )
 
-            if let reset = GlanceText.resetLine(resetAt: shownReset, now: entry.date) {
+            if let reset = resetLine {
                 Text(verbatim: reset)
                     .usageFont(.micro)
                     .foregroundColor(ink.secondary)

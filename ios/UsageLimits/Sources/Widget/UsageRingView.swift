@@ -107,7 +107,7 @@ struct UsageRingWidgetView: View {
             }
             // The shown window's own reset, as the configured rings say it: another window's
             // reset beside this figure would promise this figure back at the wrong time.
-            if let reset = GlanceText.resetLine(resetAt: focus.row?.resetAt, now: entry.date) {
+            if let reset = GlanceText.resetLine(of: focus.row, in: focus.account, now: entry.date) {
                 Text(verbatim: reset)
                     .usageFont(.micro)
                     .foregroundColor(ink.secondary)

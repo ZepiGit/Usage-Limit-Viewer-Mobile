@@ -55,7 +55,7 @@ struct UsageAccessoryRectangularView: View {
 
             if let message = focus.account.statusMessage {
                 Text(verbatim: DisplayText.stored(message)).font(.caption2).lineLimit(1)
-            } else if let reset = GlanceText.resetLine(resetAt: focus.row?.resetAt, now: entry.date) {
+            } else if let reset = GlanceText.resetLine(of: focus.row, in: focus.account, now: entry.date) {
                 Text(verbatim: reset)
                     .font(.caption2)
                     .foregroundColor(.secondary)

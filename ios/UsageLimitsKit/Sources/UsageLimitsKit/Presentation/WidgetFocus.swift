@@ -22,3 +22,22 @@ public struct WidgetFocus: Sendable, Equatable {
         self.row = account.representative(at: date)
     }
 }
+
+public extension GlanceAccount {
+    /// The reset sentence beside `row` at `date`: "Resets Fri 09:00" for a reset still ahead,
+    /// "Reset · refresh pending" when the reset has passed since this account's fetch, and nil
+    /// without a reset or when the reading was taken after its reported reset.
+    ///
+    /// The pending sentence follows `GlanceRow.resetPending(at:fetchedAt:)`, the rule that also
+    /// decides the figure's validity. A provider can report a reset instant that has already
+    /// passed in a fresh reading; that figure is current, the refresh has happened, and no later
+    /// reset is known to name.
+    func resetLine(
+        of row: GlanceRow?, at date: Date, calendar: Calendar = .current,
+        texts: any CountdownTexts = EnglishCountdownTexts()
+    ) -> String? {
+        guard let row, let reset = row.resetAt,
+              reset > date || row.resetPending(at: date, fetchedAt: fetchedAt) else { return nil }
+        return Countdown.resetLine(resetAt: reset, now: date, calendar: calendar, texts: texts)
+    }
+}
