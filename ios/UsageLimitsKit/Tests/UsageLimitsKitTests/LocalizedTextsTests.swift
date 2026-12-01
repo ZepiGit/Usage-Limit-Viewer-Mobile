@@ -651,11 +651,9 @@ final class LocalizedTextsTests: XCTestCase {
             "No usage could be read (HTTP 500)",
             "Der Anbieter hat gerade Probleme",
             "Something the provider said",
-            // A restricted list cannot be split from what follows it, because a window label may
-            // itself contain the separator.
+            // A joined status line is not one sentence; `display` reads it part by part.
             "Restricted: Weekly (Fable) · Provider reports a block despite remaining quota",
-            // A joined line is only the kit's own when its first part is.
-            "Something the provider said · Restricted: Weekly (Fable)",
+            "Some usage data could not be read · Restricted: Weekly (Fable)",
         ] {
             XCTAssertNil(StoredMessage.classify(message), "\"\(message)\"")
         }
@@ -670,29 +668,53 @@ final class LocalizedTextsTests: XCTestCase {
             .restricted(labels: "Code review · Limit reached"))
     }
 
-    func testAFailureSentenceLeadingAKeptRestrictionIsReadOnItsOwn() {
+    /// German words for the sentences the status lines below carry, as the catalog has them.
+    private func german(_ known: StoredMessage) -> String {
+        switch known {
+        case .accessDenied: return "Zugriff für dieses Konto verweigert"
+        case .signInExpired: return "Anmeldung abgelaufen — verbinde dieses Konto neu"
+        case .someUsageUnreadable: return "Einige Nutzungsdaten konnten nicht gelesen werden"
+        case .restricted(let labels): return "Eingeschränkt: \(labels)"
+        case .providerBlockDespiteQuota: return "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent"
+        default: return "<untranslated \(known)>"
+        }
+    }
+
+    func testEveryPartOfAJoinedStatusLineIsReadOnItsOwn() {
         // A failed read keeps the windows it had, so the status line joins the failure to the
-        // restriction it still shows. Matched as one string, the whole line stayed English.
+        // restriction and the block warning it still shows. Matched as one string, the parts
+        // after the failure stayed English on a German screen.
         let restricted = UsageWindow(
             id: "fable", label: "Weekly (Fable)", category: .weekly, usedPercent: 100,
             periodSeconds: 604_800, resetAt: nil, exhausted: true, scope: .model)
-        for failure in [ProviderError.forbidden, ProviderError.unauthorised, ProviderError.noData("HTTP 500")] {
-            let sentence = failure.errorDescription ?? ""
-            let line = UsageSnapshot(
-                accountID: "a", fetchedAt: now, status: .failed, windows: [restricted],
-                errorMessage: sentence).statusMessage ?? ""
-            XCTAssertEqual(
-                StoredMessage.classify(line),
-                .joined(sentence: sentence, trailingStatus: "Restricted: Weekly (Fable)"), line)
-            XCTAssertNotNil(StoredMessage.classify(sentence), sentence)
-        }
-        // A label holding the separator stays whole in the remainder.
+        let blocked = UsageWindow(
+            id: "block", label: "5h limit", category: .fiveHour, usedPercent: 20,
+            periodSeconds: 18_000, resetAt: nil, exhausted: true)
+        let line = UsageSnapshot(
+            accountID: "a", fetchedAt: now, status: .failed, windows: [restricted, blocked],
+            errorMessage: ProviderError.forbidden.errorDescription).statusMessage ?? ""
         XCTAssertEqual(
-            StoredMessage.classify("Access denied for this account · Restricted: Code review · Limit reached"),
-            .joined(sentence: "Access denied for this account", trailingStatus: "Restricted: Code review · Limit reached"))
+            StoredMessage.display(line, word: german),
+            "Zugriff für dieses Konto verweigert · Eingeschränkt: Weekly (Fable) · "
+                + "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent")
+
+        let expired = UsageSnapshot(
+            accountID: "a", fetchedAt: now, status: .failed, windows: [restricted],
+            errorMessage: ProviderError.unauthorised.errorDescription).statusMessage ?? ""
         XCTAssertEqual(
-            StoredMessage.classify("Some usage data could not be read · Restricted: Weekly (Fable)"),
-            .joined(sentence: "Some usage data could not be read", trailingStatus: "Restricted: Weekly (Fable)"))
+            StoredMessage.display(expired, word: german),
+            "Anmeldung abgelaufen — verbinde dieses Konto neu · Eingeschränkt: Weekly (Fable)")
+
+        // Labels holding the separator stay whole; a provider's text is shown as stored.
+        XCTAssertEqual(
+            StoredMessage.display(
+                "Some usage data could not be read · Restricted: Code review · Limit reached · "
+                    + "Provider reports a block despite remaining quota", word: german),
+            "Einige Nutzungsdaten konnten nicht gelesen werden · Eingeschränkt: Code review · Limit reached · "
+                + "Der Anbieter meldet eine Sperre trotz verbleibendem Kontingent")
+        XCTAssertEqual(
+            StoredMessage.display("Something the provider said · Restricted: Weekly (Fable)", word: german),
+            "Something the provider said · Restricted: Weekly (Fable)")
     }
 
     func testThrottleNoticesClassifyForAccountAndCreditDisplays() {

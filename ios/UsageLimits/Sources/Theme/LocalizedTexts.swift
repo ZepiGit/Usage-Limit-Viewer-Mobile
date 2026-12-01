@@ -131,9 +131,13 @@ struct LocalizedLoopbackPageTexts: LoopbackPageTexts {
 /// translated all pass through. The stored text itself is never rewritten.
 enum DisplayText {
 
-    /// A failure or status sentence the kit wrote, in the current language.
+    /// A failure or status line the kit wrote, in the current language, part by part.
     static func stored(_ message: String) -> String {
-        guard let known = StoredMessage.classify(message) else { return message }
+        StoredMessage.display(message) { known in word(for: known) }
+    }
+
+    /// One of the kit's own sentences in the current language.
+    private static func word(for known: StoredMessage) -> String {
         switch known {
         case .signInExpired:
             return String(localized: "Sign-in expired — reconnect this account")
@@ -162,8 +166,6 @@ enum DisplayText {
                 return request + " · " + stored(trailingStatus)
             }
             return request
-        case .joined(let sentence, let trailingStatus):
-            return stored(sentence) + " · " + stored(trailingStatus)
         case .noCredentials:
             return String(localized: "No credentials are stored for the account.")
         case .signInRefused(let reason):
