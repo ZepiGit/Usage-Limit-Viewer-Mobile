@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     container: swift:6.0.3
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Shims catch missing declarations; real Apple SDK validation runs on macOS.
       - name: The app and widget type-check against framework shims
         run: |
@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The glyph file ships inside the widget; nothing malformed may reach it. Python is here,
       # not in the Swift container.
       - name: Check the status icon glyph file
@@ -85,7 +85,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test
         working-directory: ios/UsageLimitsKit
         run: swift test --parallel
@@ -104,7 +104,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install XcodeGen and generate the project
         working-directory: ios/UsageLimits
         run: |
@@ -154,7 +154,7 @@ jobs:
           done
           find "$out" -type f | sort
       - name: Upload the renderings
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pinned-widget-renderings
           path: pinned-widget-renderings
@@ -191,7 +191,7 @@ jobs:
           done
       - name: Upload non-pinned widget view renderings
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: non-pinned-widget-renderings
           path: non-pinned-widget-renderings
@@ -199,7 +199,7 @@ jobs:
           retention-days: 7
       - name: Keep non-pinned rendering failures
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: non-pinned-widget-rendering-failure
           path: non-pinned-rendering-*.xcresult
@@ -226,7 +226,7 @@ jobs:
 
       - name: Keep native rendering and sign-in motion evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pinned-widget-rendering-failure
           path: |
@@ -243,7 +243,7 @@ jobs:
     # before GitHub cancelled run 44792508707, after XCTest had passed both iPad cases.
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Show toolchain
         run: xcodebuild -version && xcrun --sdk iphonesimulator --show-sdk-version
       - name: Install XcodeGen
@@ -391,7 +391,7 @@ jobs:
 
       - name: Upload the test results
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-ui-test-results
           path: |
