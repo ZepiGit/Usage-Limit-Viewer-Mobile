@@ -229,6 +229,21 @@ final class LoopbackLoginTests: XCTestCase {
         XCTAssertEqual(payload["code_verifier"] as? String, challenge.verifier)
     }
 
+    /// A Devin authorization code is a one-time grant, consumed by arriving. The client's retry
+    /// budget must not re-send a request whose delivery is unknown: the server would refuse the
+    /// code as spent, and a sign-in that succeeded would end as a failure.
+    func testADevinCodeExchangeIsSentExactlyOnceWhateverTheRetryBudget() async {
+        let transport = Transport([(503, ""), (200, #"{"token":"eyJ.synthetic.token"}"#)])
+        let http = UsageHTTPClient(transport: transport, maxRetries: 2, now: { [now] in now })
+        let subject = LoopbackLogin(provider: .devin, httpClient: http, now: { [now] in now })
+        guard let challenge = try? subject.begin() else { return XCTFail("Devin offers the loopback flow") }
+
+        _ = try? await subject.exchange(code: "the-code", challenge: challenge)
+
+        let attempts = await transport.requests.count
+        XCTAssertEqual(attempts, 1, "a one-time grant must never be re-sent")
+    }
+
     func testADeviceCodeProviderRefusesTheRedirectFlow() async throws {
         let (subject, _) = login(.xai)
         let (claude, _) = login(.claude)

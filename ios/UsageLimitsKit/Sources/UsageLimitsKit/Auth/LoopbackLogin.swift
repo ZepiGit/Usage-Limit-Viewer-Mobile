@@ -237,7 +237,10 @@ public struct LoopbackLogin: Sendable {
                 method: "POST",
                 headers: ["Accept": "application/json", "Content-Type": "application/json"],
                 body: body,
-                endpoint: "devin token")
+                endpoint: "devin token",
+                // A Devin authorization code is a one-time grant. A request whose delivery is
+                // unknown must not be replayed once the server may have consumed the code.
+                retries: 0)
             let payload = try ProviderHTTP.decodeObject(response.body, endpoint: "devin token")
             guard let rawToken = JSONSupport.string(
                 payload, "token", "session_token", "sessionToken", "access_token", "accessToken"),
