@@ -115,7 +115,12 @@ class AntigravityProvider(
         val listener = server
             ?: throw ProviderException.Unexpected("login was not started")
         val redirect = try {
-            listener.awaitRedirect(REDIRECT_TIMEOUT_MS)
+            // Every local app can reach the fixed port, so a callback without this attempt's
+            // state gets a 400 and the wait goes on. Without this filter, one stray `?error=`
+            // or foreign code ended the sign-in before the browser's real redirect arrived.
+            listener.awaitRedirect(REDIRECT_TIMEOUT_MS) { callback ->
+                callback.state?.let { Pkce.constantTimeEquals(expectedState, it) } == true
+            }
         } finally {
             // The socket must not outlive the attempt: a stale listener would make the next
             // login fail to bind the pinned port. The verifier and state go with it — leaving
