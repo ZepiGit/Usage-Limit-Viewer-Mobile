@@ -15,13 +15,31 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         let description: String
         let cases: [Vector]
         let xaiRoutes: [XaiRoute]
+        let sequences: [StatusSequence]
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["description", "cases", "xaiRoutes"])
+            try requireExactKeys(decoder, ["description", "cases", "xaiRoutes", "sequences"])
             let c = try decoder.container(keyedBy: Keys.self)
             description = try c.decode(String.self, forKey: Keys("description"))
             cases = try c.decode([Vector].self, forKey: Keys("cases"))
             xaiRoutes = try c.decode([XaiRoute].self, forKey: Keys("xaiRoutes"))
+            sequences = try c.decode([StatusSequence].self, forKey: Keys("sequences"))
+        }
+    }
+
+    private struct StatusSequence: Decodable {
+        let name: String
+        let statuses: [Int]
+        let reconnect: Bool
+        let message: Messages
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["name", "statuses", "reconnect", "message"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: Keys("name"))
+            statuses = try c.decode([Int].self, forKey: Keys("statuses"))
+            reconnect = try c.decode(Bool.self, forKey: Keys("reconnect"))
+            message = try c.decode(Messages.self, forKey: Keys("message"))
         }
     }
 
@@ -138,6 +156,9 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         guard !vectors.xaiRoutes.isEmpty else {
             throw VectorFileError(description: "the usage status vector file holds no xAI route cases")
         }
+        guard !vectors.sequences.isEmpty else {
+            throw VectorFileError(description: "the usage status vector file holds no sequences")
+        }
         return vectors
     }
 
@@ -204,17 +225,49 @@ final class UsageHTTPStatusVectorsTests: XCTestCase {
         }
     }
 
+    func testSuccessiveFailuresLeaveTheConnectionStateBothPlatformsAgreeOn() async throws {
+        for (index, sequence) in try Self.parse(Data(contentsOf: Self.file)).sequences.enumerated() {
+            // One register and one credential across the syncs, as on a device.
+            let account = ProviderAccount(
+                id: "ollama-sequence", provider: .ollama, externalAccountID: "ext-ollama",
+                email: nil, displayName: nil, plan: nil, credentialReference: "ref-ollama-sequence",
+                createdAt: now, lastSuccessfulSync: nil)
+            let repository = AccountRepository(directory: directory, fileName: "sequence-\(index).json")
+            try await repository.upsert(account)
+            let accounts = await repository.accounts()
+            let saved = try XCTUnwrap(accounts.first)
+            let credentials = InMemoryCredentialStore(
+                credentials: [account.credentialReference: OAuthCredentials(accessToken: "synthetic-ollama-key")])
+            for status in sequence.statuses {
+                let http = UsageHTTPClient(transport: Transport { _ in status }, maxRetries: 0, now: { [now] in now })
+                _ = try await SyncEngine(
+                    providers: ["ollama": OllamaClient(httpClient: http)],
+                    credentials: credentials,
+                    sink: RepositorySink(repository: repository),
+                    now: { [now] in now }
+                ).sync(accounts: [saved])
+            }
+
+            let stored = await repository.usage().first?.snapshot
+            XCTAssertEqual(stored?.errorMessage, sequence.message.ios, "\(sequence.name): message")
+            XCTAssertEqual(
+                stored?.connectionStatus == .reconnectRequired, sequence.reconnect, "\(sequence.name): reconnect")
+        }
+    }
+
     func testAnUnknownKeyFailsTheSuiteInsteadOfSkippingTheCase() {
         let renamed = """
             {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renewals": 0,
               "reconnect": false, "pauseSeconds": null, "message": {"android": "a", "ios": "a"}, "retries": 0}],
-             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}]}
+             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}],
+             "sequences": [{"name": "x", "statuses": [401, 403], "reconnect": false, "message": {"android": "a", "ios": "a"}}]}
             """
         XCTAssertThrowsError(try Self.parse(Data(renamed.utf8)))
     }
 
     func testAnEmptyFileOrAnEmptyCaseListFailsTheSuite() {
         XCTAssertThrowsError(try Self.parse(Data()))
-        XCTAssertThrowsError(try Self.parse(Data(#"{"description": "", "cases": [], "xaiRoutes": []}"#.utf8)))
+        XCTAssertThrowsError(try Self.parse(
+            Data(#"{"description": "", "cases": [], "xaiRoutes": [], "sequences": []}"#.utf8)))
     }
 }

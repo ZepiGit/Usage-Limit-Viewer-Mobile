@@ -313,6 +313,11 @@ class UsageRepository(
         nowMs: Long,
         requiresReauthentication: Boolean = false,
         backgroundNotBefore: Long? = null,
+        /**
+         * The provider refused the read (HTTP 403), which shows it accepted the sign-in: a
+         * reconnect an earlier failure asked for no longer holds. Same rule as iOS.
+         */
+        accessDenied: Boolean = false,
     ) =
         transactions.inTransaction {
             // Reading the previous row and replacing it must be one step. Between them a
@@ -335,8 +340,12 @@ class UsageRepository(
                         resetCreditCount = previous?.resetCreditCount,
                         applicableResetCreditCount = previous?.applicableResetCreditCount,
                         backgroundNotBefore = backgroundNotBefore ?: previous?.backgroundNotBefore,
-                        connectionStatus = if (requiresReauthentication) ConnectionStatus.RECONNECT_REQUIRED.name
-                            else previous?.toDomain()?.connectionStatus?.name ?: ConnectionStatus.UNKNOWN.name,
+                        connectionStatus = when {
+                            requiresReauthentication -> ConnectionStatus.RECONNECT_REQUIRED
+                            accessDenied && previous?.toDomain()?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED ->
+                                ConnectionStatus.UNKNOWN
+                            else -> previous?.toDomain()?.connectionStatus ?: ConnectionStatus.UNKNOWN
+                        }.name,
                     ),
                 )
             }

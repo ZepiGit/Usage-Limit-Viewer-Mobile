@@ -40,7 +40,12 @@ import org.junit.Test
 class UsageHttpStatusVectorsTest {
 
     @Serializable
-    private data class VectorFile(val description: String, val cases: List<Vector>, val xaiRoutes: List<XaiRoute>)
+    private data class VectorFile(
+        val description: String,
+        val cases: List<Vector>,
+        val xaiRoutes: List<XaiRoute>,
+        val sequences: List<StatusSequence>,
+    )
 
     @Serializable
     private data class Vector(
@@ -55,6 +60,14 @@ class UsageHttpStatusVectorsTest {
 
     @Serializable
     private data class XaiRoute(val name: String, val credits: Int, val billing: Int, val kind: String)
+
+    @Serializable
+    private data class StatusSequence(
+        val name: String,
+        val statuses: List<Int>,
+        val reconnect: Boolean,
+        val message: Messages,
+    )
 
     @Serializable
     private data class Messages(val android: String, val ios: String)
@@ -127,6 +140,7 @@ class UsageHttpStatusVectorsTest {
         val vectors = SharedVectors.parse(text, VectorFile.serializer())
         require(vectors.cases.isNotEmpty()) { "the usage status vector file holds no cases" }
         require(vectors.xaiRoutes.isNotEmpty()) { "the usage status vector file holds no xAI route cases" }
+        require(vectors.sequences.isNotEmpty()) { "the usage status vector file holds no sequences" }
         return vectors
     }
 
@@ -193,12 +207,41 @@ class UsageHttpStatusVectorsTest {
         }
     }
 
+    // runTest, so the client's backoff between attempts at a 5xx runs on virtual time.
+    @Test
+    fun `successive failures leave the connection state both platforms agree on`() = runTest {
+        for (sequence in parse(file.readText()).sequences) {
+            // One stored row and one credential across the syncs, as on a device.
+            val snapshots = RecordingSnapshotDao()
+            val credentials = MemoryCredentialStore().apply {
+                items[account.credentialReference] = OAuthCredentials("synthetic-ollama-key", null, null, null)
+            }
+            for (status in sequence.statuses) {
+                SyncEngine(
+                    repository = UsageRepository(OneAccountDao(), snapshots),
+                    credentialStore = credentials,
+                    registry = ProviderRegistry(mapOf(ProviderId.OLLAMA to OllamaProvider(http(status)))),
+                    nowMs = { now },
+                ).syncAccount(account)
+            }
+
+            val stored = snapshots.written.last()
+            assertEquals("${sequence.name}: message", sequence.message.android, stored.errorMessage)
+            assertEquals(
+                "${sequence.name}: reconnect",
+                sequence.reconnect,
+                stored.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED.name,
+            )
+        }
+    }
+
     @Test
     fun `an unknown key fails the suite instead of skipping the case`() {
         val renamed = """
             {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renewals": 0,
               "reconnect": false, "pauseSeconds": null, "message": {"android": "a", "ios": "a"}, "retries": 0}],
-             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}]}
+             "xaiRoutes": [{"name": "x", "credits": 503, "billing": 403, "kind": "forbidden"}],
+             "sequences": [{"name": "x", "statuses": [401, 403], "reconnect": false, "message": {"android": "a", "ios": "a"}}]}
         """.trimIndent()
 
         assertThrows(SerializationException::class.java) { parse(renamed) }
@@ -208,7 +251,7 @@ class UsageHttpStatusVectorsTest {
     fun `an empty file or an empty case list fails the suite`() {
         assertThrows(SerializationException::class.java) { parse("") }
         assertThrows(IllegalArgumentException::class.java) {
-            parse("""{"description": "", "cases": [], "xaiRoutes": []}""")
+            parse("""{"description": "", "cases": [], "xaiRoutes": [], "sequences": []}""")
         }
     }
 }

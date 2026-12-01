@@ -144,7 +144,10 @@ class SyncEngine(
             currentCoroutineContext().ensureActive()
             val rateLimit = e as? ProviderException.RateLimited
             val message = if (rateLimit != null) RATE_LIMITED_PAUSE_MESSAGE else e.userMessage()
-            recordFailure(account.localId, message, e is ProviderException.Unauthorized, rateLimit)
+            recordFailure(
+                account.localId, message, e is ProviderException.Unauthorized, rateLimit,
+                accessDenied = e is ProviderException.Forbidden,
+            )
             SyncOutcome(account.localId, success = false, message = message)
         } catch (e: Exception) {
             // A provider bug must not take the whole sync pass down with it.
@@ -167,12 +170,14 @@ class SyncEngine(
         message: String,
         requiresReauthentication: Boolean = false,
         rateLimit: ProviderException.RateLimited? = null,
+        accessDenied: Boolean = false,
     ) {
         try {
             val now = nowMs()
             repository.saveFailure(
                 accountId, message, now, requiresReauthentication,
                 backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(now, it.retryAfterMs) },
+                accessDenied = accessDenied,
             )
         } catch (e: CancellationException) {
             throw e
