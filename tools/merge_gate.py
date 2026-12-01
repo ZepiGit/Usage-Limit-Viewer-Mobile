@@ -38,9 +38,11 @@ NOT_JUDGED_PATHS = {GATE_WORKFLOW, ".github/workflows/release.yml"}
 INTERVAL = 30
 STABLE_POLLS = 3
 MIN_SETTLE = 120
-# The longest chain is Android's: Debug APK (30 min limit), then the API 37 smoke (60 min limit,
-# about 50 in practice), so 90 minutes of job limits plus 30 for runner queueing. The job's own
-# timeout-minutes in gate.yml sits above this so the gate always gets to say what it waited for.
+# The longest chain the gate judges is Android's: Unit tests and Debug APK run side by side with a
+# 30 minute limit each. The API 37 smoke (90 minute limit) needs the release key, which only a run
+# on main decodes, and no gate runs there; should that rule change, this budget has to grow with
+# the smoke. The job's own timeout-minutes in gate.yml sits above this so the gate always gets to
+# say what it waited for.
 DEADLINE = 120 * 60
 
 PASSING = {"success", "skipped", "neutral"}
