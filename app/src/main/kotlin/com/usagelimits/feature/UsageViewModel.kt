@@ -64,6 +64,13 @@ data class UpcomingReset(
     val severity: Severity,
 )
 
+/**
+ * This window's reset time if the Resets timeline lists it at [nowMs], else null. A reset at or
+ * before [nowMs] has already happened, and a window without one has nothing to list. iOS applies
+ * the same cut (`UpcomingResets.windows`); `shared/test-vectors/upcoming-resets.json` pins both.
+ */
+internal fun UsageWindow.upcomingResetAt(nowMs: Long): Long? = resetAt?.takeIf { it > nowMs }
+
 /** Everything the screens render. */
 data class UsageUiState(
     val accounts: List<AccountUsage> = emptyList(),
@@ -107,12 +114,11 @@ data class UsageUiState(
         accounts.mapNotNull { it.snapshot?.severityAt(nowMs, staleAfterMs) }.maxOrNull()
             ?: Severity.STALE
 
-    /** Chronological reset timeline; past events are dropped by the screen. */
+    /** Chronological reset timeline of the resets still ahead at [nowMs]. */
     fun upcomingResets(nowMs: Long): List<UpcomingReset> =
         accounts.flatMap { usage ->
             usage.snapshot?.windows.orEmpty().mapNotNull { window ->
-                val resetAt = window.resetAt ?: return@mapNotNull null
-                if (resetAt <= nowMs) return@mapNotNull null
+                val resetAt = window.upcomingResetAt(nowMs) ?: return@mapNotNull null
                 UpcomingReset(
                     accountId = usage.account.localId,
                     accountLabel = usage.account.label,

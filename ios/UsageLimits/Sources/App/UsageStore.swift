@@ -307,12 +307,12 @@ final class UsageStore: ObservableObject {
         settings = updated
     }
 
-    /// Every window that has a reset time, soonest first — the Resets screen.
+    /// Every window whose reset is still ahead at `now`, soonest first — the Resets screen.
+    /// `now` moves at each reset time, so a reset that passes leaves the list without a sync.
     var upcomingResets: [(account: ProviderAccount, window: UsageWindow)] {
         accounts
             .flatMap { usage in
-                (usage.snapshot?.windows ?? [])
-                    .filter { $0.resetAt != nil }
+                UpcomingResets.windows(usage.snapshot?.windows ?? [], at: now)
                     .map { (usage.account, $0) }
             }
             .sorted { ($0.1.resetAt ?? .distantFuture) < ($1.1.resetAt ?? .distantFuture) }
