@@ -62,11 +62,7 @@ class LoopbackServer(
             // for a listener that was running.
             ServerSocket(port, ACCEPT_BACKLOG, InetAddress.getByName("127.0.0.1"))
         } catch (e: Exception) {
-            throw ProviderException.Unexpected(
-                "Cannot listen on port $port for the login redirect. " +
-                    "Another app may be using it; close it and try again.",
-                e,
-            )
+            throw ProviderException.LoopbackPortInUse(port, e)
         }
     }
 

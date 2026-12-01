@@ -292,5 +292,8 @@ fun ProviderException.userMessage(): String = when (this) {
     is ProviderException.Offline -> message ?: "No network connection"
     is ProviderException.MalformedPayload -> "Unexpected response from provider"
     is ProviderException.LoginCancelled -> "Sign-in was cancelled"
+    // iOS stores the same sentence for the same conflict (`LoopbackListener.ListenError`).
+    is ProviderException.LoopbackPortInUse ->
+        "Port $port is in use, so the sign-in cannot be received. Close whatever is using it and try again."
     is ProviderException.Unexpected -> "Refresh failed"
 }

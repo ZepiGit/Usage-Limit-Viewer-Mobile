@@ -554,6 +554,7 @@
     <string name="stored_offline">No network connection</string>
     <string name="stored_malformed">Unexpected response from provider</string>
     <string name="stored_login_cancelled">Sign-in was cancelled</string>
+    <string name="stored_login_port_in_use">Port %1$d is in use, so the sign-in cannot be received. Close whatever is using it and try again.</string>
     <string name="stored_refresh_failed">Refresh failed</string>
     <string name="stored_unexpected">Unexpected error while refreshing</string>
     <string name="stored_dns">Could not look up %1$s. Check the connection, or a DNS filter that may block it.</string>

@@ -154,6 +154,10 @@ private val STORED_MESSAGES = listOf(
     StoredMessage(Regex("No network connection"), R.string.stored_offline),
     StoredMessage(Regex("Unexpected response from provider"), R.string.stored_malformed),
     StoredMessage(Regex("Sign-in was cancelled"), R.string.stored_login_cancelled),
+    StoredMessage(
+        Regex("Port (\\d+) is in use, so the sign-in cannot be received\\. Close whatever is using it and try again\\."),
+        R.string.stored_login_port_in_use,
+    ),
     StoredMessage(Regex("Refresh failed"), R.string.stored_refresh_failed),
     StoredMessage(Regex("Unexpected error while refreshing"), R.string.stored_unexpected),
     StoredMessage(Regex("Could not look up (.+)\\. Check the connection, or a DNS filter that may block it\\."), R.string.stored_dns),
