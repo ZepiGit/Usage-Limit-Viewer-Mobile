@@ -11,10 +11,13 @@ import com.usagelimits.ui.theme.LocalMotionEnabled
 import com.usagelimits.ui.theme.colors
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.OverviewLayout
@@ -824,6 +828,39 @@ class ScreenRenderTest {
         }
 
         compose.waitForIdle()
+    }
+
+    @Test
+    fun `the pasted account key is masked and submitted unchanged`() {
+        var submitted: String? = null
+        render {
+            AddAccountScreen(
+                state = AddAccountState.AwaitingApiKey(
+                    provider = ProviderId.OPENCODE,
+                    consoleUrl = "https://opencode.ai",
+                    hint = "Paste your API key",
+                ),
+                providers = listOf(ProviderId.OPENCODE),
+                onStart = {},
+                onCancel = {},
+                onDone = {},
+                onSubmitApiKey = { submitted = it },
+            )
+        }
+
+        val secret = "sk-live-secret"
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextReplacement(secret)
+
+        // A text field exposes what it draws as EditableText (after the visual transformation);
+        // Text is only set on plain Text nodes.
+        val config = field.fetchSemanticsNode().config
+        val displayed = config.getOrNull(SemanticsProperties.EditableText)?.text
+        assertEquals("•".repeat(secret.length), displayed)
+        assertTrue("the field is marked as a password for accessibility services",
+            config.contains(SemanticsProperties.Password))
+        compose.onNodeWithText("Connect").performClick()
+        assertEquals(secret, submitted)
     }
 
     /**
