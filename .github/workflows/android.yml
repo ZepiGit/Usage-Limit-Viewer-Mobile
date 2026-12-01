@@ -188,6 +188,8 @@ jobs:
     name: Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      release_signing: ${{ steps.signing.outputs.enabled }}
     steps:
       # Full history: the signing-continuity gate below reads the latest release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,8 +206,16 @@ jobs:
           # Enhanced caching has separate Terms of Use; keep the MIT cache provider.
           cache-provider: basic
 
-      # Debug APKs use the repository debug key; minified APKs use the release key when configured.
+      # The release key signs code that passed review, so only a run on main may use it. A branch
+      # push, a pull request or a manual run from another ref gets the verification build below,
+      # which never decodes the key or reads its passwords.
+      - name: Decide whether this run may use the release key
+        id: signing
+        run: echo "enabled=$([[ "$GITHUB_REF" == refs/heads/main ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Debug APKs use the repository debug key; minified APKs use the release key on main.
       - name: Decode the release signing key when configured
+        if: steps.signing.outputs.enabled == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -218,9 +228,9 @@ jobs:
 
       - name: Assemble
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           ./gradlew --no-daemon --no-configuration-cache assembleDebug assembleRelease
           mkdir -p app/build/reports
@@ -339,11 +349,10 @@ jobs:
   runtime:
     name: API 37 release upgrade smoke
     needs: assemble
-    # Fork PRs cannot access release signing, and neither can Dependabot's (it only gets Dependabot
-    # secrets). A debug-signed build cannot update the published release.
-    if: >-
-      github.actor != 'dependabot[bot]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # The smoke upgrades the published release, which only the release-signed APK can do, and the
+    # key is decoded for a run on main alone (see `assemble`). Every other ref stops after the
+    # debug-signed verification APK, as fork and Dependabot pull requests always did.
+    if: github.actor != 'dependabot[bot]' && needs.assemble.outputs.release_signing == 'true'
     runs-on: ubuntu-latest
     # Eight rounds revisit all four widget configurations, plus placement and geometry checks.
     # Individual UI/control deadlines remain bounded in the smoke script, but the whole matrix
