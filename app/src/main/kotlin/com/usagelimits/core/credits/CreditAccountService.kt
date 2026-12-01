@@ -62,14 +62,17 @@ class CreditAccountService(
 
         val scope = if (provider.hasRegion) region else ProviderRegion.INTL
         val computed = accountId(provider, secret, scope, attributes[CreditAccount.TEAM_ID_KEY])
-        // An account added before the region and the team counted is filed under the key alone.
-        // When its own region and team give this id it is this account: it keeps its id, so its
-        // stored key, widget selections and place in the list stay where they are. One that reads
-        // another team stays apart.
-        val existing = repository.account(computed)
-            ?: repository.account(CreditAccount.idFor(provider, shortDigest(secret)))
-                ?.takeIf { accountId(provider, secret, it.region, it.teamId) == computed }
-        val id = existing?.id ?: computed
+        // An account added before the region and the team counted is filed under the key alone,
+        // whatever its region and team. A stored account is this account only when its own region
+        // and team give this id: it keeps its id, so its stored key, widget selections and place
+        // in the list stay where they are. One that reads another region or team is never
+        // replaced; when it holds this id, the new account goes to the unscoped id, where the
+        // next add of the same key, region and team finds it again.
+        val bare = CreditAccount.idFor(provider, shortDigest(secret))
+        val existing = listOf(computed, CreditAccount.unscopedIdFor(computed), bare).firstNotNullOfOrNull { candidate ->
+            repository.account(candidate)?.takeIf { accountId(provider, secret, it.region, it.teamId) == computed }
+        }
+        val id = existing?.id ?: if (repository.account(computed) == null) computed else CreditAccount.unscopedIdFor(computed)
         val reference = existing?.credentialReference ?: CreditAccount.referenceFor(id)
         val existed = existing != null
         val now = nowMs()

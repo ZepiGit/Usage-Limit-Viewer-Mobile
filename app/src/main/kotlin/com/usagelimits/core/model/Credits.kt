@@ -184,6 +184,15 @@ data class CreditAccount(
             if (teamDigest != null) append("-team-$teamDigest")
         }
 
+        /**
+         * Where an account with neither a region other than international nor a team goes when
+         * its bare id ([idFor] without either) is held by an account from before they counted
+         * that carries a region or a team: the bare id plus `-unscoped`. [idFor] never appends
+         * that segment, so this id collides with none it produces. Only Android filed such
+         * accounts under the bare id; the Kit's older ids have another form.
+         */
+        fun unscopedIdFor(bareId: String): String = "$bareId-unscoped"
+
         fun referenceFor(id: String): String = "credit:$id"
     }
 }
