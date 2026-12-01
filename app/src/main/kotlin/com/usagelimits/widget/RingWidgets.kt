@@ -162,9 +162,10 @@ internal fun ringCentreFigure(p: WindowPresentation): String? {
  * What a screen reader hears for one ring. Shared by the placed widgets and the configuration
  * preview so the preview cannot describe a ring differently from the widget it stands for.
  */
-internal fun ringDescription(resources: Resources, account: WidgetAccount, presentation: WindowPresentation): String {
+internal fun ringDescription(resources: Resources, account: WidgetAccount, presentation: WindowPresentation,
+    nowMs: Long = System.currentTimeMillis()): String {
     val window = ringLimit(account)
-    val reset = Countdown.absoluteResetLabel(window?.resetAt, System.currentTimeMillis(),
+    val reset = Countdown.absoluteResetLabel(window?.resetAt, nowMs,
         locale = resources.configuration.locales[0], texts = ResourceCountdownTexts(resources))
     val reading = if (presentation.hasFigure) {
         "${percentFigure(presentation.token, resources)} ${resources.getString(percentSpokenClauseRes(presentation.side))}"
@@ -184,16 +185,13 @@ internal fun ringDescription(resources: Resources, account: WidgetAccount, prese
     ).joinToString(", ")
 }
 
-internal fun compactRingReset(context: Context, resetAt: Long): String {
-    val now = System.currentTimeMillis()
-    val texts = ResourceCountdownTexts(context.resources)
-    if (resetAt <= now) return texts.resetDue()
-    val zone = java.time.ZoneId.systemDefault()
-    val reset = java.time.Instant.ofEpochMilli(resetAt).atZone(zone)
-    return if (reset.toLocalDate() == java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) {
-        android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(resetAt))
-    } else reset.format(java.time.format.DateTimeFormatter.ofPattern(texts.resetDatePattern(), java.util.Locale.getDefault()))
-}
+internal fun compactRingReset(context: Context, resetAt: Long,
+    nowMs: Long = System.currentTimeMillis()): String = Countdown.absoluteResetStamp(
+    resetAt,
+    nowMs,
+    locale = context.resources.configuration.locales[0],
+    texts = ResourceCountdownTexts(context.resources),
+)!!
 
 /**
  * One ring: the displayed share as a data-hue arc over a track. The big rings carry the % in
