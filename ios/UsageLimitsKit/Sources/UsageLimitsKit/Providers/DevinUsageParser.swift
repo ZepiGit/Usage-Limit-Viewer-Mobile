@@ -271,16 +271,21 @@ public enum DevinUsageParser {
     /// A quota reset in whole Unix seconds, as a JSON number or a numeric string, or an ISO
     /// instant some gateways send instead. A fractional stamp is malformed and no reset, as on
     /// Android: truncating it made a reset-only window, whose percentage is then read as the
-    /// omitted zero, exhausted on iOS while Android dropped it.
+    /// omitted zero, exhausted on iOS while Android dropped it. A stamp at or past
+    /// `JSONSupport.secondsBound` (about the year 2286) is millis or garbage and no reset either:
+    /// the shared epoch reading took it as millis while Android read it as seconds.
     private static func resetStamp(_ source: [String: Any], _ names: [String]) -> Date? {
         guard let value = JSONSupport.field(source, names) else { return nil }
         if let text = value as? String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let seconds = Int64(trimmed) { return JSONSupport.date(epoch: seconds) }
+            if let seconds = Int64(trimmed) {
+                return seconds < JSONSupport.secondsBound ? JSONSupport.date(epoch: seconds) : nil
+            }
             return trimmed.contains(where: { $0 == "T" || $0 == "t" }) ? JSONSupport.date(trimmed) : nil
         }
         guard let seconds = JSONSupport.double(source, in: names),
-              seconds.rounded() == seconds, seconds >= 0, seconds < -Double(Int64.min) else { return nil }
+              seconds.rounded() == seconds, seconds >= 0,
+              seconds < Double(JSONSupport.secondsBound) else { return nil }
         return JSONSupport.date(epoch: Int64(seconds))
     }
 
