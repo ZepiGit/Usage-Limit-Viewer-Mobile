@@ -214,13 +214,16 @@ jobs:
         run: echo "enabled=$([[ "$GITHUB_REF" == refs/heads/main ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       # Debug APKs use the repository debug key; minified APKs use the release key on main.
-      # A run on main without the key (a fork's own main) builds with the debug key like any
-      # other ref, so the upgrade smoke, which only a release-signed APK passes, is told to stay off.
+      # A fork's own main has no key: it builds with the debug key like any other ref, and the
+      # upgrade smoke, which only a release-signed APK passes, is told to stay off. This
+      # repository's main must have the key, or a green run would pass for signed upgrade
+      # evidence it never produced.
       - name: Decode the release signing key when configured
         id: decode
         if: steps.signing.outputs.enabled == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          IS_FORK: ${{ github.event.repository.fork }}
         run: |
           set -euo pipefail
           if [ -n "${KEYSTORE_BASE64:-}" ]; then
@@ -228,6 +231,9 @@ jobs:
             chmod 600 "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "decoded=true" >> "$GITHUB_OUTPUT"
+          elif [ "$IS_FORK" != "true" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is empty on main. Without the release key this run cannot check the signing certificate or the upgrade from the published release." >&2
+            exit 1
           fi
 
       - name: Assemble
