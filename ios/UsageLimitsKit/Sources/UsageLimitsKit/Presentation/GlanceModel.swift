@@ -472,10 +472,12 @@ public enum GlanceModel {
         }
 
         guard !selected.isEmpty else {
+            // Still the user's age policy and mode: credit balances ride this snapshot, and an
+            // install with only credit accounts publishes nothing else.
             return GlanceSnapshot(
                 accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
                 overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
-                percentDisplay: .left,
+                staleAfter: staleAfter, percentDisplay: percentDisplay,
                 statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs)
         }
 

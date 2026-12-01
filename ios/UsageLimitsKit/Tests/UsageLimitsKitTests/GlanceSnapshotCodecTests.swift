@@ -297,7 +297,10 @@ final class GlanceSnapshotCodecTests: XCTestCase {
         XCTAssertEqual(GlanceSnapshotCodec.load(fromDirectory: directory), .loaded(snapshot()))
     }
 
-    func testCreditsOnlyLoadKeepsEmptyBuildDefaultsAndRawPins() throws {
+    func testCreditsOnlyLoadCarriesTheConfiguredAgePolicyModeAndRawPins() throws {
+        // With no usage account the empty build is the only carrier of the user's stale
+        // threshold, so the credits widget ages a balance by the configured sync interval
+        // rather than by the default hour.
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let credit = GlanceCredit(id: "credit", title: "DeepSeek", providerID: "deepseek",
@@ -310,7 +313,7 @@ final class GlanceSnapshotCodecTests: XCTestCase {
         let expected = GlanceSnapshot(
             accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
             overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
-            staleAfter: Severity.staleAfter, credits: [credit], percentDisplay: .left,
+            staleAfter: 17, credits: [credit], percentDisplay: .used,
             statusIconsEnabled: true, pinnedAccountIDs: pins)
 
         try GlanceSnapshotCodec.write(source, toDirectory: directory)
