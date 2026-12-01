@@ -42,7 +42,7 @@ The app references `third_party/fonts/android-res` directly as an Xcode folder r
 nine font files and six complete notices are checked against the canonical manifest by
 `ios/Tools/check_font_bundle.py`, including the registration list and extension isolation.
 Apple's System text choice is unbundled; bundled variable faces request their actual `wght`
-axis (450/560 for text, 400/500/700 for figures), with native/static Regular and Medium fallback.
+axis (450/560 for text, 500/700 for figures), with native/static Regular and Medium fallback.
 
 ## Considered options
 

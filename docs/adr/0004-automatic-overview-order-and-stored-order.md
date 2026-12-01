@@ -10,7 +10,9 @@ F3 of 18 November 2026): Overview should put the accounts that need attention fi
 arranged by hand. Status icons, on the other hand, should not move whenever a reading changes.
 So there are now two orders, and each surface uses exactly one of them.
 
-**Automatic order**, used by Overview and the All accounts widget, and by nothing else.
+**Automatic order**, used by Overview and the All accounts widget, and in Settings to pick the
+Claude account whose Claude Code mood the Provider icons row shows: the first Claude account in
+this order.
 Accounts whose sign-in expired come first. Within each group the account headline
 ([ADR 0002](0002-one-account-headline-per-platform.md)) at the moment of presentation ranks the
 account by its unrounded percentage left, lowest first. A headline the provider declares exhausted
@@ -46,7 +48,8 @@ Custom orders for the same inputs, worked out by hand from the rule above.
   speak for the headline.
 - Compare IDs with each platform's default string ordering. Rejected: Kotlin compares UTF-16 code
   units and Swift compares canonical equivalence, so the two would disagree on IDs outside the
-  ASCII range. IDs are ASCII UUIDs today; the vectors hold both cases anyway.
+  ASCII range. Android IDs are ASCII UUIDs; iOS IDs are the provider name and the provider's
+  account ID, which can be an email address. The vectors hold both cases.
 
 ## Consequences
 

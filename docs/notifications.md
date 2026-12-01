@@ -15,7 +15,7 @@ Turn it on under **Settings → Status bar icons** on Android, or **Settings →
 
 ## Alerts
 
-The app can warn you when an account drops below 20% or 10% left, when a limit is exhausted, when a reset is approaching (off by default), when a Codex reset credit becomes available or is about to expire, and when a sign-in has expired and needs reconnecting. Each type can be switched off, including per account. The status notifications above stay quiet.
+The app can warn you when an account drops below 20% or 10% left, when a limit is exhausted, when a reset is approaching (off by default), when a Codex reset credit becomes available or is about to expire, and when a sign-in has expired and needs reconnecting. Each type can be switched off (on iOS, all but Reset credit available), and alerts can be muted per account. The status notifications above stay quiet.
 
 Prepaid balances are not part of alerts: a credit account can be marked **low** inside the app ([Credit balances](credits.md)).
 

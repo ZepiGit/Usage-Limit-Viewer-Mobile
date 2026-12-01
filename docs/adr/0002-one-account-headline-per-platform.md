@@ -40,9 +40,9 @@ rule, not generated from either implementation. Built in pull request 36 (issue 
 - Where the platforms had disagreed, the vectors now decide. Without a fetch time, any passed
   reset counts as due on both platforms, as iOS already did; and exhausted means the provider said
   so or nothing is left.
-- Two presentation differences outside the headline remain, and `docs/architecture.md` lists them:
-  how app and widget rows mark a reset due when the measurement time is missing, and the
-  cross-account lead fallback.
+- One presentation difference outside the headline remains, and `docs/architecture.md` lists it:
+  how app and widget rows mark a reset due when the measurement time is missing. The
+  cross-account lead fallback went away with the lead strip.
 - New surfaces that need one window per account, such as the status icons
   ([ADR 0003](0003-status-icons-and-lock-screen-substitute.md)), take the headline instead of a
   rule of their own.

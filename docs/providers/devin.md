@@ -6,4 +6,4 @@ The resulting bearer session token has no refresh grant. It stays in encrypted c
 
 Quota comes from `POST https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus`, using Connect JSON and session authorization. `userStatus.planStatus` reports daily and weekly percentages remaining, and Unix reset times. Because Connect omits zero-valued fields, a window with a reset but no percentage means exhausted. `planInfo.planName` supplies the plan label.
 
-Malformed individual windows are ignored independently. Removing the account deletes its local session token; provider-side revocation is separate.
+Malformed individual windows are ignored independently. A status that states neither window counts as a failed refresh and keeps the previous readings. Removing the account deletes its local session token; provider-side revocation is separate.

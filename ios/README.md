@@ -166,7 +166,9 @@ Release builds ignore the demo argument and contain no fixtures.
 uses a temporary synthetic account register, commits two dated readings through the real writer,
 and reaches Hooray through the normal initial scene claim. It never opens the keychain or the
 App Group, and its transport rejects network requests. The screenshot uses Reduce Motion to
-capture the still pose during the normal four-second window; the fixture does not extend it.
+capture the still pose. With `-hooray-capture-hold` the presentation does not end until both the
+normal four seconds have passed and the test has taken the screenshot and tapped its release
+control, so a slow capture holds Hooray longer; the four-second duration itself is unchanged.
 
 To reproduce on a Mac, generate the project with XcodeGen and choose a simulator destination:
 
