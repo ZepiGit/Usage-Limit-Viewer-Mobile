@@ -57,6 +57,30 @@ class LoopbackServerNoiseTest {
         }
 
     @Test
+    fun `a connection reset before it says anything does not end the wait`() = runBlocking {
+        // A browser or another app can abandon a connection with a reset instead of a clean
+        // close. Reading it then fails with "Connection reset" rather than timing out, and that
+        // failure must not end a sign-in the connection never carried a result for.
+        val port = freePort()
+        val server = LoopbackServer(port)
+        server.start()
+
+        val waiting = async(Dispatchers.IO) { runCatching { server.awaitRedirect(timeoutMs = 15_000) } }
+        // The listener goes when the wait ends, however it ends, so a redirect queued behind a
+        // failed wait is refused rather than left waiting for an answer that never comes.
+        waiting.invokeOnCompletion { server.close() }
+
+        withContext(Dispatchers.IO) {
+            // SO_LINGER 0 makes close() send a reset instead of an orderly end of stream. The
+            // listener accepts in arrival order, so it reads this connection before the next.
+            Socket(InetAddress.getByName("127.0.0.1"), port).apply { setSoLinger(true, 0) }.close()
+            runCatching { send(port, "GET /callback?code=the-code&state=the-state HTTP/1.1") }
+        }
+
+        assertEquals("the-code", waiting.await().getOrThrow().code)
+    }
+
+    @Test
     fun `an error redirect still ends the wait, because declining is an answer`() = runBlocking {
         val port = freePort()
         val server = LoopbackServer(port)

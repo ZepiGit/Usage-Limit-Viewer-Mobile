@@ -131,19 +131,29 @@ class LoopbackServer(
             val reader = BufferedReader(InputStreamReader(connection.getInputStream()))
             val requestLine = try {
                 readBoundedLine(reader, connection)
-            } catch (e: SocketTimeoutException) {
-                // Said nothing in time. Not an answer, and not a reason to end the sign-in.
+            } catch (e: IOException) {
+                // Said nothing in time, or hung up or reset the connection before finishing its
+                // request line. Not an answer, and not a reason to end the sign-in.
                 return@use null
             }
             val parsed = parseRequestLine(requestLine)
             if (!isExpected(parsed)) {
-                connection.getOutputStream().write(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
-                )
+                try {
+                    connection.getOutputStream().write(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
+                    )
+                } catch (e: IOException) {
+                    // The peer left before its rejection could be written; the wait goes on.
+                }
                 return@use null
             }
-            connection.getOutputStream().write(httpResponse(parsed).toByteArray(Charsets.UTF_8))
-            connection.getOutputStream().flush()
+            try {
+                connection.getOutputStream().write(httpResponse(parsed).toByteArray(Charsets.UTF_8))
+                connection.getOutputStream().flush()
+            } catch (e: IOException) {
+                // The browser left before the result page could be written. The request line it
+                // sent was read in full, so its code or error still answers the sign-in.
+            }
 
             // A connection that is not the redirect does NOT end the wait.
             //
