@@ -213,8 +213,8 @@ public enum DevinUsageParser {
             case (3, .bytes): status.planEnd = timestamp((try? reader.bytes()) ?? [])
             case (14, .varint): sentDaily = true; status.dailyRemainingPercent = percent(Double((try? reader.varint()) ?? 0))
             case (15, .varint): sentWeekly = true; status.weeklyRemainingPercent = percent(Double((try? reader.varint()) ?? 0))
-            case (17, .varint): status.dailyResetAt = epochDate((try? reader.varint()) ?? 0)
-            case (18, .varint): status.weeklyResetAt = epochDate((try? reader.varint()) ?? 0)
+            case (17, .varint): status.dailyResetAt = resetEpochDate((try? reader.varint()) ?? 0)
+            case (18, .varint): status.weeklyResetAt = resetEpochDate((try? reader.varint()) ?? 0)
             default: try? reader.skip(field.wire)
             }
         }
@@ -297,6 +297,13 @@ public enum DevinUsageParser {
     private static func date(_ integer: Int64?, _ string: String?) -> Date? {
         if let integer { return JSONSupport.date(epoch: integer) }
         return string.flatMap(JSONSupport.date)
+    }
+
+    /// A protobuf quota reset, bounded like `resetStamp`: whole seconds below
+    /// `JSONSupport.secondsBound`. A millisecond-scaled stamp is no reset, so it neither shows a
+    /// date the JSON route discards nor marks a window without a percentage exhausted.
+    private static func resetEpochDate(_ value: UInt64) -> Date? {
+        value < UInt64(JSONSupport.secondsBound) ? epochDate(value) : nil
     }
 
     private static func epochDate(_ value: UInt64) -> Date? {

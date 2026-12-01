@@ -136,6 +136,26 @@ final class MetaDevinUsageParserTests: XCTestCase {
                        ["devin-weekly"])
     }
 
+    func testDevinProtobufMillisecondResetIsNoResetAsOnTheJSONRoute() throws {
+        // Resets are Unix seconds; the shared vector's `devin[5]` pins the JSON route, which the
+        // binary route the client asks for first must match.
+        var planStatus: [UInt8] = []
+        appendVarintField(&planStatus, field: 14, value: 54)
+        appendVarintField(&planStatus, field: 17, value: 1_789_372_800_000)
+        appendVarintField(&planStatus, field: 18, value: 1_789_891_200_000)
+        var userStatus: [UInt8] = []
+        appendBytes(&userStatus, field: 13, value: planStatus)
+        var outer: [UInt8] = []
+        appendBytes(&outer, field: 1, value: userStatus)
+
+        let windows = DevinUsageParser.windows(from: try DevinUsageParser.parseProto(outer))
+        // The daily window keeps its percentage without a reset; the weekly one, with no
+        // percentage and no valid reset, is absent rather than exhausted.
+        XCTAssertEqual(windows.map(\.id), ["devin-daily"])
+        XCTAssertEqual(windows.first?.usedPercent, 46)
+        XCTAssertNil(windows.first?.resetAt)
+    }
+
     func testDevinJSONOmittedPercentWithResetIsExhaustedButAnInvalidOneStaysDropped() {
         let omitted = DevinUsageParser.parse([
             "planStatus": ["dailyQuotaResetAt": 1_800_000_000, "weeklyQuotaRemainingPercent": 40]])
