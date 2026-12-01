@@ -123,4 +123,31 @@ final class CreditSyncEngineTests: XCTestCase {
         let entry = await repository.entries().first
         XCTAssertNil(entry?.snapshot, "no pass recorded a balance")
     }
+
+    /// The other way round: the app's refresh owns the pass and the background task joins it,
+    /// then expires. The pass succeeds for its owner; the expired waiter must not report that
+    /// success as its own and go on to publish and alert.
+    func testAWaiterCancelledWhileThePassItJoinedSucceedsEndsCancelled() async throws {
+        let (engine, provider, repository) = try await world()
+
+        await SerialScheduling.run {
+            let foreground = Task { try await engine.sync(automatic: true) }
+            await provider.waitForFirstArrival()
+            let background = Task { try await engine.sync(automatic: true) }
+            await SerialScheduling.settle()
+            background.cancel()
+            await provider.release()
+
+            let foregroundError = await Self.outcome(foreground)
+            let backgroundError = await Self.outcome(background)
+            XCTAssertNil(foregroundError, "the owner was not cancelled and completes its pass")
+            XCTAssertTrue(backgroundError is CancellationError, "the expired waiter ends cancelled")
+        }
+
+        let arrivals = await provider.arrivals
+        XCTAssertEqual(arrivals, 1, "the waiter starts no pass of its own")
+        let entry = await repository.entries().first
+        XCTAssertEqual(entry?.snapshot?.status, .ok, "the owner's balance is stored")
+        XCTAssertEqual(entry?.snapshot?.balances, [CreditBalance(currency: "USD", amount: 12)])
+    }
 }
