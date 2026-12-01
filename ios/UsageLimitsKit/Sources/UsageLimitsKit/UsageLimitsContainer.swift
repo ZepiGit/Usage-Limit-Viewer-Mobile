@@ -580,7 +580,8 @@ public actor UsageLimitsContainer {
     ///
     /// Cancelling the caller cancels its delivery: a background refresh the system has told to
     /// stop claims nothing and reports the cancellation. A batch already claimed is still posted,
-    /// since dropping it between the claim and the post would lose it for good.
+    /// since dropping it between the claim and the post would lose it for good, and the
+    /// cancellation is reported once it has been.
     public func deliverNotifications(
         texts: any NotificationTexts = EnglishNotificationTexts(),
         post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
@@ -588,10 +589,13 @@ public actor UsageLimitsContainer {
         let previous = delivery
         let step = Task {
             _ = await previous?.result
-            try Task.checkCancellation()
+            // The ledger checks cancellation as it claims. A batch it has claimed is posted all
+            // the same, so it is not lost between the claim and the post, and the cancellation is
+            // reported after it.
             let pending = try await pendingNotifications(texts: texts)
             let refused = await post(pending)
             try? await ledger.confirm(pending.filter { !refused.contains($0) })
+            try Task.checkCancellation()
         }
         delivery = step
         try await withTaskCancellationHandler {

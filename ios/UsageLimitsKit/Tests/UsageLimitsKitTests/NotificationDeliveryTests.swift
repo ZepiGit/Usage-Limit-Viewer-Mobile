@@ -81,20 +81,24 @@ final class NotificationDeliveryTests: XCTestCase {
         }
     }
 
+    private let account = ProviderAccount(
+        id: "a", provider: .codex, externalAccountID: "ext-a", email: "a@example.com",
+        displayName: nil, plan: nil, credentialReference: "ref-a",
+        createdAt: Date(timeIntervalSince1970: 0), lastSuccessfulSync: nil)
+
+    private static let credential = OAuthCredentials(
+        accessToken: "synthetic-access", refreshToken: "synthetic-refresh")
+
     /// A container holding one Codex account, refreshed once.
-    private func world(usedPercent: Double = 40, credits: Int) async throws -> (UsageLimitsContainer, Provider) {
+    private func world(
+        usedPercent: Double = 40,
+        credits: Int,
+        credentials: InMemoryCredentialStore = InMemoryCredentialStore(credentials: ["ref-a": NotificationDeliveryTests.credential])
+    ) async throws -> (UsageLimitsContainer, Provider) {
         let provider = Provider(usedPercent: usedPercent, credits: credits)
         let subject = UsageLimitsContainer(
-            directory: directory,
-            credentials: InMemoryCredentialStore(credentials: [
-                "ref-a": OAuthCredentials(accessToken: "synthetic-access", refreshToken: "synthetic-refresh"),
-            ]),
-            transport: provider,
-            now: { [now] in now })
-        try await subject.add(ProviderAccount(
-            id: "a", provider: .codex, externalAccountID: "ext-a", email: "a@example.com",
-            displayName: nil, plan: nil, credentialReference: "ref-a",
-            createdAt: Date(timeIntervalSince1970: 0), lastSuccessfulSync: nil))
+            directory: directory, credentials: credentials, transport: provider, now: { [now] in now })
+        try await subject.add(account)
         _ = try await subject.refresh()
         return (subject, provider)
     }
@@ -191,6 +195,78 @@ final class NotificationDeliveryTests: XCTestCase {
             XCTAssertTrue(
                 next?.hasSuffix("2 reset credits available") == true,
                 "Notification Center shows \(next ?? "nothing")")
+        }
+    }
+
+    /// A background refresh the system stops after its batch was claimed, while it is posting.
+    ///
+    /// The batch is posted all the same, since dropping it between the claim and the post would
+    /// lose it for good; the run still reports that it was stopped, not that it succeeded.
+    func testADeliveryCancelledWhilePostingFinishesItsPostAndReportsTheCancellation() async throws {
+        try await SerialScheduling.run {
+            let (subject, _) = try await world(credits: 1)
+            let shade = Shade()
+            let hold = Hold()
+
+            let background = Task {
+                try await subject.deliverNotifications { events in
+                    await hold.wait()
+                    await shade.post(events)
+                    return []
+                }
+            }
+            await SerialScheduling.settle()
+            background.cancel()
+            await hold.release()
+
+            do {
+                try await background.value
+                XCTFail("the stopped run must not report success")
+            } catch is CancellationError {
+                // Expected.
+            }
+            let showing = await shade.showing("a|credits-available")
+            XCTAssertTrue(
+                showing?.hasSuffix("1 reset credit available") == true,
+                "Notification Center shows \(showing ?? "nothing")")
+        }
+    }
+
+    /// The account is disconnected while its notice is being posted, then signed in again with
+    /// the same credit count.
+    ///
+    /// The post returned after the removal and recorded the notice as shown, putting back what
+    /// the removal had cleared; the account added back under the same id then had its notice
+    /// suppressed as already shown.
+    func testANoticeInFlightWhenItsAccountIsRemovedDoesNotSilenceTheAccountAddedBack() async throws {
+        try await SerialScheduling.run {
+            let credentials = InMemoryCredentialStore(credentials: ["ref-a": Self.credential])
+            let (subject, _) = try await world(credits: 1, credentials: credentials)
+            let shade = Shade()
+            let hold = Hold()
+
+            let inFlight = Task {
+                try await subject.deliverNotifications { events in
+                    await hold.wait()
+                    await shade.post(events)
+                    return []
+                }
+            }
+            await SerialScheduling.settle()
+            try await subject.remove(id: "a")
+            await hold.release()
+            try await inFlight.value
+
+            try await credentials.save(Self.credential, reference: "ref-a")
+            try await subject.add(account)
+            _ = try await subject.refresh()
+            try await subject.deliverNotifications { events in
+                await shade.post(events)
+                return []
+            }
+
+            let notices = await shade.posted.filter { $0.key == "a|credits-available" }.map(\.line)
+            XCTAssertEqual(notices.count, 2, "the account added back must be told about its credit: \(notices)")
         }
     }
 

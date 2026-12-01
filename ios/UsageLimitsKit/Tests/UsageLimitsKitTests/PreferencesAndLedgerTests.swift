@@ -623,6 +623,30 @@ final class PreferencesAndLedgerTests: XCTestCase {
         XCTAssertEqual(state?.lastProcessedFetchedAt, newer.snapshot?.fetchedAt)
     }
 
+    /// A background refresh told to stop after every wait before the claim: reading the
+    /// accounts, reading the settings, reaching the ledger.
+    func testACancelledEvaluationClaimsNothing() async throws {
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let low = reading(remaining: 15, at: now)
+
+        let cancelled = Task { () -> [NotificationEvaluator.Event] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ledger.evaluateAndClaim(
+                accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("a cancelled evaluation must not claim")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        // Nothing was claimed, so the next run still says it.
+        let posts = try await ledger.evaluateAndClaim(
+            accounts: [low], settings: NotificationSettings(), percentDisplay: .left)
+        XCTAssertEqual(posts.map(\.line), ["Account acct · 5h limit: less than 20% remaining"])
+    }
+
     // MARK: - Standing findings reach the caller
 
     /// An account whose provider rejected its credential, as `SyncEngine` records it.

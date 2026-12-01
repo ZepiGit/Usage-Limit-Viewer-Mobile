@@ -74,6 +74,10 @@ public actor NotificationLedger {
     private let fileURL: URL
     private let now: @Sendable () -> Date
     private var loaded: Stored?
+    /// The standing findings the last evaluation handed out and no confirmation has recorded yet,
+    /// key to account id. Only these can be confirmed, and `forget(accountID:)` drops an
+    /// account's, so a post that returns after its account was removed records nothing.
+    private var awaitingConfirmation: [String: String] = [:]
     private var stored: Stored {
         get {
             if let loaded { return loaded }
@@ -160,12 +164,17 @@ public actor NotificationLedger {
     /// What comes back is all a caller posts: the claimed events with something to say, then
     /// the standing findings that `advance` lets through. Those count as shown only once the
     /// caller hands the accepted ones to `confirm(_:)`.
+    ///
+    /// A cancelled caller claims nothing. Checked here, in the same isolated step as the claim,
+    /// because every wait before it (the account read, the settings read, the hop to this actor)
+    /// is a moment a background refresh can be told to stop.
     public func evaluateAndClaim(
         accounts: [AccountSummary],
         settings: NotificationSettings,
         percentDisplay: PercentDisplay,
         texts: any NotificationTexts = EnglishNotificationTexts()
     ) throws -> [NotificationEvaluator.Event] {
+        try Task.checkCancellation()
         let time = now()
         let outcome = NotificationEvaluator.evaluate(
             accounts: accounts, settings: settings, states: states(), now: time,
@@ -176,6 +185,8 @@ public actor NotificationLedger {
 
         try write(candidate)
         stored = candidate
+        awaitingConfirmation = Dictionary(
+            posts.filter(\.isStanding).map { ($0.key, $0.accountId) }, uniquingKeysWith: { first, _ in first })
         return posts
     }
 
@@ -237,12 +248,19 @@ public actor NotificationLedger {
     /// the system refused it (notifications off), a failed second write left it recorded: the
     /// notice had never been shown, and the next sync skipped it as unchanged. A failed write
     /// here costs one repeat of a notice under its own identifier, which replaces it silently.
+    ///
+    /// Only findings the last evaluation handed out and whose account has not been forgotten
+    /// since: a post still in flight when its account was removed must not put back the record
+    /// the removal cleared, or the account signed in again under the same id would have its
+    /// unchanged notice suppressed as already shown.
     public func confirm(_ accepted: [NotificationEvaluator.Event]) throws {
-        guard accepted.contains(where: \.isStanding) else { return }
+        let confirmable = accepted.filter { awaitingConfirmation[$0.key] == $0.accountId }
+        guard confirmable.contains(where: \.isStanding) else { return }
         var candidate = stored
-        Self.record(accepted, in: &candidate)
+        Self.record(confirmable, in: &candidate)
         try write(candidate)
         stored = candidate
+        confirmable.forEach { awaitingConfirmation[$0.key] = nil }
     }
 
     public func hasDelivered(_ key: String) -> Bool {
@@ -259,6 +277,7 @@ public actor NotificationLedger {
         stored.states.removeAll { $0.accountId == accountID }
         stored.delivered = stored.delivered.filter { $0.value.accountId != accountID }
         stored.standing = stored.standing.filter { $0.value.accountId != accountID }
+        awaitingConfirmation = awaitingConfirmation.filter { $0.value != accountID }
         try persist()
     }
 
