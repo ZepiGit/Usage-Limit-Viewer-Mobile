@@ -42,10 +42,22 @@ import org.junit.Test
  */
 class ProviderPayloadMappingVectorsTest {
 
-    private val sections = listOf(
-        "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
-        "devin",
+    /**
+     * Each section and the one result form its reader checks when the read succeeds. A failed
+     * read is `error` alone in every section, and an `expect` key the reader would not look at
+     * must fail here rather than pass unchecked.
+     */
+    private val successForms = linkedMapOf(
+        "openrouterKeyWindow" to setOf("balances"),
+        "vercelAiGateway" to setOf("balances"),
+        "deepinfra" to setOf("balances"),
+        "tokenrouter" to setOf("balances"),
+        "ollama" to setOf("windows", "balances"),
+        "minimax" to setOf("windows"),
+        "devin" to setOf("windows"),
     )
+
+    private val sections = successForms.keys.toList()
 
     private val file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -58,7 +70,9 @@ class ProviderPayloadMappingVectorsTest {
     private fun cases(section: String): List<JsonObject> {
         val value = root()[section]
         assertTrue("$section must be a JSON array", value is JsonArray)
-        return (value as JsonArray).map {
+        // An emptied section would turn its reader into a loop over nothing that always passes.
+        assertTrue("$section must hold at least one case", (value as JsonArray).isNotEmpty())
+        return value.map {
             assertTrue("$section holds only JSON objects", it is JsonObject)
             it as JsonObject
         }
@@ -109,7 +123,7 @@ class ProviderPayloadMappingVectorsTest {
                 case["now"]?.let { instant("$where.now", it) }
                 val expect = case["expect"]
                 assertTrue("$where.expect must be a JSON object", expect is JsonObject)
-                checkExpect("$where.expect", expect as JsonObject)
+                checkExpect("$where.expect", section, expect as JsonObject)
             }
         }
     }
@@ -572,16 +586,15 @@ class ProviderPayloadMappingVectorsTest {
         else -> "unknown"
     }
 
-    private fun checkExpect(where: String, expect: JsonObject) {
-        val forms = setOf("balances", "windows", "error")
-        assertTrue("$where has unexpected keys ${expect.keys - forms}", forms.containsAll(expect.keys))
-        assertTrue("$where states none of balances, windows or error", expect.isNotEmpty())
+    private fun checkExpect(where: String, section: String, expect: JsonObject) {
         if (expect.containsKey("error")) {
             assertEquals("$where: error cannot accompany balances or windows", setOf("error"), expect.keys)
             assertTrue(
                 "$where.error must be invalidKey, forbidden or unknown",
                 string("$where.error", expect["error"]) in setOf("invalidKey", "forbidden", "unknown"),
             )
+        } else {
+            assertEquals("$where: a $section read states exactly", successForms.getValue(section), expect.keys)
         }
         expect["balances"]?.let { assertTrue("$where.balances must be an array", it is JsonArray) }
         expect["windows"]?.let { assertTrue("$where.windows must be an array", it is JsonArray) }

@@ -16,10 +16,20 @@ import FoundationNetworking
 /// through its parser.
 final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
-    private let sections = [
-        "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
-        "devin",
+    /// Each section and the one result form its reader checks when the read succeeds. A failed
+    /// read is `error` alone in every section, and an `expect` key the reader would not look at
+    /// must fail here rather than pass unchecked.
+    private let successForms: KeyValuePairs<String, Set<String>> = [
+        "openrouterKeyWindow": ["balances"],
+        "vercelAiGateway": ["balances"],
+        "deepinfra": ["balances"],
+        "tokenrouter": ["balances"],
+        "ollama": ["windows", "balances"],
+        "minimax": ["windows"],
+        "devin": ["windows"],
     ]
+
+    private var sections: [String] { successForms.map { $0.key } }
 
     private static let file = SharedVectors.file("provider-payload-mapping.json")
 
@@ -31,6 +41,8 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
     private func cases(_ section: String) throws -> [[String: Any]] {
         let value = try XCTUnwrap(try root()[section] as? [Any], "\(section) must be a JSON array")
+        // An emptied section would turn its reader into a loop over nothing that always passes.
+        XCTAssertFalse(value.isEmpty, "\(section) must hold at least one case")
         return try value.map { try XCTUnwrap($0 as? [String: Any], "\(section) holds only JSON objects") }
     }
 
@@ -83,7 +95,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 if let now = vector["now"] { try instant("\(where_).now", now) }
                 let expect = try XCTUnwrap(vector["expect"] as? [String: Any],
                                            "\(where_).expect must be a JSON object")
-                try checkExpect("\(where_).expect", expect)
+                try checkExpect("\(where_).expect", section, expect)
             }
         }
     }
@@ -551,14 +563,14 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    private func checkExpect(_ where_: String, _ expect: [String: Any]) throws {
-        let forms: Set<String> = ["balances", "windows", "error"]
-        XCTAssertTrue(forms.isSuperset(of: expect.keys), "\(where_) has unexpected keys \(expect.keys)")
-        XCTAssertFalse(expect.isEmpty, "\(where_) states none of balances, windows or error")
+    private func checkExpect(_ where_: String, _ section: String, _ expect: [String: Any]) throws {
         if expect["error"] != nil {
             XCTAssertEqual(Set(expect.keys), ["error"], "\(where_): error cannot accompany balances or windows")
             XCTAssertTrue(["invalidKey", "forbidden", "unknown"].contains(try string("\(where_).error", expect["error"])),
                           "\(where_).error must be invalidKey, forbidden or unknown")
+        } else {
+            let form = try XCTUnwrap(successForms.first { $0.key == section }?.value, "\(section) has no result form")
+            XCTAssertEqual(Set(expect.keys), form, "\(where_): a \(section) read states exactly \(form)")
         }
         if let balances = expect["balances"] { XCTAssertTrue(balances is [Any], "\(where_).balances must be an array") }
         if let windows = expect["windows"] { XCTAssertTrue(windows is [Any], "\(where_).windows must be an array") }
