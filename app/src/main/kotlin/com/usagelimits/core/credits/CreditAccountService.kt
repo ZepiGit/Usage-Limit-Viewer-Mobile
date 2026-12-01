@@ -9,7 +9,7 @@ import com.usagelimits.core.model.CreditSnapshot
 import com.usagelimits.core.model.ProviderRegion
 import com.usagelimits.providers.credits.CreditError
 import com.usagelimits.providers.credits.CreditRegistry
-import com.usagelimits.providers.keyIdentity
+import com.usagelimits.providers.shortDigest
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -27,7 +27,8 @@ class CreditAccountService(
 
     /**
      * Proves the key against the provider, then stores it and the account. A rejected key leaves
-     * no account and no stored key. The same key pasted again updates the same account.
+     * no account and no stored key. The same key pasted again for the same region and team updates
+     * the same account; for another team it is another account.
      */
     suspend fun add(
         provider: CreditProviderId,
@@ -59,9 +60,18 @@ class CreditAccountService(
         }
         val balances = client.fetchBalances(secret, attributes)
 
-        val id = CreditAccount.idFor(provider, keyIdentity(secret).removePrefix("key-"))
-        val reference = CreditAccount.referenceFor(id)
-        val existed = repository.account(id) != null
+        val scope = if (provider.hasRegion) region else ProviderRegion.INTL
+        val computed = accountId(provider, secret, scope, attributes[CreditAccount.TEAM_ID_KEY])
+        // An account added before the region and the team counted is filed under the key alone.
+        // When its own region and team give this id it is this account: it keeps its id, so its
+        // stored key, widget selections and place in the list stay where they are. One that reads
+        // another team stays apart.
+        val existing = repository.account(computed)
+            ?: repository.account(CreditAccount.idFor(provider, shortDigest(secret)))
+                ?.takeIf { accountId(provider, secret, it.region, it.teamId) == computed }
+        val id = existing?.id ?: computed
+        val reference = existing?.credentialReference ?: CreditAccount.referenceFor(id)
+        val existed = existing != null
         val now = nowMs()
         val account = CreditAccount(
             id = id,
@@ -96,5 +106,15 @@ class CreditAccountService(
         val account = repository.account(id) ?: return
         credentials.delete(account.credentialReference)
         repository.remove(id)
+    }
+
+    companion object {
+        /**
+         * The id a credit account with this key, region and team is filed under; see
+         * [CreditAccount.idFor]. The Kit computes the same id
+         * (`shared/test-vectors/credit-account-identity.json`). An empty team id counts as none.
+         */
+        internal fun accountId(provider: CreditProviderId, key: String, region: ProviderRegion, teamId: String?): String =
+            CreditAccount.idFor(provider, shortDigest(key), region, teamId?.takeIf { it.isNotEmpty() }?.let(::shortDigest))
     }
 }

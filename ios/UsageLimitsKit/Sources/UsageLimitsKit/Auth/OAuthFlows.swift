@@ -691,7 +691,8 @@ extension OAuthFlows {
 /// ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.
 ///
 /// Scope: this exists for PKCE challenge derivation (RFC 7636 §4.2) and for
-/// constant-time comparison in `OAuthFlows`. It is internal on purpose — it
+/// constant-time comparison in `OAuthFlows`, and for credit account ids
+/// (`CreditAccount.shortDigest`). It is internal on purpose — it
 /// is not a general-purpose hashing service and carries no hardening for
 /// hashing secret key material.
 enum SHA256 {

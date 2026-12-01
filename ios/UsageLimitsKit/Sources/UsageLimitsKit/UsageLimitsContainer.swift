@@ -255,7 +255,9 @@ public actor UsageLimitsContainer {
     /// A stable, one-way identity for a pasted key.
     ///
     /// Not the key, and not reversible into it. It only has to be stable and unique so that the
-    /// same key re-entered lands on the same account.
+    /// same key re-entered lands on the same account. Credit accounts no longer use it for new
+    /// ids (`CreditAccount.accountID`); `addCreditAccount` still computes it to find a credit
+    /// account filed under it before.
     static func pastedKeyIdentity(_ key: String) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in key.utf8 {
@@ -411,7 +413,8 @@ public actor UsageLimitsContainer {
     ///
     /// Nothing is saved when the provider refuses the key, so a wrong key leaves no row and no
     /// keychain item. The key lives only in the keychain; the account file names it by
-    /// reference. Pasting the same key again updates the same account.
+    /// reference. Pasting the same key again for the same region and team updates the same
+    /// account; for another team it is another account.
     @discardableResult
     public func addCreditAccount(
         provider: CreditProviderID,
@@ -450,9 +453,21 @@ public actor UsageLimitsContainer {
         // Throws if the key is unusable, which is the point of doing it first.
         let balances = try await client.fetchBalances(key: trimmed, attributes: attributes)
 
-        let id = "credit-\(provider.rawValue)-\(Self.pastedKeyIdentity(trimmed))"
-        let reference = "credit:\(id)"
-        let existing = await creditRepository.accounts().first { $0.id == id }
+        let computed = CreditAccount.accountID(
+            provider: provider, key: trimmed, region: provider.hasRegion ? (region ?? .intl) : .intl,
+            teamID: attributes[CreditAccount.teamIDKey])
+        // An account added before the region and the team counted is filed under the key's FNV-1a
+        // digest alone. When its own region and team give this id it is this account: it keeps
+        // its id, so its keychain item, widget selections and place in the list stay where they
+        // are. One that reads another team stays apart.
+        let legacyID = "credit-\(provider.rawValue)-\(Self.pastedKeyIdentity(trimmed))"
+        let stored = await creditRepository.accounts()
+        let existing = stored.first { $0.id == computed } ?? stored.first {
+            $0.id == legacyID
+                && CreditAccount.accountID(provider: provider, key: trimmed, region: $0.region, teamID: $0.teamID) == computed
+        }
+        let id = existing?.id ?? computed
+        let reference = existing?.credentialReference ?? "credit:\(id)"
         try await credentials.save(
             OAuthCredentials(accessToken: trimmed, refreshToken: nil, idToken: nil, expiresAt: nil, providerData: [:]),
             reference: reference)

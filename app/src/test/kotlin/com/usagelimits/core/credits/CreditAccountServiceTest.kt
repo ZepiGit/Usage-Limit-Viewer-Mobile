@@ -1,6 +1,7 @@
 package com.usagelimits.core.credits
 
 import com.usagelimits.core.database.CreditRepository
+import com.usagelimits.core.model.CreditAccount
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderRegion
 import com.usagelimits.providers.credits.CreditError
@@ -105,6 +106,52 @@ class CreditAccountServiceTest {
         // A different key is a different account.
         val other = service(200 to body).add(CreditProviderId.MOONSHOT, "mk2")
         assertTrue(other.id != first.id)
+    }
+
+    @Test fun `one organisation key added for two teams is two accounts and both survive`() = runBlocking {
+        val body = """{"total":{"val":"-1000"}}"""
+        val a = service(200 to body).add(CreditProviderId.XAI, "mk-org", label = "Team A", teamId = "team-a")
+        val b = service(200 to body).add(CreditProviderId.XAI, "mk-org", label = "Team B", teamId = "team-b")
+
+        assertTrue(a.id != b.id)
+        assertEquals(mapOf("team-a" to "Team A", "team-b" to "Team B"), repository.accounts().associate { it.teamId to it.label })
+        assertEquals("mk-org", store.items[a.credentialReference]!!.accessToken)
+        assertEquals("mk-org", store.items[b.credentialReference]!!.accessToken)
+        assertNotNull(repository.snapshot(a.id))
+        assertNotNull(repository.snapshot(b.id))
+    }
+
+    @Test fun `the same key and team pasted again updates the one account`() = runBlocking {
+        val body = """{"total":{"val":"-1000"}}"""
+        val first = service(200 to body).add(CreditProviderId.XAI, "mk-org", teamId = "team-a")
+        val second = service(200 to body).add(CreditProviderId.XAI, "mk-org", label = "Renamed", teamId = " team-a ")
+
+        assertEquals(first.id, second.id)
+        assertEquals(listOf("Renamed"), repository.accounts().map { it.label })
+    }
+
+    @Test fun `an account filed under the key alone before teams counted is still found`() = runBlocking {
+        // The id every Android credit account had before: credit-<provider>-<first 8 bytes of
+        // SHA-256("mk-org") in hex>, worked out with sha256sum.
+        val legacy = "credit-xai-7679b174f7780b84"
+        repository.upsert(
+            CreditAccount(
+                legacy, CreditProviderId.XAI, "Team A", "credit:$legacy",
+                mapOf(CreditAccount.TEAM_ID_KEY to "team-a"), createdAt = 1L,
+            ),
+        )
+        store.save("credit:$legacy", OAuthCredentials("mk-org", null, null, null))
+        val body = """{"total":{"val":"-1000"}}"""
+
+        val again = service(200 to body).add(CreditProviderId.XAI, "mk-org", label = "Renamed", teamId = "team-a")
+        assertEquals(legacy, again.id)
+        assertEquals(1L, again.createdAt)
+        assertEquals("Renamed", again.label)
+
+        val other = service(200 to body).add(CreditProviderId.XAI, "mk-org", teamId = "team-b")
+        assertTrue(other.id != legacy)
+        assertEquals(mapOf(legacy to "team-a", other.id to "team-b"), repository.accounts().associate { it.id to it.teamId })
+        assertEquals(setOf("credit:$legacy", other.credentialReference), store.items.keys)
     }
 
     @Test fun `an xai team id is resolved at add time and stored`() = runBlocking {
