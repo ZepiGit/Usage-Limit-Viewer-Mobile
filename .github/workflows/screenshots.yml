@@ -44,7 +44,7 @@ jobs:
           printf 'Real iOS Simulator screenshots of Usage Limits.\nSynthetic in-memory demo accounts only; no credentials or provider requests.\nSource commit: %s\nFixture clock: 2026-09-12 09:41 UTC.\n' "$GITHUB_SHA" \
             > "$GITHUB_WORKSPACE/ios-marketing-screenshots/CAPTURE.txt"
 
-          printf 'Hooray capture: synthetic temporary account register, real dated writer and scene claim; Reduce Motion still, held with -hooray-capture-hold until the screenshot is taken; the four-second duration is unchanged. No keychain or App Group access.\n' \
+          printf 'Hooray capture: synthetic temporary account register, real dated writer and scene claim; Reduce Motion still, held with -hooray-capture-hold until both the normal four seconds have passed and the test has tapped its release control after the screenshot; the four-second duration is unchanged. No keychain or App Group access.\n' \
             >> "$GITHUB_WORKSPACE/ios-marketing-screenshots/CAPTURE.txt"
 
           for form in iphone ipad; do

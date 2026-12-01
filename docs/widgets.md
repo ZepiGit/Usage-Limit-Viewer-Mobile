@@ -35,7 +35,7 @@ Account cards with a bar and reset time per limit.
 
 ### Usage Summary
 
-One leading account with its limits and next reset (Android). It is one cell tall and resizes only sideways, so 4×1 is the board's only placeable size; the 4×2 and 2×2 frames are renders at those widths, not sizes a launcher offers.
+One leading account with its limits and next reset (Android). It is one row tall and resizes only sideways. Android 12 and later place it at 4×1 where the launcher supports target sizes; otherwise the launcher sizes it from a 180 dp minimum width, so its width in cells depends on the grid. The two-row frames are renders, not heights a launcher offers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/widgets/usage-summary-dark.png">

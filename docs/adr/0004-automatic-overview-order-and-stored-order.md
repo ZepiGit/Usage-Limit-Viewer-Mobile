@@ -49,7 +49,8 @@ Custom orders for the same inputs, worked out by hand from the rule above.
 - Compare IDs with each platform's default string ordering. Rejected: Kotlin compares UTF-16 code
   units and Swift compares canonical equivalence, so the two would disagree on IDs outside the
   ASCII range. Android IDs are ASCII UUIDs; iOS IDs are the provider name and the provider's
-  account ID, which can be an email address. The vectors hold both cases.
+  account ID, which can be an email address, or for a pasted key without one a digest of the
+  key. The vectors hold both cases.
 
 ## Consequences
 
