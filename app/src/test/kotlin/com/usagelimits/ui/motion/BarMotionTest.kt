@@ -19,7 +19,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.UsageSegment
+import com.usagelimits.core.model.UsageWindow
+import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.settings.AppTheme
+import com.usagelimits.ui.components.SegmentedUsageBar
 import com.usagelimits.ui.components.UsageBar
 import com.usagelimits.ui.theme.LocalMotionEnabled
 import com.usagelimits.ui.theme.UsageColors
@@ -127,6 +131,42 @@ class BarMotionTest {
 
     @Test
     fun `with motion off the fill is anchored to the start edge in both layout directions`() = assertAnchoredToTheStart(motion = false)
+
+    @Test
+    fun `the first segment is anchored to the start edge in both layout directions`() {
+        val window = UsageWindow(
+            id = "credits",
+            label = "Monthly credits",
+            category = WindowCategory.MONTHLY,
+            usedPercent = 50.0,
+            periodSeconds = 2_592_000,
+            resetAt = null,
+            exhausted = false,
+            segments = listOf(UsageSegment("First", 25.0), UsageSegment("Second", 25.0)),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            UsageLimitsTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Box(Modifier.background(UsageColors.Ground).padding(24.dp)) {
+                        SegmentedUsageBar(window, Modifier.fillMaxWidth().testTag("bar"))
+                    }
+                }
+            }
+        }
+
+        FrameRecorder(compose).use { recorder ->
+            for (layout in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+                compose.change { direction = layout }
+                compose.mainClock.advanceTimeBy(1_000)
+                val first = span(recorder.frame())
+                val startGap = if (layout == LayoutDirection.Ltr) first.fromLeft else first.fromRight
+                val farGap = if (layout == LayoutDirection.Ltr) first.fromRight else first.fromLeft
+                assertTrue("$layout: the first segment touches the start edge: $first", startGap <= 1)
+                assertTrue("$layout: the first segment is only its reported quarter of the bar: $first", farGap > 20)
+            }
+        }
+    }
 
     @Test
     fun `the fill grows frame by frame without the bar being measured again`() {
