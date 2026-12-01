@@ -148,6 +148,14 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
+            <!--
+              One receiver takes the zone change for every widget: its repaint covers them all
+              (UsageWidgetReceiver.onReceive). The broadcast is exempt from the implicit-broadcast
+              limits, so this receiver gets it while the app is not running.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_compact_info" />
