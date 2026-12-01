@@ -357,20 +357,38 @@ final class DeviceLoginTests: XCTestCase {
         }
     }
 
+    func testADatedRetryAfterIsMeasuredFromTheServersClockNotThePhones() async throws {
+        // The phone's clock runs a minute fast: it reads 15:33:20 while the server sends its
+        // reply at 15:32:20 and asks for 30 seconds. Measured against the phone the hint has
+        // already passed, and the poll would hit the throttled endpoint again after 5 seconds.
+        let headers = ["Date": "Thu, 04 Sep 2025 15:32:20 GMT", "Retry-After": "Thu, 04 Sep 2025 15:32:50 GMT"]
+        for provider in [ProviderID.xai, .kimi, .meta] {
+            let (http, _) = client(Self.approvedAfterThrottle, headers: headers)
+            let waits = PollWaits()
+            _ = try await pollingLogin(provider, http, clock: MovableClock(now), waits: waits)
+                .complete(pollingChallenge(expiresIn: 60))
+            let delays = await waits.values
+            XCTAssertEqual(delays, [30, 5], "\(provider): the server's 30 seconds, then the unchanged interval")
+        }
+    }
+
     func testAPollThatKeepsDrawingHTTP429EndsWhenTheCodeExpires() async throws {
         for provider in [ProviderID.xai, .kimi, .meta] {
             let (http, transport) = client([(429, "")])
+            let clock = MovableClock(now)
             let waits = PollWaits()
             do {
-                _ = try await pollingLogin(provider, http, clock: MovableClock(now), waits: waits)
+                _ = try await pollingLogin(provider, http, clock: clock, waits: waits)
                     .complete(pollingChallenge(expiresIn: 60))
                 XCTFail("\(provider) resolved a code that only ever drew 429")
             } catch let error as DeviceLoginError {
                 XCTAssertEqual(error, .expired)
             }
-            // Polls at 0, 10, 25 and 45 seconds; the wait that reaches 70 passes the expiry.
+            // Polls at 0, 10, 25 and 45 seconds. The last wait would be 25 seconds but stops at
+            // the code's expiry, so the sheet reports the expired code at 60 seconds, not 70.
             let delays = await waits.values
-            XCTAssertEqual(delays, [10, 15, 20, 25], "\(provider)")
+            XCTAssertEqual(delays, [10, 15, 20, 15], "\(provider)")
+            XCTAssertEqual(clock.now, now.addingTimeInterval(60), "\(provider)")
             let sent = await transport.requests
             XCTAssertEqual(sent.count, 4)
         }

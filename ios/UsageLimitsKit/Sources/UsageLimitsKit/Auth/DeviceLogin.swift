@@ -829,18 +829,22 @@ enum DeviceTokenPoll {
 
     /// How long to wait after a 429, given what is left of the device code's lifetime.
     ///
-    /// A Retry-After is honoured, never below the poll interval and never past the code's
-    /// expiry: an hour-long hint must not keep the sign-in screen waiting on a code that dies in
-    /// minutes. Without one, the interval grows by the five seconds `slow_down` adds, for every
-    /// later poll too (RFC 8628 §3.5). Android's `throttledWait` follows the same rule;
-    /// `shared/test-vectors/device-poll-throttle.json` holds both to it.
+    /// A Retry-After is honoured, never below the poll interval. Without one, the interval grows
+    /// by the five seconds `slow_down` adds, for every later poll too (RFC 8628 §3.5). Either way
+    /// the wait stops at the code's expiry, and is zero once none is left, so the loop ends as
+    /// expired instead of showing a waiting sheet for a code that is already unusable. Android's
+    /// `throttledWait` follows the same rule; `shared/test-vectors/device-poll-throttle.json`
+    /// holds both to it.
     static func throttledWait(
         retryAfter: TimeInterval?, interval: inout TimeInterval, remaining: TimeInterval
     ) -> TimeInterval {
-        guard let retryAfter else {
+        let wanted: TimeInterval
+        if let retryAfter {
+            wanted = max(interval, retryAfter)
+        } else {
             interval += 5
-            return interval
+            wanted = interval
         }
-        return max(interval, min(retryAfter, remaining))
+        return min(wanted, max(remaining, 0))
     }
 }

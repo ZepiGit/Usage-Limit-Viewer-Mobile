@@ -137,9 +137,10 @@ class DevicePollProtocolTest {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun `a device poll that keeps drawing HTTP 429 ends when the code expires`() = runTest {
         for (poll in Poll.entries) {
-            // Without a hint: polls at 0, 10, 25 and 45 s, and the wait that reaches 70 s passes
-            // the expiry at 60 s. An hour-long Retry-After waits only the minute the code has left.
-            for ((retryAfter, polls, ended) in listOf(Triple(null, 4, 70_000L), Triple("3600", 1, 60_000L))) {
+            // Without a hint: polls at 0, 10, 25 and 45 s; the last wait would be 25 s but stops at
+            // the expiry, so the code is reported expired at 60 s, not 70. An hour-long
+            // Retry-After waits only the minute the code has left.
+            for ((retryAfter, polls, ended) in listOf(Triple(null, 4, 60_000L), Triple("3600", 1, 60_000L))) {
                 val script = Scripted(listOf(Reply(429, "", retryAfter)))
                 val start = testScheduler.currentTime
                 val provider = throttledProvider(poll, script.http) { testScheduler.currentTime - start }

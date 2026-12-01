@@ -8,18 +8,17 @@ internal data class ThrottledWait(val intervalMs: Long, val waitMs: Long)
  * lifetime.
  *
  * RFC 8628 has no status for a 429; it asks what `slow_down` asks, so the code stays valid and
- * the poll goes on. A Retry-After is honoured, never below the poll interval and never past the
- * code's expiry: an hour-long hint must not keep the sign-in screen waiting on a code that dies
- * in minutes. Without one, the interval grows by the five seconds `slow_down` adds, for every
- * later poll too (RFC 8628 §3.5). The Kit's `DeviceTokenPoll.throttledWait` follows the same
- * rule; `shared/test-vectors/device-poll-throttle.json` holds both to it.
+ * the poll goes on. A Retry-After is honoured, never below the poll interval. Without one, the
+ * interval grows by the five seconds `slow_down` adds, for every later poll too (RFC 8628 §3.5).
+ * Either way the wait stops at the code's expiry, and is zero once none is left, so the loop ends
+ * as expired instead of showing a waiting sheet for a code that is already unusable. The Kit's
+ * `DeviceTokenPoll.throttledWait` follows the same rule;
+ * `shared/test-vectors/device-poll-throttle.json` holds both to it.
  */
 internal fun throttledWait(retryAfterMs: Long?, intervalMs: Long, remainingMs: Long): ThrottledWait {
-    if (retryAfterMs == null) {
-        val grown = Math.addExact(intervalMs, THROTTLE_STEP_MS)
-        return ThrottledWait(intervalMs = grown, waitMs = grown)
-    }
-    return ThrottledWait(intervalMs = intervalMs, waitMs = maxOf(intervalMs, minOf(retryAfterMs, remainingMs)))
+    val nextIntervalMs = if (retryAfterMs == null) Math.addExact(intervalMs, THROTTLE_STEP_MS) else intervalMs
+    val wantedMs = if (retryAfterMs == null) nextIntervalMs else maxOf(intervalMs, retryAfterMs)
+    return ThrottledWait(intervalMs = nextIntervalMs, waitMs = minOf(wantedMs, maxOf(remainingMs, 0L)))
 }
 
 private const val THROTTLE_STEP_MS = 5_000L
