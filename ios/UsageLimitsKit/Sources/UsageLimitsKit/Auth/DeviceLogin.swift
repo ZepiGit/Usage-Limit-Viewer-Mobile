@@ -104,6 +104,14 @@ enum DeviceLoginTiming {
     /// Used when a provider states no expiry of its own.
     static let defaultLifetime: TimeInterval = 15 * 60
 
+    /// The wait before the next poll: `interval`, cut to what is left of the code's lifetime and
+    /// zero once none is. Every wait of every device poll goes through here (pending,
+    /// `slow_down`, a transient failure, a 429), so the sign-in ends as expired at the code's
+    /// expiry instead of one interval later. Android's `pollWaitMs` is the same rule.
+    static func pollWait(_ interval: TimeInterval, remaining: TimeInterval) -> TimeInterval {
+        min(interval, max(remaining, 0))
+    }
+
     /// Sleeps for a provider-supplied interval without trusting it.
     ///
     /// `UInt64(seconds * 1_000_000_000)` TRAPS once the product leaves UInt64's range, and an
@@ -136,6 +144,9 @@ public struct CodexDeviceLogin: DeviceLoginProvider {
 
     private let httpClient: UsageHTTPClient
     private let now: @Sendable () -> Date
+    var waitForPoll: @Sendable (TimeInterval) async throws -> Void = {
+        try await DeviceLoginTiming.sleep(seconds: $0)
+    }
 
     public init(httpClient: UsageHTTPClient, now: @Sendable @escaping () -> Date = { Date() }) {
         self.httpClient = httpClient
@@ -215,7 +226,9 @@ public struct CodexDeviceLogin: DeviceLoginProvider {
                 return try await exchange(code: code, verifier: verifier)
             }
 
-            try await DeviceLoginTiming.sleep(seconds: challenge.pollInterval)
+            // Stops at the code's expiry, so the loop then ends as expired at the expiry.
+            try await waitForPoll(DeviceLoginTiming.pollWait(
+                challenge.pollInterval, remaining: challenge.expiresAt.timeIntervalSince(now())))
         }
         throw DeviceLoginError.expired
     }
@@ -397,7 +410,8 @@ public struct XaiDeviceLogin: DeviceLoginProvider {
                 }
             }
 
-            try await waitForPoll(interval)
+            try await waitForPoll(DeviceLoginTiming.pollWait(
+                interval, remaining: challenge.expiresAt.timeIntervalSince(now())))
         }
         throw DeviceLoginError.expired
     }
@@ -571,7 +585,8 @@ public struct KimiDeviceLogin: DeviceLoginProvider {
                 }
             }
 
-            try await waitForPoll(interval)
+            try await waitForPoll(DeviceLoginTiming.pollWait(
+                interval, remaining: challenge.expiresAt.timeIntervalSince(now())))
         }
         throw DeviceLoginError.expired
     }
@@ -711,7 +726,8 @@ public struct MetaDeviceLogin: DeviceLoginProvider {
                     throw DeviceLoginError.declined("the device grant was refused")
                 }
             }
-            try await waitForPoll(interval)
+            try await waitForPoll(DeviceLoginTiming.pollWait(
+                interval, remaining: challenge.expiresAt.timeIntervalSince(now())))
         }
         throw DeviceLoginError.expired
     }
@@ -845,6 +861,6 @@ enum DeviceTokenPoll {
             interval += 5
             wanted = interval
         }
-        return min(wanted, max(remaining, 0))
+        return DeviceLoginTiming.pollWait(wanted, remaining: remaining)
     }
 }

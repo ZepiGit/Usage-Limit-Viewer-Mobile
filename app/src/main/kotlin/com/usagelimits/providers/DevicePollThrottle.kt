@@ -18,7 +18,15 @@ internal data class ThrottledWait(val intervalMs: Long, val waitMs: Long)
 internal fun throttledWait(retryAfterMs: Long?, intervalMs: Long, remainingMs: Long): ThrottledWait {
     val nextIntervalMs = if (retryAfterMs == null) Math.addExact(intervalMs, THROTTLE_STEP_MS) else intervalMs
     val wantedMs = if (retryAfterMs == null) nextIntervalMs else maxOf(intervalMs, retryAfterMs)
-    return ThrottledWait(intervalMs = nextIntervalMs, waitMs = minOf(wantedMs, maxOf(remainingMs, 0L)))
+    return ThrottledWait(intervalMs = nextIntervalMs, waitMs = pollWaitMs(wantedMs, remainingMs))
 }
+
+/**
+ * The wait before the next device poll: [intervalMs], cut to the [remainingMs] left of the
+ * code's lifetime and zero once none is left. Every wait of every device poll goes through here
+ * (pending, slow_down, a transient failure, a 429), so the sign-in ends as expired at the
+ * code's expiry instead of one interval later.
+ */
+internal fun pollWaitMs(intervalMs: Long, remainingMs: Long): Long = minOf(intervalMs, maxOf(remainingMs, 0L))
 
 private const val THROTTLE_STEP_MS = 5_000L

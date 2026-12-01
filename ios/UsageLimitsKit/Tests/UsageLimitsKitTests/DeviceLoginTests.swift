@@ -271,8 +271,9 @@ final class DeviceLoginTests: XCTestCase {
 
     // MARK: - HTTP 429 while polling
 
-    /// One of the three RFC 8628 logins. Its waits are recorded and move `clock` instead of
-    /// sleeping, so a device code can expire without any wall time passing.
+    /// One of the device logins: the three RFC 8628 ones, or Codex's own. Its waits are recorded
+    /// and move `clock` instead of sleeping, so a device code can expire without any wall time
+    /// passing.
     private func pollingLogin(
         _ provider: ProviderID, _ http: UsageHTTPClient, clock: MovableClock, waits: PollWaits
     ) -> any DeviceLoginProvider {
@@ -290,6 +291,10 @@ final class DeviceLoginTests: XCTestCase {
             var login = MetaDeviceLogin(httpClient: http, now: now)
             login.waitForPoll = wait
             return login
+        case .codex:
+            var login = CodexDeviceLogin(httpClient: http, now: now)
+            login.waitForPoll = wait
+            return login
         default:
             var login = XaiDeviceLogin(httpClient: http, now: now)
             login.waitForPoll = wait
@@ -301,7 +306,9 @@ final class DeviceLoginTests: XCTestCase {
         DeviceLoginChallenge(
             userCode: "SYNTHETIC", verificationURI: "https://example.invalid",
             expiresAt: now.addingTimeInterval(lifetime), pollInterval: 5,
-            continuation: ["device_code": "synthetic-device", "token_endpoint": "https://auth.x.ai/token"])
+            // Codex reads the last two; the RFC 8628 logins read the first two.
+            continuation: ["device_code": "synthetic-device", "token_endpoint": "https://auth.x.ai/token",
+                           "device_auth_id": "synthetic-device-auth", "user_code": "SYNTHETIC"])
     }
 
     private static let approvedAfterThrottle: [(status: Int, body: String)] = [
@@ -391,6 +398,40 @@ final class DeviceLoginTests: XCTestCase {
             XCTAssertEqual(clock.now, now.addingTimeInterval(60), "\(provider)")
             let sent = await transport.requests
             XCTAssertEqual(sent.count, 4)
+        }
+    }
+
+    func testNoWaitOfADevicePollRunsPastTheCodesExpiry() async throws {
+        // A 58-second code polled every 5 seconds is polled at 0, 5, … 55 seconds, and the last
+        // wait stops at 58 instead of running to 60: the sheet reports the expired code then.
+        // slow_down polls at 0, 10, 25 and 45 seconds, and its last wait of 25 stops at 13.
+        let pending: (status: Int, body: String) = (400, #"{"error":"authorization_pending"}"#)
+        let slowDown: (status: Int, body: String) = (400, #"{"error":"slow_down"}"#)
+        let unavailable: (status: Int, body: String) = (503, "")
+        let notYet: (status: Int, body: String) = (403, "not yet")
+        let steady: [TimeInterval] = Array(repeating: 5, count: 11) + [3]
+        let growing: [TimeInterval] = [10, 15, 20, 13]
+        let cases: [(provider: ProviderID, reply: (status: Int, body: String), waits: [TimeInterval])] = [
+            (.xai, pending, steady), (.kimi, pending, steady), (.meta, pending, steady), (.codex, notYet, steady),
+            (.xai, slowDown, growing), (.kimi, slowDown, growing), (.meta, slowDown, growing),
+            (.xai, unavailable, steady), (.kimi, unavailable, steady), (.meta, unavailable, steady),
+            (.codex, unavailable, steady),
+        ]
+        for (provider, reply, expected) in cases {
+            let label = "\(provider) \(reply.status) \(reply.body)"
+            let (http, _) = client([reply])
+            let clock = MovableClock(now)
+            let waits = PollWaits()
+            do {
+                _ = try await pollingLogin(provider, http, clock: clock, waits: waits)
+                    .complete(pollingChallenge(expiresIn: 58))
+                XCTFail("\(label) resolved a code nobody approved")
+            } catch let error as DeviceLoginError {
+                XCTAssertEqual(error, .expired, label)
+            }
+            let delays = await waits.values
+            XCTAssertEqual(delays, expected, label)
+            XCTAssertEqual(clock.now, now.addingTimeInterval(58), label)
         }
     }
 

@@ -22,6 +22,7 @@ import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import com.usagelimits.providers.pollWaitMs
 import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -249,17 +250,18 @@ class CodexProvider(
                 )
                 return JsonSupport.parseObject(response.body)
             } catch (e: ProviderException.Forbidden) {
-                delay(intervalMs)
+                // Every wait here stops at the code's expiry, so the loop ends as expired then.
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.Unexpected) {
                 // 404 while the code is unclaimed also means "keep waiting".
                 if (e.message?.contains("404") != true) throw e
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.Offline) {
                 // One poll that did not get through is not a failed login. The user is in the
                 // browser and the phone may be mid-handover; the deadline above bounds this.
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.ServerError) {
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
             } catch (e: ProviderException.RateLimited) {
                 // A 429 means slow down, not a failed sign-in: the code is still valid.
                 val throttled = throttledWait(e.retryAfterMs, intervalMs, challenge.expiresAt - nowMs())

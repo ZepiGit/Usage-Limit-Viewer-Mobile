@@ -16,6 +16,7 @@ import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.keyIdentity
+import com.usagelimits.providers.pollWaitMs
 import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
@@ -152,20 +153,21 @@ class KimiProvider(
                 continue
             }
 
+            // No wait runs past the code's expiry: the loop then ends as expired at the expiry.
             if (payload == null) {
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
             }
 
             when (val error = JsonSupport.string(payload, "error")) {
                 null -> return toCredentials(payload, region)
 
-                ERROR_AUTHORIZATION_PENDING -> delay(intervalMs)
+                ERROR_AUTHORIZATION_PENDING -> delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
 
                 ERROR_SLOW_DOWN -> {
                     // RFC 8628 §3.5: the increase is permanent for the rest of the poll.
                     intervalMs = Math.addExact(intervalMs, SLOW_DOWN_STEP_MS)
-                    delay(intervalMs)
+                    delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
                 ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->

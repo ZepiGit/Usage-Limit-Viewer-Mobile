@@ -12,6 +12,7 @@ import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import com.usagelimits.providers.pollWaitMs
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -205,14 +206,15 @@ class MetaProvider(
                     }
                 }
             } catch (_: ProviderException.Offline) {
-                delay(intervalMs)
+                // No wait runs past the code's expiry: the loop then ends as expired at the expiry.
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
             } catch (_: ProviderException.ServerError) {
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
             } catch (_: ProviderException.RateLimited) {
                 intervalMs = increasePollInterval(intervalMs)
-                delay(intervalMs)
+                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
             }
 
@@ -225,11 +227,11 @@ class MetaProvider(
                         )
                 }
 
-                ERROR_AUTHORIZATION_PENDING -> delay(intervalMs)
+                ERROR_AUTHORIZATION_PENDING -> delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
 
                 ERROR_SLOW_DOWN -> {
                     intervalMs = increasePollInterval(intervalMs)
-                    delay(intervalMs)
+                    delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
                 ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->

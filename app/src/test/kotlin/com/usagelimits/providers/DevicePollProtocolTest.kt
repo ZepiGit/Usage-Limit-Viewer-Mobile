@@ -4,6 +4,7 @@ import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.providers.codex.CodexProvider
 import com.usagelimits.providers.kimi.KimiProvider
+import com.usagelimits.providers.meta.MetaProvider
 import com.usagelimits.providers.xai.XaiProvider
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -154,6 +155,49 @@ class DevicePollProtocolTest {
                 assertEquals("$poll / $retryAfter", ended, testScheduler.currentTime - start)
                 assertEquals(polls, script.requests)
             }
+        }
+    }
+
+    /** Every Android device poll, Meta included, with the challenge code it reads. */
+    private fun expiringProvider(name: String, http: HttpClient, nowMs: () -> Long): Pair<UsageProvider, String> =
+        when (name) {
+            "kimi" -> KimiProvider(http, nowMs = nowMs, version = "test") to "TEST|synthetic-device"
+            "xai" -> XaiProvider(http, nowMs = nowMs) to "TEST|synthetic-device|https://auth.x.ai/token"
+            "meta" -> MetaProvider(http, nowMs = nowMs) to "TEST|synthetic-device"
+            else -> CodexProvider(http, nowMs = nowMs) to "TEST|synthetic-device-auth"
+        }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `no wait of a device poll runs past the code's expiry`() = runTest {
+        // A 58-second code polled every 5 s is polled at 0, 5, … 55 s, and the last wait stops at
+        // 58 s instead of running to 60: the user is told the code expired at its expiry.
+        // slow_down polls at 0, 10, 25 and 45 s, and its last wait of 25 s stops at 13.
+        val pending = Reply(400, """{"error":"authorization_pending"}""")
+        val slowDown = Reply(400, """{"error":"slow_down"}""")
+        val unavailable = Reply(503, "")
+        val notYet = Reply(403, "not yet")
+        val cases = listOf(
+            Triple("kimi", pending, 12), Triple("xai", pending, 12), Triple("meta", pending, 12),
+            Triple("codex", notYet, 12),
+            Triple("kimi", slowDown, 4), Triple("xai", slowDown, 4), Triple("meta", slowDown, 4),
+            Triple("kimi", unavailable, 12), Triple("xai", unavailable, 12), Triple("meta", unavailable, 12),
+            Triple("codex", unavailable, 12),
+        )
+        for ((name, reply, polls) in cases) {
+            val label = "$name / ${reply.code} ${reply.body}"
+            val script = Scripted(listOf(reply))
+            val start = testScheduler.currentTime
+            val (provider, userCode) = expiringProvider(name, script.http) { testScheduler.currentTime - start }
+            val challenge = LoginChallenge.DeviceCode(
+                userCode = userCode, verificationUri = "https://example.invalid", verificationUriComplete = null,
+                expiresAt = 58_000, pollIntervalMs = 5_000,
+            )
+
+            val result = runCatching { provider.completeLogin(challenge) }
+
+            assertTrue("$label: ${result.exceptionOrNull()}", result.exceptionOrNull() is ProviderException.LoginCancelled)
+            assertEquals(label, 58_000L, testScheduler.currentTime - start)
+            assertEquals(label, polls, script.requests)
         }
     }
 }
