@@ -11,6 +11,7 @@ import com.usagelimits.providers.credits.OllamaCreditClient
 import com.usagelimits.providers.credits.OpenRouterCreditParser
 import com.usagelimits.providers.credits.TokenRouterCreditClient
 import com.usagelimits.providers.credits.VercelCreditClient
+import com.usagelimits.providers.devin.DevinProvider
 import com.usagelimits.providers.minimax.MiniMaxProvider
 import com.usagelimits.providers.ollama.OllamaProvider
 import com.usagelimits.providers.scriptedHttp
@@ -43,6 +44,7 @@ class ProviderPayloadMappingVectorsTest {
 
     private val sections = listOf(
         "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
+        "devin",
     )
 
     private val file = SharedVectors.file("provider-payload-mapping.json")
@@ -83,7 +85,7 @@ class ProviderPayloadMappingVectorsTest {
     }
 
     @Test
-    fun `the file holds the description and exactly the six sections`() {
+    fun `the file holds the description and exactly the listed sections`() {
         val root = root()
         assertEquals(setOf("description") + sections, root.keys)
         assertTrue(string("description", root["description"]).isNotBlank())
@@ -432,6 +434,70 @@ class ProviderPayloadMappingVectorsTest {
         }
     }
 
+    /**
+     * Devin's `GetUserStatus`: `userStatus.planStatus` states what remains of the daily and weekly
+     * quota, so a window's used share is 100 minus the remainder. A status that states neither
+     * window is a failed read, never an empty one: an empty success would replace the account's
+     * previous windows with nothing, while a failure keeps them.
+     */
+    @Test
+    fun `devin reads the remaining daily and weekly quota and refuses a status with no window`() {
+        for ((index, case) in cases("devin").withIndex()) {
+            val where = "devin[$index]"
+            val status = (case["status"] as JsonPrimitive).content.toInt()
+            val http = scriptedHttp(status to (case["body"] as JsonObject).toString())
+            val expect = case["expect"] as JsonObject
+            val read = runCatching {
+                runBlocking { DevinProvider(http).fetchUsage(devinAccount(), devinCredentials).windows }
+            }
+
+            if (expect.containsKey("error")) {
+                assertEquals(
+                    "$where: ${read.exceptionOrNull()}",
+                    string("$where.expect.error", expect["error"]),
+                    usageErrorKind(read.exceptionOrNull()),
+                )
+                continue
+            }
+            val windows = read.getOrElse { throw AssertionError("$where: the windows did not read: $it") }
+            val expectedWindows = expect["windows"] as JsonArray
+            assertEquals("$where: window count", expectedWindows.size, windows.size)
+            for ((row, element) in expectedWindows.withIndex()) {
+                val at = "$where.expect.windows[$row]"
+                val expected = element as JsonObject
+                val window = windows[row]
+                assertEquals("$at: id", string("$at.id", expected["id"]), window.id)
+                val used = expected["usedPercent"]?.takeUnless { it is JsonNull }
+                    ?.let { (it as JsonPrimitive).content.toDouble() }
+                val actual = window.usedPercent
+                if (used == null) {
+                    assertNull("$at: an unreadable share stays unknown", actual)
+                } else {
+                    assertTrue("$at: expected $used but was null", actual != null)
+                    assertEquals("$at: usedPercent", used, actual!!, 1e-9)
+                }
+                val reset = expected["resetAt"]?.takeUnless { it is JsonNull }
+                    ?.let { Instant.parse(string("$at.resetAt", it)).toEpochMilli() }
+                assertEquals("$at: resetAt", reset, window.resetAt)
+            }
+        }
+    }
+
+    /** The account's session token; the fixtures are synthetic and nothing leaves the process. */
+    private val devinCredentials = OAuthCredentials("devin-test", null, null, null)
+
+    private fun devinAccount() = ProviderAccount(
+        localId = "devin-test",
+        provider = ProviderId.DEVIN,
+        externalAccountId = "devin-test",
+        email = null,
+        displayName = null,
+        plan = null,
+        credentialReference = "devin-test",
+        createdAt = 0L,
+        lastSuccessfulSync = null,
+    )
+
     /** The usage account's key; the fixtures are synthetic and nothing leaves the process. */
     private val minimaxCredentials = OAuthCredentials(
         "mm-test",
@@ -468,14 +534,22 @@ class ProviderPayloadMappingVectorsTest {
         lastSuccessfulSync = null,
     )
 
-    /** A usage read that fails is unknown unless the endpoint named the key as rejected. */
+    /**
+     * A usage read that fails is unknown unless the endpoint named the key as rejected. A read
+     * that did not throw names no kind, so an error case fails when the provider stops refusing.
+     */
     private fun usageErrorKind(error: Throwable?): String = when (error) {
+        null -> NO_ERROR
         is ProviderException.Unauthorized -> "invalidKey"
         is ProviderException.Forbidden -> "forbidden"
         else -> "unknown"
     }
 
-    private fun creditErrorKind(error: Throwable?): String = (error as? CreditError)?.let(::errorKind) ?: "unknown"
+    private fun creditErrorKind(error: Throwable?): String = when (error) {
+        null -> NO_ERROR
+        is CreditError -> errorKind(error)
+        else -> "unknown"
+    }
 
     private fun decimalTextOrNull(where: String, element: JsonElement?): BigDecimal? =
         element?.takeUnless { it is JsonNull }?.let { BigDecimal(string(where, it)) }
@@ -515,5 +589,8 @@ class ProviderPayloadMappingVectorsTest {
 
     private companion object {
         val DECIMAL = Regex("-?\\d+(?:\\.\\d+)?")
+
+        /** What a read that did not throw reports; never one of the kinds a vector may expect. */
+        const val NO_ERROR = "no error"
     }
 }

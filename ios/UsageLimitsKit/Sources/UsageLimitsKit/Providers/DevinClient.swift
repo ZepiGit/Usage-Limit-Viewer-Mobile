@@ -18,8 +18,15 @@ public struct DevinClient: SyncProvider, Sendable {
         attributes: [String: String]
     ) async throws -> UsageResult {
         let status = try await fetchStatus(credentials: credentials, attributes: attributes)
+        let windows = DevinUsageParser.windows(from: status)
+        // A status that states neither quota window is a failed read, not a reading of nothing:
+        // a success would replace the account's previous windows with none, while a failure
+        // keeps them. Android refuses the same read.
+        guard !windows.isEmpty else {
+            throw ProviderError.malformedPayload("devin status had no quota windows")
+        }
         return UsageResult(
-            windows: DevinUsageParser.windows(from: status),
+            windows: windows,
             plan: status.plan,
             accountIdentity: status.userID ?? status.email)
     }

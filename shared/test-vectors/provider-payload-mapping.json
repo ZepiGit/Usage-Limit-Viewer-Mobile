@@ -496,5 +496,47 @@
         ]
       }
     }
+  ],
+  "devin": [
+    {
+      "name": "the documented userStatus.planStatus reports what remains, so 54 and 77 left are 46 and 23 used",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "planStatus": {
+            "planInfo": {"planName": "Pro"},
+            "dailyQuotaRemainingPercent": 54,
+            "weeklyQuotaRemainingPercent": 77,
+            "dailyQuotaResetAtUnix": "1789372800",
+            "weeklyQuotaResetAtUnix": 1789891200
+          }
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "devin-daily", "usedPercent": 46, "resetAt": "2026-09-14T08:00:00Z"},
+          {"id": "devin-weekly", "usedPercent": 23, "resetAt": "2026-09-20T08:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a planStatus with neither percentage nor reset stamp is a failed read that keeps the previous readings, not an empty one",
+      "status": 200,
+      "body": {
+        "userStatus": {
+          "email": "devin@example.test",
+          "planStatus": {
+            "planInfo": {"planName": "Pro"}
+          }
+        }
+      },
+      "expect": {"error": "unknown"}
+    },
+    {
+      "name": "an empty status object states no window either and fails the same way",
+      "status": 200,
+      "body": {},
+      "expect": {"error": "unknown"}
+    }
   ]
 }

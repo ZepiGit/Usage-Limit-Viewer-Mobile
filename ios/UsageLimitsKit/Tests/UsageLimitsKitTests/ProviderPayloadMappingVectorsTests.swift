@@ -18,6 +18,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
     private let sections = [
         "openrouterKeyWindow", "vercelAiGateway", "deepinfra", "tokenrouter", "ollama", "minimax",
+        "devin",
     ]
 
     private static let file = SharedVectors.file("provider-payload-mapping.json")
@@ -60,7 +61,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    func testTheFileHoldsTheDescriptionAndExactlyTheSixSections() throws {
+    func testTheFileHoldsTheDescriptionAndExactlyTheListedSections() throws {
         let root = try root()
         XCTAssertEqual(Set(root.keys), Set(sections + ["description"]))
         XCTAssertFalse(try string("description", root["description"]).isEmpty)
@@ -413,6 +414,60 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                     credentials: OAuthCredentials(
                         accessToken: "mm-test", providerData: ["region": "intl"]),
                     attributes: [:]).windows
+            } catch {
+                errorKind = Self.usageErrorKind(error)
+            }
+
+            if let expected = expect["error"] as? String {
+                XCTAssertEqual(errorKind, expected, "\(where_): usage windows")
+                continue
+            }
+            XCTAssertNil(errorKind, "\(where_): the windows did not read")
+
+            let expectedWindows = try XCTUnwrap(expect["windows"] as? [Any], "\(where_).expect.windows")
+            XCTAssertEqual(expectedWindows.count, windows.count, "\(where_): window count")
+            for (row, element) in expectedWindows.enumerated() {
+                let at = "\(where_).expect.windows[\(row)]"
+                let expected = try XCTUnwrap(element as? [String: Any], "\(at) must be a JSON object")
+                let window = windows[row]
+                XCTAssertEqual(window.id, try string("\(at).id", expected["id"]), at)
+                if let used = expected["usedPercent"], !(used is NSNull) {
+                    let text = try XCTUnwrap(jsonText(used), "\(at).usedPercent must be a JSON number")
+                    let expectedUsed = try XCTUnwrap(Double(text))
+                    let actual = try XCTUnwrap(window.usedPercent, "\(at) has no used share")
+                    XCTAssertEqual(actual, expectedUsed, accuracy: 1e-9, at)
+                } else {
+                    XCTAssertNil(window.usedPercent, "\(at): an unreadable share stays unknown")
+                }
+                if let reset = expected["resetAt"], !(reset is NSNull) {
+                    XCTAssertEqual(window.resetAt,
+                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                } else {
+                    XCTAssertNil(window.resetAt, at)
+                }
+            }
+        }
+    }
+
+    /// Devin's `GetUserStatus`: `userStatus.planStatus` states what remains of the daily and weekly
+    /// quota, so a window's used share is 100 minus the remainder. A status that states neither
+    /// window is a failed read, never an empty one: an empty success would replace the account's
+    /// previous windows with nothing, while a failure keeps them.
+    func testDevinReadsTheRemainingDailyAndWeeklyQuotaAndRefusesAStatusWithNoWindow() async throws {
+        for (index, vector) in try cases("devin").enumerated() {
+            let where_ = "devin[\(index)]"
+            let status = try XCTUnwrap(Int(try XCTUnwrap(jsonText(vector["status"] as Any))),
+                                       "\(where_).status must be a JSON integer")
+            let body = try XCTUnwrap(jsonText(vector["body"] as Any), "\(where_).body must be JSON")
+            let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
+
+            var windows: [UsageWindow] = []
+            var errorKind: String?
+            do {
+                let client = DevinClient(httpClient: UsageHTTPClient(
+                    transport: StatusTransport(status: status, body: body), maxRetries: 0))
+                windows = try await client.fetchUsage(
+                    credentials: OAuthCredentials(accessToken: "devin-test"), attributes: [:]).windows
             } catch {
                 errorKind = Self.usageErrorKind(error)
             }
