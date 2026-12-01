@@ -171,14 +171,20 @@ final class AntigravityQuotaRobustnessTests: XCTestCase {
     }
 
     func testAllFailedHostsKeepAuthErrorPriority() async {
-        for codes in [[503, 401, 404], [403, 503, 404]] {
-            do {
-                _ = try await fetch(codes.map { ($0, "{}") })
-                XCTFail("expected auth rejection")
-            } catch ProviderError.unauthorised {
-            } catch {
-                XCTFail("unexpected error: \(error)")
-            }
+        do {
+            _ = try await fetch([503, 401, 404].map { ($0, "{}") })
+            XCTFail("expected auth rejection")
+        } catch ProviderError.unauthorised {
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+        // A 403 outranks the other failures too, as a refusal rather than an expired sign-in.
+        do {
+            _ = try await fetch([403, 503, 404].map { ($0, "{}") })
+            XCTFail("expected auth rejection")
+        } catch ProviderError.forbidden {
+        } catch {
+            XCTFail("unexpected error: \(error)")
         }
     }
 

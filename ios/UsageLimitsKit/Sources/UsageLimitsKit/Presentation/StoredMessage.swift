@@ -18,6 +18,7 @@ import Foundation
 /// producer without this list fails there instead of silently showing English.
 public enum StoredMessage: Sendable, Equatable {
     case signInExpired
+    case accessDenied
     case someUsageUnreadable
     case someBillingNotUpdated
     case billingRejectedAuthentication
@@ -33,6 +34,8 @@ public enum StoredMessage: Sendable, Equatable {
 
     static let rateLimitedPauseMessage = "Rate limited. Automatic refresh is paused. Refresh manually to try now."
     static let rateLimitedRequestMessage = "Rate limited. Try again later."
+    /// A usage read refused with HTTP 403. Android stores the same sentence.
+    static let accessDeniedMessage = "Access denied for this account"
 
     // Sign-in. These are thrown rather than stored, but they reach the same `NoticeLine`s and
     // alerts as a stored status, so the display reads them the same way.
@@ -82,6 +85,7 @@ public enum StoredMessage: Sendable, Equatable {
 
         switch message {
         case rateLimitedRequestMessage: return .rateLimitRequest
+        case accessDeniedMessage: return .accessDenied
         case "Some usage data could not be read": return .someUsageUnreadable
         case "Some billing data could not be updated": return .someBillingNotUpdated
         case "One billing view rejected authentication; some usage could not be refreshed.":

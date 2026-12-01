@@ -596,6 +596,7 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             StoredMessage.classify(NotificationEvaluator.signInExpiredMessage), .signInExpired)
         XCTAssertEqual(StoredMessage.classify(ProviderError.unauthorised.errorDescription ?? ""), .signInExpired)
+        XCTAssertEqual(StoredMessage.classify(ProviderError.forbidden.errorDescription ?? ""), .accessDenied)
         XCTAssertEqual(
             StoredMessage.classify(ProviderError.malformedPayload("claude usage").errorDescription ?? ""),
             .malformedResponse(detail: "claude usage"))

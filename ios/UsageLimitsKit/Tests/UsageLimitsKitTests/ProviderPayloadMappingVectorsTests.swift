@@ -521,10 +521,12 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         }
     }
 
-    /// A usage read that fails is unknown unless the endpoint named the credential as rejected.
+    /// A usage read that fails is unknown unless the endpoint named the credential as rejected
+    /// or the read as refused.
     private static func usageErrorKind(_ error: Error) -> String {
         guard let providerError = error as? ProviderError else { return "unknown" }
         if case .unauthorised = providerError { return "invalidKey" }
+        if case .forbidden = providerError { return "forbidden" }
         return "unknown"
     }
 

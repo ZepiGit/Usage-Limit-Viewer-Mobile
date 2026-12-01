@@ -1,0 +1,178 @@
+package com.usagelimits.core.sync
+
+import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.credits.MemoryCredentialStore
+import com.usagelimits.core.database.AccountDao
+import com.usagelimits.core.database.AccountEntity
+import com.usagelimits.core.database.UsageRepository
+import com.usagelimits.core.database.UsageSnapshotDao
+import com.usagelimits.core.database.UsageSnapshotEntity
+import com.usagelimits.core.model.ConnectionStatus
+import com.usagelimits.core.model.ProviderAccount
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SharedVectors
+import com.usagelimits.core.network.HttpClient
+import com.usagelimits.core.network.ProviderException
+import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.providers.UsageProvider
+import com.usagelimits.providers.ollama.OllamaProvider
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+/**
+ * What a usage read does with 401, 403, 429 and 5xx, proven against the vector file
+ * `UsageHTTPStatusVectorsTests.swift` reads too: the failure the client raises, whether the
+ * engine spends a renewal on it, and what the failed reading stores.
+ */
+class UsageHttpStatusVectorsTest {
+
+    @Serializable
+    private data class VectorFile(val description: String, val cases: List<Vector>)
+
+    @Serializable
+    private data class Vector(
+        val name: String,
+        val status: Int,
+        val kind: String,
+        val renews: Boolean,
+        val reconnect: Boolean,
+        val message: Messages,
+    )
+
+    @Serializable
+    private data class Messages(val android: String, val ios: String)
+
+    private val now = 1_757_000_000_000L
+
+    private val account = ProviderAccount(
+        localId = "ollama-1",
+        provider = ProviderId.OLLAMA,
+        externalAccountId = "ext-ollama-1",
+        email = null,
+        displayName = null,
+        plan = null,
+        credentialReference = "ollama_1",
+        createdAt = now,
+        lastSuccessfulSync = null,
+    )
+
+    /** Every request, the balance endpoint included, is answered with [status]. */
+    private fun http(status: Int) = HttpClient(OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("scripted")
+            .body("{}".toResponseBody(HttpClient.JSON_MEDIA_TYPE)).build()
+    }.build())
+
+    /** The real Ollama provider, counting the renewals the engine asks of it. */
+    private class CountingRenewals(private val inner: UsageProvider) : UsageProvider by inner {
+        var renewals = 0
+        override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials {
+            renewals++
+            return inner.refresh(credentials)
+        }
+    }
+
+    private inner class OneAccountDao : AccountDao {
+        private val entity = AccountEntity(
+            localId = account.localId, provider = account.provider.id, externalAccountId = account.externalAccountId,
+            email = null, displayName = null, plan = null, credentialReference = account.credentialReference,
+            createdAt = now, lastSuccessfulSync = null,
+        )
+        override fun observeAll(): Flow<List<AccountEntity>> = flowOf(listOf(entity))
+        override suspend fun getAll(): List<AccountEntity> = listOf(entity)
+        override suspend fun getById(localId: String): AccountEntity? = entity.takeIf { it.localId == localId }
+        override suspend fun getByExternalId(provider: String, externalAccountId: String) = null
+        override suspend fun upsert(account: AccountEntity) = Unit
+        override suspend fun deleteById(localId: String) = Unit
+        override suspend fun markSynced(localId: String, timestamp: Long) = Unit
+        override suspend fun setSortOrder(localId: String, order: Int) = Unit
+        override suspend fun nextSortOrder(): Int = 0
+    }
+
+    private class RecordingSnapshotDao : UsageSnapshotDao {
+        val written = mutableListOf<UsageSnapshotEntity>()
+        override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(written.toList())
+        override suspend fun getAll(): List<UsageSnapshotEntity> = written.toList()
+        override suspend fun getForAccount(accountId: String): UsageSnapshotEntity? = written.lastOrNull()
+        override suspend fun backgroundNotBefore(accountId: String): Long? = written.lastOrNull()?.backgroundNotBefore
+        override suspend fun upsert(snapshot: UsageSnapshotEntity) { written += snapshot }
+        override suspend fun deleteForAccount(accountId: String) = Unit
+    }
+
+    private fun kind(failure: ProviderException): String = when (failure) {
+        is ProviderException.Unauthorized -> "unauthorized"
+        is ProviderException.Forbidden -> "forbidden"
+        is ProviderException.RateLimited -> "rateLimited"
+        is ProviderException.ServerError -> "unavailable"
+        else -> failure::class.simpleName.orEmpty()
+    }
+
+    private fun parse(text: String): List<Vector> {
+        val vectors = SharedVectors.parse(text, VectorFile.serializer()).cases
+        require(vectors.isNotEmpty()) { "the usage status vector file holds no cases" }
+        return vectors
+    }
+
+    private val file = SharedVectors.file("usage-http-status.json")
+
+    // runTest, so the client's backoff between attempts at a 429 or a 5xx runs on virtual time.
+    @Test
+    fun `every status is classified, renewed and stored as both platforms agree`() = runTest {
+        for (vector in parse(file.readText())) {
+            val provider = OllamaProvider(http(vector.status))
+            val raised = try {
+                provider.fetchUsage(account, OAuthCredentials("synthetic-ollama-key", null, null, null))
+                null
+            } catch (e: ProviderException) {
+                e
+            }
+            assertEquals("${vector.name}: kind", vector.kind, raised?.let(::kind))
+
+            val counting = CountingRenewals(provider)
+            val snapshots = RecordingSnapshotDao()
+            val credentials = MemoryCredentialStore().apply {
+                items[account.credentialReference] = OAuthCredentials("synthetic-ollama-key", null, null, null)
+            }
+            SyncEngine(
+                repository = UsageRepository(OneAccountDao(), snapshots),
+                credentialStore = credentials,
+                registry = ProviderRegistry(mapOf(ProviderId.OLLAMA to counting)),
+                nowMs = { now },
+            ).syncAccount(account)
+
+            val stored = snapshots.written.last()
+            assertEquals("${vector.name}: renews", vector.renews, counting.renewals > 0)
+            assertEquals("${vector.name}: message", vector.message.android, stored.errorMessage)
+            assertEquals(
+                "${vector.name}: reconnect",
+                vector.reconnect,
+                stored.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED.name,
+            )
+        }
+    }
+
+    @Test
+    fun `an unknown key fails the suite instead of skipping the case`() {
+        val renamed = """
+            {"description": "", "cases": [{"name": "x", "status": 403, "kind": "forbidden", "renews": false,
+              "reconnect": false, "message": {"android": "a", "ios": "a"}, "retries": 0}]}
+        """.trimIndent()
+
+        assertThrows(SerializationException::class.java) { parse(renamed) }
+    }
+
+    @Test
+    fun `an empty file or an empty case list fails the suite`() {
+        assertThrows(SerializationException::class.java) { parse("") }
+        assertThrows(IllegalArgumentException::class.java) { parse("""{"description": "", "cases": []}""") }
+    }
+}

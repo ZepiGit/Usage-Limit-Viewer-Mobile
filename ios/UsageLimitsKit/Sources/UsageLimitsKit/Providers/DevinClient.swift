@@ -125,7 +125,7 @@ public struct DevinClient: SyncProvider, Sendable {
             switch error {
             case .malformedPayload, .noData:
                 return try await fetchStatusJSON(token: token)
-            case .unauthorised, .rateLimited:
+            case .unauthorised, .forbidden, .rateLimited:
                 throw error
             }
         }

@@ -107,9 +107,12 @@ public struct UsageResult: Sendable {
 public enum ProviderError: Error, LocalizedError {
     /// The endpoint answered, but not with a JSON object any parser can consume.
     case malformedPayload(String)
-    /// The credential was rejected (HTTP 401/403); refreshing the token is the only fix the
+    /// The credential was rejected (HTTP 401); refreshing the token is the only fix the
     /// caller can make.
     case unauthorised
+    /// The credential was accepted and the read refused (HTTP 403): a suspended account, or one
+    /// the endpoint does not admit. A renewed token is refused the same way, so none is spent.
+    case forbidden
     case rateLimited(endpoint: String, retryAfter: TimeInterval?)
     /// The endpoint was unreachable, answered with an error status, or had nothing for this
     /// account.
@@ -122,6 +125,8 @@ public enum ProviderError: Error, LocalizedError {
         case .unauthorised:
             // Share the evaluator's sign-in-expired message so reconnect detection and alerts agree.
             return NotificationEvaluator.signInExpiredMessage
+        case .forbidden:
+            return StoredMessage.accessDeniedMessage
         case .rateLimited:
             return StoredMessage.rateLimitedRequestMessage
         case .noData(let detail):
@@ -153,8 +158,8 @@ private extension ProviderError {
 /// account identifier — because these errors end up in logs and user interfaces.
 enum ProviderHTTP {
     /// Enforces the one rule every endpoint shares, that only a 2xx body may be parsed,
-    /// while keeping 401/403 distinct because the caller can repair those alone by
-    /// refreshing the token.
+    /// while keeping 401 distinct because the caller can repair it alone by refreshing the
+    /// token, and 403 distinct because refreshing cannot.
     static func ensureSuccess(_ response: HTTPResponse, endpoint: String) throws {
         try translate(status: response.status, endpoint: endpoint)
     }
@@ -196,8 +201,11 @@ enum ProviderHTTP {
     }
 
     private static func translate(status: Int, endpoint: String) throws {
-        if status == 401 || status == 403 {
+        if status == 401 {
             throw ProviderError.unauthorised
+        }
+        if status == 403 {
+            throw ProviderError.forbidden
         }
         guard (200...299).contains(status) else {
             throw ProviderError.noData("\(endpoint) answered HTTP \(status)")
@@ -482,7 +490,7 @@ public struct AntigravityClient: SyncProvider, Sendable {
                 let failure: ProviderError
                 switch error {
                 case .status(let code, _) where code == 401 || code == 403:
-                    if authRejection == nil { authRejection = .unauthorised }
+                    if authRejection == nil { authRejection = code == 401 ? .unauthorised : .forbidden }
                     continue
                 case .status(let code, _):
                     failure = .noData("antigravity quota answered HTTP \(code)")

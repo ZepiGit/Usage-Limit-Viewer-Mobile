@@ -137,6 +137,8 @@ enum DisplayText {
         switch known {
         case .signInExpired:
             return String(localized: "Sign-in expired — reconnect this account")
+        case .accessDenied:
+            return String(localized: "Access denied for this account")
         case .someUsageUnreadable:
             return String(localized: "Some usage data could not be read")
         case .someBillingNotUpdated:
