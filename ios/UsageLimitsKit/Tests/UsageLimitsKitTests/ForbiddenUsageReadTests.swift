@@ -45,7 +45,10 @@ final class ForbiddenUsageReadTests: XCTestCase {
 
     /// Syncs a Kimi OAuth account that already holds a reading while the usage endpoint answers
     /// `usageStatus`, and returns what was stored and how many renewals were sent.
-    private func sync(usageStatus: Int) async throws -> (snapshot: UsageSnapshot?, renewals: Int) {
+    /// `earlierFailure` is a failure recorded on top of that reading before the sync.
+    private func sync(
+        usageStatus: Int, earlierFailure: String? = nil
+    ) async throws -> (snapshot: UsageSnapshot?, renewals: Int) {
         let repository = AccountRepository(directory: directory, fileName: "accounts-\(usageStatus).json")
         try await repository.upsert(ProviderAccount(
             id: "kimi", provider: .kimi, externalAccountID: "ext-kimi", email: nil, displayName: nil,
@@ -58,6 +61,10 @@ final class ForbiddenUsageReadTests: XCTestCase {
         try await repository.record(
             .success(accountID: account.id, result: UsageResult(windows: [earlier])),
             at: now.addingTimeInterval(-3_600))
+        if let earlierFailure {
+            try await repository.record(
+                .failure(accountID: account.id, message: earlierFailure), at: now.addingTimeInterval(-1_800))
+        }
 
         let transport = Transport(usageStatus: usageStatus)
         let http = UsageHTTPClient(transport: transport, maxRetries: 0, now: { [now] in now })
@@ -84,6 +91,17 @@ final class ForbiddenUsageReadTests: XCTestCase {
         XCTAssertEqual(snapshot?.status, .failed)
         XCTAssertEqual(snapshot?.windows.map(\.usedPercent), [40], "the last reading stays on the card")
         XCTAssertNotEqual(snapshot?.connectionStatus, .reconnectRequired)
+    }
+
+    func testARefusedReadClearsTheReconnectAnEarlierBuildStoredForTheSameRefusal() async throws {
+        // An earlier build read every 403 as an expired sign-in and cached the reconnect state.
+        // The same refusal now must not leave "Reconnect" offered for an account it cannot fix.
+        let (snapshot, _) = try await sync(
+            usageStatus: 403, earlierFailure: NotificationEvaluator.signInExpiredMessage)
+
+        XCTAssertEqual(snapshot?.errorMessage, "Access denied for this account")
+        XCTAssertNotEqual(snapshot?.connectionStatus, .reconnectRequired)
+        XCTAssertEqual(snapshot?.windows.map(\.usedPercent), [40])
     }
 
     func testARejectedSignInStillRenewsOnce() async throws {
