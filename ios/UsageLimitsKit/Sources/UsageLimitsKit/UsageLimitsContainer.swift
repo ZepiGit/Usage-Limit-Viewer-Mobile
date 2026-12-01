@@ -114,7 +114,8 @@ public actor UsageLimitsContainer {
 
         // An empty account list is not an error and not a reason to skip the publish: the
         // widget must be told the list is empty, or it goes on showing accounts that were
-        // removed.
+        // removed. Only a register that could not be read is kept from the widget; see
+        // `publishCurrent`.
         // Credit balances ride the same refresh, so a background run updates them too. Isolated
         // per account inside the engine; only cancellation escapes.
         do {
@@ -660,7 +661,15 @@ public actor UsageLimitsContainer {
     /// the settings screen offers: every snapshot would be older than the threshold before the
     /// next arrived, so every account would read stale permanently and the tile would lead with
     /// whichever healthy account happened to sort first.
+    ///
+    /// An empty list is published only once the checked read confirms the register is empty.
+    /// The plain read answers an unreadable register with an empty list too, and publishing
+    /// that would replace every tile with "No accounts yet" while the accounts still exist; the
+    /// last good snapshot stays until the register reads again.
     private func publishCurrent(_ usage: [AccountUsage]) async {
+        if usage.isEmpty {
+            do { _ = try await repository.checkedUsage() } catch { return }
+        }
         publish(usage, credits: await creditRepository.entries(), settings: await settingsStore.settings())
     }
 

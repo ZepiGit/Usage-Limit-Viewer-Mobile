@@ -242,6 +242,38 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertTrue(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
     }
 
+    func testARefreshOverAnUnreadableRegisterLeavesThePublishedSnapshotUntouched() async throws {
+        // The plain read answers an undecodable register with no accounts. Publishing that
+        // turned every tile into "No accounts yet" while the accounts still existed.
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        _ = try await subject.refresh()
+        let snapshotFile = directory.appendingPathComponent(GlanceSnapshotCodec.fileName)
+        let published = try Data(contentsOf: snapshotFile)
+
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(AccountRepository.fileName))
+        let duringFault = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        _ = try await duringFault.refresh()
+
+        XCTAssertEqual(try Data(contentsOf: snapshotFile), published)
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
+    }
+
+    func testARefreshOverARegisterThatReadsEmptyStillPublishesTheEmptySnapshot() async throws {
+        let (subject, credentials) = container([(200, codexUsage), (200, #"{"credits": []}"#)])
+        try await subject.add(account())
+        _ = try await subject.refresh()
+        XCTAssertFalse(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
+
+        try Data("[]".utf8).write(to: directory.appendingPathComponent(AccountRepository.fileName))
+        let emptied = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+        _ = try await emptied.refresh()
+
+        XCTAssertTrue(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.isEmpty)
+    }
+
     /// Answers the fast account at once and holds the slow one until its task is cancelled.
     private struct SlowAccountTransport: HTTPTransport {
         let usage: String
