@@ -588,13 +588,10 @@ public actor UsageLimitsContainer {
         // same account added again.
         if let removed { try? await settingsStore.releasePin(removed.pinKey) }
 
-        // The mute goes with the account. Ids are `provider:externalAccountID`, so the same
-        // account signed in again comes back under this id, and a mute left behind kept it
-        // silent although the user never muted it. Best-effort, like the pin.
-        var settings = await settingsStore.settings()
-        if settings.notifications.mutedAccountIDs.remove(id) != nil {
-            _ = try? await settingsStore.save(settings)
-        }
+        // The mute goes with the account too. Best-effort, like the pin.
+        let settings = await settingsStore.settings()
+        let kept = Self.forgetting(id, pinKey: removed?.pinKey, in: settings)
+        if kept != settings { _ = try? await settingsStore.save(kept) }
 
         // The ledger is cleared too. Its keys embed the account id, so an account removed and
         // added back under the same id would inherit records saying every one of its edges had
@@ -603,6 +600,23 @@ public actor UsageLimitsContainer {
         try? await ledger.forget(accountID: id)
 
         await publishCurrent(await repository.usage())
+    }
+
+    /// `settings` without what a removed account left in them: its pin and its mute. Every
+    /// other choice stays.
+    ///
+    /// The mute has to go because ids are `provider:externalAccountID`: the same account signed
+    /// in again comes back under this id, and a mute left behind kept it silent although the user
+    /// never muted it. `remove(id:)` applies this to the stored settings; the app applies it to
+    /// the settings it holds, which may carry edits not saved yet and are saved whole on the next
+    /// change, so a copy there still holding the mute would write it back.
+    public static func forgetting(
+        _ accountID: String, pinKey: String?, in settings: AppSettings
+    ) -> AppSettings {
+        var kept = settings
+        kept.pinnedAccountKeys.removeAll { $0 == pinKey }
+        kept.notifications.mutedAccountIDs.remove(accountID)
+        return kept
     }
 
     /// Called once per install, when the app finds no marker of its own in its container.

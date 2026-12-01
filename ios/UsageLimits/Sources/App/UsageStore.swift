@@ -579,8 +579,9 @@ final class UsageStore: ObservableObject {
             let pinKey = self.accounts.first { $0.account.id == accountID }?.account.pinKey
             do {
                 try await container.remove(id: accountID)
-                var updated = self.settings
-                updated.pinnedAccountKeys.removeAll { $0 == pinKey }
+                // The container's rule, applied to the settings held here, which the next change
+                // saves whole: a copy still holding the mute would write it back.
+                let updated = UsageLimitsContainer.forgetting(accountID, pinKey: pinKey, in: self.settings)
                 #if DEBUG
                 self.settingsTraceSource = "removal apply"
                 #endif

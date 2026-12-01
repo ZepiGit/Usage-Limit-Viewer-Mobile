@@ -53,4 +53,20 @@ final class RemovingAnAccountForgetsItsMuteTests: XCTestCase {
         let onDisk = await SettingsStore(directory: directory).settings().notifications.mutedAccountIDs
         XCTAssertEqual(onDisk, ["b"])
     }
+
+    /// The settings the app holds after a removal. It saves them whole on the next change, so a
+    /// copy still holding the mute wrote it back to disk and the re-added account went silent
+    /// again; an edit not saved yet must survive the removal.
+    func testTheSettingsTheAppHoldsLoseTheRemovedAccountsPinAndMuteAndKeepEverythingElse() {
+        var held = AppSettings(percentDisplay: .used, statusIconsEnabled: true, pinnedAccountKeys: ["pin-a", "pin-b"])
+        held.notifications.mutedAccountIDs = ["a", "b"]
+        held.syncIntervalMinutes = 180
+
+        let kept = UsageLimitsContainer.forgetting("a", pinKey: "pin-a", in: held)
+
+        var expected = held
+        expected.pinnedAccountKeys = ["pin-b"]
+        expected.notifications.mutedAccountIDs = ["b"]
+        XCTAssertEqual(kept, expected)
+    }
 }
