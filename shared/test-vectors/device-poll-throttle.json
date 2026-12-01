@@ -1,0 +1,23 @@
+{
+  "description": "What a device-code sign-in does when its token endpoint answers HTTP 429, the same on Android and iOS. A 429 is a request to slow down, not a failed sign-in: the poll waits and goes on until the code expires. Without a Retry-After the poll interval grows by 5 seconds, for this wait and every later poll, as RFC 8628 slow_down does; the wait is the grown interval. With a Retry-After the interval stays as it was and the wait is the Retry-After, but never less than the interval and never more than the time left before the code expires: wait = max(interval, min(retryAfter, remaining)). Throttles in one case follow each other in one poll, each starting from the interval the one before left. Expected values were worked out by hand from this rule, not by running either app.",
+  "schema": "cases: nonempty array of { name: string; interval: whole seconds, the poll interval before the first throttle; throttles: nonempty array of { retryAfter: whole seconds or null (null: no Retry-After header); remaining: whole seconds left before the code expires; wait: whole seconds waited before the next poll; nextInterval: whole seconds, the poll interval afterwards } }. Every key is present.",
+  "cases": [
+    {"name":"no Retry-After lengthens the interval by five seconds","interval":5,"throttles":[
+      {"retryAfter":null,"remaining":60,"wait":10,"nextInterval":10}]},
+    {"name":"a Retry-After above the interval is waited out and leaves the interval","interval":5,"throttles":[
+      {"retryAfter":30,"remaining":60,"wait":30,"nextInterval":5}]},
+    {"name":"a Retry-After below the interval waits the interval","interval":10,"throttles":[
+      {"retryAfter":3,"remaining":60,"wait":10,"nextInterval":10}]},
+    {"name":"a Retry-After beyond the code's expiry waits only until the expiry","interval":5,"throttles":[
+      {"retryAfter":3600,"remaining":60,"wait":60,"nextInterval":5}]},
+    {"name":"a Retry-After beyond an expiry closer than the interval still waits the interval","interval":5,"throttles":[
+      {"retryAfter":3600,"remaining":2,"wait":5,"nextInterval":5}]},
+    {"name":"repeated throttling grows the interval by five seconds each time","interval":5,"throttles":[
+      {"retryAfter":null,"remaining":60,"wait":10,"nextInterval":10},
+      {"retryAfter":null,"remaining":50,"wait":15,"nextInterval":15},
+      {"retryAfter":null,"remaining":35,"wait":20,"nextInterval":20}]},
+    {"name":"a Retry-After after a grown interval keeps the grown interval","interval":5,"throttles":[
+      {"retryAfter":null,"remaining":60,"wait":10,"nextInterval":10},
+      {"retryAfter":30,"remaining":50,"wait":30,"nextInterval":10}]}
+  ]
+}

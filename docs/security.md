@@ -26,7 +26,7 @@ Redirect sign-in uses PKCE with S256 and random state held in memory. The callba
 
 Loopback listeners bind to `127.0.0.1` and close when the attempt ends. Claude uses port 54545, Antigravity 51121 and Codex 1455; Devin selects an ephemeral port. Codex also offers device-code sign-in. Local HTTP is limited to loopback; provider traffic uses HTTPS and the platform trust store, without certificate pinning. Callback error text is HTML-escaped.
 
-xAI discovery endpoints must use HTTPS on `x.ai` or a dot-separated subdomain. The saved token endpoint is checked again before renewal. Device polling observes expiry, denial and permanent slow-down responses.
+xAI discovery endpoints must use HTTPS on `x.ai` or a dot-separated subdomain. The saved token endpoint is checked again before renewal. Device polling observes expiry, denial and permanent slow-down responses, and treats HTTP 429 as a slow-down until the code expires.
 
 ## Credential lifecycle
 

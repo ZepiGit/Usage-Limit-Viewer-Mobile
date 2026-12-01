@@ -15,6 +15,7 @@ import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import java.net.URI
@@ -152,7 +153,8 @@ class XaiProvider(
      * Polls the token endpoint until the user approves, denies, or the code expires.
      *
      * Reads OAuth error bodies on both 2xx and HTTP 400/403, so a denial stops immediately
-     * and slow_down changes every subsequent wait. The HTTP layer does not retry polls.
+     * and slow_down changes every subsequent wait. An HTTP 429 waits and polls on, as
+     * [throttledWait] says. The HTTP layer does not retry polls.
      */
     override suspend fun completeLogin(
         challenge: LoginChallenge,
@@ -193,6 +195,12 @@ class XaiProvider(
                 null
             } catch (e: ProviderException.ServerError) {
                 null
+            } catch (e: ProviderException.RateLimited) {
+                // A 429 means slow down, not a failed sign-in: the code is still valid.
+                val throttled = throttledWait(e.retryAfterMs, intervalMs, challenge.expiresAt - nowMs())
+                intervalMs = throttled.intervalMs
+                delay(throttled.waitMs)
+                continue
             }
 
             if (payload == null) {

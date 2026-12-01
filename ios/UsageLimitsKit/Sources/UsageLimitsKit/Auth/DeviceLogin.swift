@@ -369,10 +369,16 @@ public struct XaiDeviceLogin: DeviceLoginProvider {
         while now() < challenge.expiresAt {
             try Task.checkCancellation()
 
-            let payload = try await DeviceTokenPoll.payload(
+            let reply = try await DeviceTokenPoll.reply(
                 httpClient, url: tokenEndpoint, headers: headers, body: body)
+            if case .throttled(let retryAfter) = reply {
+                try await waitForPoll(DeviceTokenPoll.throttledWait(
+                    retryAfter: retryAfter, interval: &interval,
+                    remaining: challenge.expiresAt.timeIntervalSince(now())))
+                continue
+            }
 
-            if let payload {
+            if case .payload(let payload) = reply {
                 switch JSONSupport.string(payload, "error") {
                 case nil:
                     return try TokenExchange.credentials(
@@ -533,10 +539,16 @@ public struct KimiDeviceLogin: DeviceLoginProvider {
         while now() < challenge.expiresAt {
             try Task.checkCancellation()
 
-            let payload = try await DeviceTokenPoll.payload(
+            let reply = try await DeviceTokenPoll.reply(
                 httpClient, url: ProviderEndpoints.Kimi.urls(region).tokenURL, headers: headers, body: body)
+            if case .throttled(let retryAfter) = reply {
+                try await waitForPoll(DeviceTokenPoll.throttledWait(
+                    retryAfter: retryAfter, interval: &interval,
+                    remaining: challenge.expiresAt.timeIntervalSince(now())))
+                continue
+            }
 
-            if let payload {
+            if case .payload(let payload) = reply {
                 switch JSONSupport.string(payload, "error") {
                 case nil:
                     let issued = try TokenExchange.credentials(
@@ -654,12 +666,18 @@ public struct MetaDeviceLogin: DeviceLoginProvider {
         var interval = challenge.pollInterval
         while now() < challenge.expiresAt {
             try Task.checkCancellation()
-            let payload = try await DeviceTokenPoll.payload(
+            let reply = try await DeviceTokenPoll.reply(
                 httpClient,
                 url: ProviderEndpoints.Meta.deviceTokenURL,
                 headers: headers,
                 body: body)
-            if let payload {
+            if case .throttled(let retryAfter) = reply {
+                try await waitForPoll(DeviceTokenPoll.throttledWait(
+                    retryAfter: retryAfter, interval: &interval,
+                    remaining: challenge.expiresAt.timeIntervalSince(now())))
+                continue
+            }
+            if case .payload(let payload) = reply {
                 switch JSONSupport.string(payload, "error", "error_code", "errorCode") {
                 case nil:
                     let dca = try TokenExchange.credentials(
@@ -768,10 +786,22 @@ public enum DeviceLoginSupport {
 }
 
 /// Keeps OAuth protocol errors available without passing raw error bodies to the UI.
-private enum DeviceTokenPoll {
-    static func payload(
+enum DeviceTokenPoll {
+
+    /// What one poll of a device token endpoint produced.
+    enum Reply {
+        /// A JSON body to read: the tokens, or an RFC 8628 error code.
+        case payload([String: Any])
+        /// A 5xx or a dropped connection: nothing to read, so poll again after the interval.
+        case nothing
+        /// HTTP 429, with the server's Retry-After when it sent one. RFC 8628 has no status
+        /// for this; it asks for what `slow_down` asks for, so it must not end the sign-in.
+        case throttled(retryAfter: TimeInterval?)
+    }
+
+    static func reply(
         _ client: UsageHTTPClient, url: String, headers: [String: String], body: Data
-    ) async throws -> [String: Any]? {
+    ) async throws -> Reply {
         let text: String
         let failedStatus: Bool
         do {
@@ -780,9 +810,11 @@ private enum DeviceTokenPoll {
             text = response.body
             failedStatus = !(200...299).contains(response.status)
         } catch HTTPError.status(let code, _) where (500...599).contains(code) {
-            return nil
+            return .nothing
         } catch HTTPError.transport {
-            return nil
+            return .nothing
+        } catch HTTPError.rateLimited(let retryAfter) {
+            return .throttled(retryAfter: retryAfter)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -792,6 +824,23 @@ private enum DeviceTokenPoll {
         if failedStatus && JSONSupport.string(payload, "error") == nil {
             throw DeviceLoginError.malformedResponse("device error response had no error code")
         }
-        return payload
+        return .payload(payload)
+    }
+
+    /// How long to wait after a 429, given what is left of the device code's lifetime.
+    ///
+    /// A Retry-After is honoured, never below the poll interval and never past the code's
+    /// expiry: an hour-long hint must not keep the sign-in screen waiting on a code that dies in
+    /// minutes. Without one, the interval grows by the five seconds `slow_down` adds, for every
+    /// later poll too (RFC 8628 §3.5). Android's `throttledWait` follows the same rule;
+    /// `shared/test-vectors/device-poll-throttle.json` holds both to it.
+    static func throttledWait(
+        retryAfter: TimeInterval?, interval: inout TimeInterval, remaining: TimeInterval
+    ) -> TimeInterval {
+        guard let retryAfter else {
+            interval += 5
+            return interval
+        }
+        return max(interval, min(retryAfter, remaining))
     }
 }
