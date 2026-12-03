@@ -22,6 +22,7 @@ import com.usagelimits.core.notifications.shouldAskNotificationPermission
 import com.usagelimits.core.settings.AppTheme
 import com.usagelimits.ui.theme.colors
 import com.usagelimits.feature.settings.AppIcon
+import com.usagelimits.feature.update.UpdatePrompt
 import com.usagelimits.core.oauth.SignInKeepAliveService
 import com.usagelimits.navigation.ExternalRequest
 import com.usagelimits.navigation.UsageLimitsNavigation
@@ -105,6 +106,7 @@ class UsageLimitsActivity : ComponentActivity() {
                     com.usagelimits.ui.LocalHoorayPlayback provides (application as UsageLimitsApp).hoorayPlayback,
                 ) {
                     UsageLimitsNavigation(container, windowSizeClass, pending.value, ::handled)
+                    UpdatePrompt((application as UsageLimitsApp).appUpdates, BuildConfig.VERSION_NAME)
                 }
             }
             SideEffect {

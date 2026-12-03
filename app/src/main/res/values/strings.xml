@@ -625,4 +625,21 @@
     <!-- Claude Code figure (CH-3): the switch under Claude's provider icon row. -->
     <string name="settings_animate_claude_code_title">Animate Claude Code icon</string>
     <string name="settings_animate_claude_code_subtitle">Moves with Claude\'s usage in Overview and Account detail. Off when Android\'s “Remove animations” is on.</string>
+
+    <!-- In-app update dialog, Android only (core/update/AppUpdates.kt, feature/update/UpdateDialog.kt). -->
+    <string name="update_title">Update available</string>
+    <string name="update_body">Usage Limits %1$s is available. You have %2$s.</string>
+    <string name="update_action_update">Update</string>
+    <string name="update_action_skip">Skip update</string>
+    <string name="update_permission_title">Allow the update</string>
+    <string name="update_permission_body">Android asks before an app installs an update. Allow Usage Limits under “Install unknown apps”, then come back here.</string>
+    <string name="update_action_open_settings">Open settings</string>
+    <string name="update_downloading_title">Downloading Usage Limits %1$s</string>
+    <string name="update_installing_title">Installing the update</string>
+    <string name="update_installing_body">Confirm the update when Android asks. Usage Limits closes while Android installs it.</string>
+    <string name="update_failed_title">Update failed</string>
+    <string name="update_failed_download">The update could not be downloaded. Try again.</string>
+    <string name="update_failed_checksum">The downloaded file does not match the checksum published with the release, so it was not installed.</string>
+    <string name="update_failed_install">Android did not install the update.</string>
+    <string name="update_action_close">Close</string>
 </resources>

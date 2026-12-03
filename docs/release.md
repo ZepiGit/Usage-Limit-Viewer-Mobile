@@ -75,11 +75,15 @@ The committed `app/debug.keystore` gives local and CI builds a consistent debug 
 
 ## Release artifacts
 
-The release workflow accepts a stable `major.minor.patch` version through a `v*` tag or manual dispatch. It pins jobs to one commit and builds artifacts without publishing a GitHub release or submitting to stores.
+The release workflow accepts a stable `major.minor.patch` version through a `v*` tag or manual dispatch and pins its jobs to one commit. Both build, test, sign and package the artifacts; a manual dispatch stops there and publishes nothing. A version tag then runs `publish`, which publishes the GitHub release `v<version>` and marks it as the latest release. `publish` runs only after the unit tests and lint, the signed build, the API 37 upgrade smoke and the iOS archive have passed, and only for a commit on `main`. The tag version must match the source version at that commit and be newer than the latest published release. Nothing is submitted to a store.
 
-Android signing uses repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. `android.yml` reads them only for a run on `main`, `release.yml` for a version tag or a manual release, whichever commit that names. These are rules in the workflow files, not an access boundary: repository secrets are available to a workflow on any branch of this repository, so someone who can push a branch or a tag can change the rule. Keeping the key from unreviewed code needs the secrets moved into a protected GitHub environment with required reviewers, which is an owner setting. The decoded key is temporary and removed during cleanup. The iOS job generates the project from `ios/UsageLimits/project.yml` and produces an unsigned archive. The owner supplies distribution signing and provisioning separately.
+Android signing uses repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. `android.yml` reads them only for a run on `main`, `release.yml` for a version tag or a manual release, whichever commit that names. These are rules in the workflow files, not an access boundary: repository secrets are available to a workflow on any branch of this repository, so someone who can push a branch or a tag can change the rule. Keeping the key from unreviewed code needs the secrets moved into a protected GitHub environment with required reviewers, which is an owner setting. The workflow token can only read, except in `publish`, which writes repository contents to create and publish the release. The decoded key is temporary and removed during cleanup. The iOS job generates the project from `ios/UsageLimits/project.yml` and produces an unsigned archive. The owner supplies distribution signing and provisioning separately.
 
-Download `release-assets-<version>` from the matching run. It contains versioned APK, AAB, R8 mapping and iOS archive files, `RELEASE-METADATA.txt` and `SHA256SUMS`. Check the metadata's commit, version name and build number against the selected tag, then run `sha256sum --check SHA256SUMS` in that directory. Preserve those same files through publication. A subsequent release uses a new version rather than replacing published tags or assets.
+Each run uploads `release-assets-<version>` with six files: `UsageLimits-<version>.apk`, `UsageLimits-<version>.aab`, `UsageLimits-<version>-mapping.txt`, `UsageLimits-<version>-ios-unsigned.xcarchive.zip`, `RELEASE-METADATA.txt` and `SHA256SUMS`. To check a candidate, compare the metadata's commit, version name and build number with the intended commit and version, then run `sha256sum --check SHA256SUMS` in that directory. A tag run publishes exactly these six files. A subsequent release uses a new version rather than replacing published tags or assets.
+
+The published asset set is a contract. Exactly one asset name contains `apk`, in any letter case: the app's [Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=usage-limit-viewer-mobile) entry (`releaseKeyword: "apk"`) and the Android app's update check both install that asset, and installed app versions rely on this rule for as long as they are in use. `SHA256SUMS` lists the APK as `./UsageLimits-<version>.apk`; the app compares the downloaded APK with that line before it hands the file to Android's installer ([App updates](architecture.md#app-updates-android)). `publish` refuses any other set, both before uploading and on the uploaded draft, and never replaces a published release: if `v<version>` is already published, the run fails. A draft that an earlier attempt of `publish` left behind (author `github-actions[bot]`) is deleted and drafted again; a draft by anyone else stops the run.
+
+Orion Store lists the new published version. Android release builds from 0.5.3 onward that are older than the new release offer it once their hourly check has seen it, unless the person skipped that version. Push the tag only after the [device checklist](#device-checklist) has passed on a candidate.
 
 ## Release 0.5.0 checkpoint
 
@@ -175,6 +179,7 @@ On Android phones, use at least one on Android 16 or later and, where available,
 
 - [ ] **A14, wallpaper and launcher:** observe opaque and transparent widgets on actual dark/light wallpapers, including host tint and the Auto versus explicit text-tone choice. Confirm no clipped digits, currency suffixes or status marks at minimum size and largest text.
 - [ ] **A15/I3, stable pin order and alerts:** seed or retain a pre-upgrade stored order that differs from pin selection order and automatic rank. Change a reading so Overview and All accounts reorder; verify pins and Custom/Provider selections retain their contracts. Record the order Android actually draws, not only notification timestamps. Confirm display/appearance changes do not fire usage alerts or restore a swiped-away icon; a real sync and observed permission recovery follow the documented rules.
+- [ ] **A16, in-app update:** needs an installed release build with the update dialog (0.5.3 or later) and a newer published release, so it first applies to 0.5.4 over 0.5.3. Open the app in English and German: the dialog names both versions. Close it with Back (it returns at the next opening), then choose Skip update (it stays away at later openings until a newer release). With “Install unknown apps” off for the app, Update opens that setting; allow it, return, and confirm the download starts (if Android restarted the app instead, the next opening offers the update again and Update downloads at once). Accept Android's confirmation and check that the new version starts with accounts, credentials, widgets and settings kept; once more, cancel Android's confirmation. Check the dialog in Pure black and Light paper. Record the device, both versions, and whether the installed APK came from GitHub or Orion Store.
 - [ ] **I4, iOS 16 runtime:** on an actual supported iPhone/iPad, check native tabs/navigation, static widgets and saved light/dark first app frames; separate the system launch screen/cached scene from app-owned pixels. Repeat at largest Dynamic Type, with VoiceOver and Reduce Motion. The iOS implementation is integrated; this physical evidence remains unrun.
 - [ ] **I5, installed WidgetKit:** check edit/selection, actual family sizes, wallpaper tint/vibrancy, timeline delivery, cold/warm widget and notification taps, and the pin/upgrade behavior above. WidgetKit view renders do not establish installed-host results.
 - [ ] **I6, iOS motion from #81:** no device motion observation is recorded. Observe List insertions/removals, figure/side changes, deep-link jumps and the credit dialog Add busy mark, with Reduce Motion on and off. Check foreground return, inactive-only interruptions and the integrated next-open Hooray; Android evidence does not substitute.
@@ -183,20 +188,26 @@ On Android phones, use at least one on Android 16 or later and, where available,
 
 Before public distribution, obtain provider permission and review terms for first-party OAuth registrations, internal usage endpoints and compatibility headers. Resolve Kimi's permission to use the `UsageLimits` identity. Use supported integration routes; TLS fingerprint imitation, bot-challenge bypasses and borrowed application identities are outside project policy. Vertex quota belongs to cloud projects and service-account/IAM access rather than personal subscription windows.
 
-The owner supplies privacy policy, legal and store copy, signing-key custody and publication approval. Use the existing authenticated **ZepiGit** account for GitHub publication, preserving repository protections and existing signing keys.
+The owner supplies privacy policy, legal and store copy, signing-key custody and publication approval. Pushing a version tag is that approval, because the tag run publishes the release. Push tags only from the existing authenticated **ZepiGit** account, preserving repository protections and existing signing keys.
 
-Choose an unused version, merge the reviewed changes, update source version names and tag the selected commit. Download its release artifacts, complete the checklist and create a draft:
-
-Prepare local `release-notes.md` and a `release-candidate/` directory containing the release workflow's versioned assets.
+Choose an unused version and merge the reviewed preparation commit that sets the source version name and raises `app.versionCode`. Build the candidate without publishing: run the release workflow manually on `main` with that version and download `release-assets-<version>` from the run; its `RELEASE-METADATA.txt` names the commit. Complete the checklist with that APK, then tag that commit and push the tag:
 
 ```sh
-RELEASE_VERSION=0.5.2
+RELEASE_VERSION=0.5.3
 RELEASE_TAG="v$RELEASE_VERSION"
+RELEASE_COMMIT=<commit from RELEASE-METADATA.txt>
 gh api user --jq .login
-gh release create "$RELEASE_TAG" --verify-tag --draft \
-  --title "Usage Limits $RELEASE_VERSION" \
-  --notes-file release-notes.md release-candidate/*
-gh release view "$RELEASE_TAG" --json author,isDraft,tagName,assets,url
+git tag -a "$RELEASE_TAG" "$RELEASE_COMMIT" -m "Usage Limits $RELEASE_VERSION"
+git push origin "$RELEASE_TAG"
 ```
 
-Confirm the account and draft author are ZepiGit, the tag names the intended commit, and every asset is present. Publish with `gh release edit "$RELEASE_TAG" --draft=false`. Download the public assets again, compare checksums and signer, and retain the APK URL and SHA-256. Immutable releases lock tags and assets when published.
+The tag run builds that commit again, checks the assets and publishes `v<version>` as the latest release with generated notes; its summary links the release. The release's author is `github-actions[bot]`. Then check what was published:
+
+```sh
+gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,tagName,assets,url
+gh release download "$RELEASE_TAG" --dir "release-$RELEASE_VERSION"
+(cd "release-$RELEASE_VERSION" && sha256sum --check SHA256SUMS)
+apksigner verify --verbose --print-certs "release-$RELEASE_VERSION/UsageLimits-$RELEASE_VERSION.apk"
+```
+
+Confirm that the release is neither a draft nor a prerelease, the tag names the intended commit and the signer's SHA-256 digest is the release key's; retain the APK URL and SHA-256. Replace the generated notes with `gh release edit "$RELEASE_TAG" --notes-file release-notes.md` if needed; the notes are the only part to edit. When immutable releases are enabled for the repository, publication locks the tag and assets.

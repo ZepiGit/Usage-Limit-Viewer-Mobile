@@ -1,10 +1,12 @@
 package com.usagelimits.core.network
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,7 +14,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okio.BufferedSink
+import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -20,6 +24,7 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.net.ProtocolException
+import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -36,14 +41,14 @@ data class HttpResponse(
 )
 
 /**
- * The app's only outbound HTTP path.
+ * The app's only outbound HTTP path, for provider requests and update downloads alike.
  *
  * Enforces HTTPS for everything except the loopback OAuth callbacks (which are, by
  * definition, local and cannot be TLS), maps transport and status failures onto
  * [ProviderException], and applies bounded retries with exponential backoff.
  *
  * No logging interceptor is installed in release builds and request bodies are never logged,
- * because every request here carries a bearer token.
+ * because provider requests can carry credentials.
  */
 class HttpClient(
     private val client: OkHttpClient = defaultClient(),
@@ -166,6 +171,7 @@ class HttpClient(
 
         try {
             call.newCall(builder.build()).execute().use { response ->
+                requireSecure(response.request.url.toString())
                 val text = response.body?.string().orEmpty()
                 val headerMap = response.headers.names().associateWith { response.headers[it].orEmpty() }
                 when {
@@ -173,16 +179,7 @@ class HttpClient(
                     devicePoll && response.code in setOf(400, 403) -> HttpResponse(response.code, text, headerMap)
                     response.code == 400 && badRequestMeansExpired ->
                         throw ProviderException.Unauthorized()
-                    response.code == 401 -> throw ProviderException.Unauthorized()
-                    response.code == 403 -> throw ProviderException.Forbidden()
-                    response.code == 429 -> throw ProviderException.RateLimited(
-                        retryAfterMs = retryAfterMs(response.header("Retry-After"), response.header("Date")),
-                    )
-                    response.code >= 500 -> throw ProviderException.ServerError(
-                        response.code,
-                        "Provider returned ${response.code}",
-                    )
-                    else -> throw ProviderException.Unexpected("HTTP ${response.code}", statusCode = response.code)
+                    else -> throw statusFailure(response)
                 }
             }
         } catch (e: IOException) {
@@ -190,6 +187,75 @@ class HttpClient(
                 describeTransportFailure(url, e), e,
                 requestNotSent = e === connectionFailure && isTransientConnectionFailure(e),
             )
+        }
+    }
+
+    /** The failure every non-success status maps onto, shared by [request] and [download]. */
+    private fun statusFailure(response: Response): ProviderException = when {
+        response.code == 401 -> ProviderException.Unauthorized()
+        response.code == 403 -> ProviderException.Forbidden()
+        response.code == 429 -> ProviderException.RateLimited(
+            retryAfterMs = retryAfterMs(response.header("Retry-After"), response.header("Date")),
+        )
+        response.code >= 500 -> ProviderException.ServerError(response.code, "Provider returned ${response.code}")
+        else -> ProviderException.Unexpected("HTTP ${response.code}", statusCode = response.code)
+    }
+
+    /**
+     * Streams a body into [target] without holding it in memory, for files such as an update
+     * APK, and returns the lowercase hex SHA-256 of what it wrote. Same HTTPS rule and status
+     * mapping as [request], no retries; [onProgress] gets the bytes written so far and the
+     * declared length, or null.
+     */
+    @OptIn(InternalCoroutinesApi::class)
+    suspend fun download(url: String, target: File, onProgress: (received: Long, total: Long?) -> Unit): String {
+        requireSecure(url)
+        return withContext(Dispatchers.IO) {
+            val call = client.newCall(Request.Builder().url(url).build())
+            // A regular completion handler waits for the blocked read to return. Cancel as soon
+            // as the job starts cancelling so OkHttp closes the socket and the cache can be freed.
+            val cancellation = coroutineContext.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+                if (cause != null) call.cancel()
+            }
+            try {
+                ensureActive()
+                call.execute().use { response ->
+                    requireSecure(response.request.url.toString())
+                    if (!response.isSuccessful) throw statusFailure(response)
+                    val body = response.body
+                    val total = body.contentLength().takeIf { it >= 0 }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val input = body.byteStream()
+                    try {
+                        target.outputStream().use { out ->
+                            val buffer = ByteArray(BUFFER_BYTES)
+                            var received = 0L
+                            while (true) {
+                                ensureActive()
+                                val read = try {
+                                    input.read(buffer)
+                                } catch (e: IOException) {
+                                    ensureActive()
+                                    throw ProviderException.Offline(describeTransportFailure(url, e), e)
+                                }
+                                if (read < 0) break
+                                out.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
+                                received += read
+                                onProgress(received, total)
+                            }
+                        }
+                    } catch (e: IOException) {
+                        throw ProviderException.Unexpected("Could not save the download", e)
+                    }
+                    digest.digest().toHexString()
+                }
+            } catch (e: IOException) {
+                ensureActive()
+                throw ProviderException.Offline(describeTransportFailure(url, e), e)
+            } finally {
+                cancellation.dispose()
+            }
         }
     }
 
@@ -275,8 +341,10 @@ class HttpClient(
         const val MAX_RETRY_AFTER_MS = 30_000L
 
         private const val BASE_BACKOFF_MS = 1_000L
+
         private const val MAX_BACKOFF_MS = 8_000L
         private const val MAX_RETRY_AFTER_SECONDS = 86_400L
+        private const val BUFFER_BYTES = 64 * 1024
 
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
         val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded".toMediaType()

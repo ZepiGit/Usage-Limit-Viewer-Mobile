@@ -44,6 +44,7 @@ ANIMATE_CLAUDE = "Animate Claude Code icon"
 # and with Overview selected.
 EMPTY_OVERVIEW = "Nothing to monitor yet"
 BASELINE_EMPTY_OVERVIEW = ("0 accounts monitored", EMPTY_OVERVIEW)
+UPDATE_OFFER_ACTIONS = {"Update available": "Skip update", "Update verfügbar": "Update überspringen"}
 TABS = ("Overview", "Resets", "Settings")
 # The animator scale while motion frames are captured: slow enough for `screencap`, which takes
 # a few hundred milliseconds a frame on the software-rendered emulator.
@@ -1422,35 +1423,73 @@ class Smoke:
         x1, y1, x2, y2 = bounds(node)
         self.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2), deadline=deadline)
 
-    def launch(self, name, package=PACKAGE, tab="Overview"):
+    def skip_update_offer(self, root, name, report):
+        """Handle only the release app's optional update offer; tap its Skip button once."""
+        for title, label in UPDATE_OFFER_ACTIONS.items():
+            if not matches(root, title):
+                continue
+            if not report and (target := self.control(root, PACKAGE, label=label)) is not None:
+                self.tap(target)
+                self.text("baseline-update-offer.xml", ET.tostring(root, encoding="unicode"))
+                report.update(title=title, button=label, observedDuring=name, hierarchy="baseline-update-offer.xml")
+                self.text("baseline-update-skipped.json", json.dumps(report, indent=2))
+            return True
+        return False
+
+    def launch(self, name, package=PACKAGE, tab="Overview", *, baseline_update=None):
         activity = self.adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
         assert activity.startswith(package + "/"), activity
         self.text(name + "-launch.txt", self.adb("shell", "am", "start", "-W", "-n", activity))
-        self.wait_for(name, lambda root: navigation_target(root, tab, package) is not None)
+        self.wait_for(name, lambda root:
+            (baseline_update is None or not self.skip_update_offer(root, name, baseline_update))
+            and navigation_target(root, tab, package) is not None)
 
-    def navigate(self, tab, marker, name, package=PACKAGE):
-        root = self.dump(name + "-before")
-        target = navigation_target(root, tab, package)
-        assert target is not None, f"No enabled {tab} navigation item"
-        if target.get("selected") != "true":
-            assert target.get("clickable") == "true", f"Unselected {tab} tab is not clickable"
-            self.tap(target)
-        self.wait_for(name + "-selected", lambda root: selected_tab(root, tab, package))
+    def navigate(self, tab, marker, name, package=PACKAGE, *, baseline_update=None):
+        def view(attempt):
+            if baseline_update is None:
+                return self.dump(attempt)
+            return self.wait_for(attempt, lambda root: not self.skip_update_offer(root, attempt, baseline_update))
+
+        if baseline_update is None:
+            root = self.dump(name + "-before")
+            target = navigation_target(root, tab, package)
+            assert target is not None, f"No enabled {tab} navigation item"
+            if target.get("selected") != "true":
+                assert target.get("clickable") == "true", f"Unselected {tab} tab is not clickable"
+                self.tap(target)
+            self.wait_for(name + "-selected", lambda root: selected_tab(root, tab, package))
+        else:
+            # The release check can finish after the tabs appeared or cover the first tap.
+            def select_when_visible(root):
+                if self.skip_update_offer(root, name + "-before", baseline_update):
+                    return False
+                target = navigation_target(root, tab, package)
+                if target is None:
+                    return False
+                if target.get("selected") == "true":
+                    return True
+                assert target.get("clickable") == "true", f"Unselected {tab} tab is not clickable"
+                self.tap(target)
+                return False
+
+            self.wait_for(name + "-before", select_when_visible)
         # A restored Settings destination can retain the previous scroll position, and since 0.5.0 the
         # Appearance card sits above Provider icons, so the marker can be above or below the first screen.
         if tab == "Settings":
             for attempt in range(9):
-                root = self.dump(f"{name}-top-{attempt}")
+                root = view(f"{name}-top-{attempt}")
                 if matches(root, marker, package):
                     break
                 self.scroll(root, up=False)
             if not matches(root, marker, package):
                 for attempt in range(9):
-                    root = self.dump(f"{name}-down-{attempt}")
+                    root = view(f"{name}-down-{attempt}")
                     if matches(root, marker, package):
                         break
                     self.scroll(root, up=True)
-        self.wait_for(name, lambda root: selected_tab(root, tab, package) and bool(matches(root, marker, package)))
+        self.wait_for(name, lambda root:
+            (baseline_update is None or not self.skip_update_offer(root, name, baseline_update))
+            and selected_tab(root, tab, package) and bool(matches(root, marker, package)))
         self.capture(name)
         assert self.adb("shell", "pidof", package), "App process exited after navigation"
 
@@ -2488,9 +2527,13 @@ class Smoke:
         assert restored, report["smokeStopped"]
         return report["result"]
 
-    def setting(self, name):
+    def setting(self, name, *, baseline_update=None):
         for attempt in range(9):
-            root = self.dump(f"{name}-{attempt}")
+            view = f"{name}-{attempt}"
+            if baseline_update is None:
+                root = self.dump(view)
+            else:
+                root = self.wait_for(view, lambda root: not self.skip_update_offer(root, view, baseline_update))
             target = self.control(root, PACKAGE, label=SETTING)
             if target is not None and target.get("checkable") == "true":
                 return target
@@ -2606,18 +2649,28 @@ def main():
         previous = smoke.installed("previous")
         assert int(previous["versionCode"]) == old["versionCode"] and previous["versionName"] == old["versionName"]
         smoke.adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
-        smoke.launch("previous-start")
-        smoke.navigate("Settings", "Provider icons", "previous-settings")
-        setting = smoke.setting("previous-setting")
+        baseline_update = {}
+        smoke.launch("previous-start", baseline_update=baseline_update)
+        smoke.navigate("Settings", "Provider icons", "previous-settings", baseline_update=baseline_update)
+        setting = smoke.setting("previous-setting", baseline_update=baseline_update)
         assert setting.get("checked") == "true", "Fresh baseline setting did not have its documented default"
-        smoke.tap(setting)
-        smoke.wait_for("previous-setting-changed", lambda root:
-            (target := smoke.control(root, PACKAGE, label=SETTING)) is not None
-            and target.get("checkable") == "true" and target.get("checked") == "false")
+
+        def baseline_setting_changed(root):
+            if smoke.skip_update_offer(root, "previous-setting-changed", baseline_update):
+                return False
+            target = smoke.control(root, PACKAGE, label=SETTING)
+            if target is None or target.get("checkable") != "true":
+                return False
+            if target.get("checked") == "false":
+                return True
+            smoke.tap(target)
+            return False
+
+        smoke.wait_for("previous-setting-changed", baseline_setting_changed)
         smoke.capture("previous-setting-changed")
         smoke.adb("shell", "am", "force-stop", PACKAGE)
-        smoke.launch("previous-relaunch")
-        smoke.navigate("Settings", "Provider icons", "previous-relaunch-settings")
+        smoke.launch("previous-relaunch", baseline_update=baseline_update)
+        smoke.navigate("Settings", "Provider icons", "previous-relaunch-settings", baseline_update=baseline_update)
         smoke.setting_is_disabled("previous-persisted")
         placed_widgets = smoke.place_widgets()
         smoke.performance_observations("previous", old, placed_widgets)
@@ -2674,7 +2727,8 @@ def main():
             raise
     smoke.text("result.json", json.dumps({"result": "passed", "commit": os.environ["GITHUB_SHA"],
         "apkSha256": new["sha256"], "upgradePreservedSetting": SETTING, "tabs": list(TABS), "themeLaunches": theme_launches,
-        "fonts": "fonts.json", "widgets": placed_widgets, **seeded,
+        "fonts": "fonts.json", "widgets": placed_widgets,
+        "baselineUpdateOffer": baseline_update or "not observed", **seeded,
         "scope": "Empty-account release smoke with four launcher widgets"
                  + (", then the debug-only seeded List and a separate local synthetic-credit journey"
                     if args.debug_apk else "; the seeded List and credit steps were skipped (no --debug-apk)")
