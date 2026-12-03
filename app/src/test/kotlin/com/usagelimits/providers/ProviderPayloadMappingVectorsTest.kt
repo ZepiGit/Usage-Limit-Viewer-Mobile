@@ -5,6 +5,7 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.network.ProviderException
+import com.usagelimits.providers.ccode.CCodeProvider
 import com.usagelimits.providers.credits.CreditError
 import com.usagelimits.providers.credits.DeepInfraCreditClient
 import com.usagelimits.providers.credits.OllamaCreditClient
@@ -32,7 +33,7 @@ import org.junit.Test
 /**
  * The shape of the shared provider payload vectors.
  *
- * The file pins how a documented response becomes credit rows or usage windows, and which
+ * The file pins how a documented or measured response becomes credit rows or usage windows, and which
  * failures stay unknown rather than zero. Both parsers read it — Android here, iOS in
  * `ProviderPayloadMappingVectorsTests` — so a section this file loses or a field one side reads
  * differently has to fail a suite rather than pass as an empty test.
@@ -62,6 +63,7 @@ class ProviderPayloadMappingVectorsTest {
         "ollama" to Shape(setOf("status", "body"), setOf("windows", "balances"), setOf("currency", "amount", "total")),
         "minimax" to Shape(setOf("status", "body"), setOf("windows")),
         "devin" to Shape(setOf("status", "body"), setOf("windows")),
+        "ccode" to Shape(setOf("status", "body"), setOf("windows")),
     )
 
     private val sections = shapes.keys.toList()
@@ -502,6 +504,55 @@ class ProviderPayloadMappingVectorsTest {
         }
     }
 
+    /**
+     * CCode's `GET /v1/limits`: three dollar-counted windows, `used / limit` preferred over the
+     * rounded `percent`, and `5h` accepted when `five_hour` is absent or null. Spend past
+     * the cap counts as exhausted. A response without a `windows` object fails rather than
+     * replacing the previous reading with an empty one.
+     */
+    @Test
+    fun `ccode reads the dollar windows and keeps a missing windows object unknown`() {
+        for ((index, case) in cases("ccode").withIndex()) {
+            val where = "ccode[$index]"
+            val status = (case["status"] as JsonPrimitive).content.toInt()
+            val http = scriptedHttp(status to (case["body"] as JsonObject).toString())
+            val expect = case["expect"] as JsonObject
+            val read = runCatching {
+                runBlocking { CCodeProvider(http).fetchUsage(ccodeAccount(), ccodeCredentials).windows }
+            }
+
+            if (expect.containsKey("error")) {
+                assertEquals(
+                    "$where: ${read.exceptionOrNull()}",
+                    string("$where.expect.error", expect["error"]),
+                    usageErrorKind(read.exceptionOrNull()),
+                )
+                continue
+            }
+            val windows = read.getOrElse { throw AssertionError("$where: the windows did not read: $it") }
+            val expectedWindows = expect["windows"] as JsonArray
+            assertEquals("$where: window count", expectedWindows.size, windows.size)
+            for ((row, element) in expectedWindows.withIndex()) {
+                val at = "$where.expect.windows[$row]"
+                val expected = element as JsonObject
+                val window = windows[row]
+                assertEquals("$at: id", string("$at.id", expected["id"]), window.id)
+                val used = expected["usedPercent"]?.takeUnless { it is JsonNull }
+                    ?.let { (it as JsonPrimitive).content.toDouble() }
+                val actual = window.usedPercent
+                if (used == null) {
+                    assertNull("$at: an unreadable share stays unknown", actual)
+                } else {
+                    assertTrue("$at: expected $used but was null", actual != null)
+                    assertEquals("$at: usedPercent", used, actual!!, 1e-9)
+                }
+                val reset = expected["resetAt"]?.takeUnless { it is JsonNull }
+                    ?.let { Instant.parse(string("$at.resetAt", it)).toEpochMilli() }
+                assertEquals("$at: resetAt", reset, window.resetAt)
+            }
+        }
+    }
+
     /** The account's session token; the fixtures are synthetic and nothing leaves the process. */
     private val devinCredentials = OAuthCredentials("devin-test", null, null, null)
 
@@ -549,6 +600,21 @@ class ProviderPayloadMappingVectorsTest {
         displayName = null,
         plan = null,
         credentialReference = "ollama-test",
+        createdAt = 0L,
+        lastSuccessfulSync = null,
+    )
+
+    /** The usage account's key; the fixtures are synthetic and nothing leaves the process. */
+    private val ccodeCredentials = OAuthCredentials("ccode-test", null, null, null)
+
+    private fun ccodeAccount() = ProviderAccount(
+        localId = "ccode-test",
+        provider = ProviderId.CCODE,
+        externalAccountId = "key-ccode-test",
+        email = null,
+        displayName = null,
+        plan = null,
+        credentialReference = "ccode-test",
         createdAt = 0L,
         lastSuccessfulSync = null,
     )

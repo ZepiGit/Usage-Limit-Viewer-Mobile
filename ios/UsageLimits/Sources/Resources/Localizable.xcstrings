@@ -1309,6 +1309,17 @@
         }
       }
     },
+    "Outside the CCode app, CCode accepts only keys on a paid plan (Starter or Pro), so a Free-plan key may be refused." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Außerhalb der CCode-App nimmt CCode nur Schlüssel eines bezahlten Plans (Starter oder Pro) an, daher kann ein Schlüssel des Free-Plans abgelehnt werden."
+          }
+        }
+      }
+    },
     "Collapse" : {
       "extractionState" : "manual",
       "localizations" : { "de" : { "stringUnit" : { "state" : "translated", "value" : "Einklappen" } } }
@@ -4257,6 +4268,10 @@
       }
     },
     "MiniMax Token Plan" : {
+      "extractionState" : "manual",
+      "shouldTranslate" : false
+    },
+    "CCode" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
     },

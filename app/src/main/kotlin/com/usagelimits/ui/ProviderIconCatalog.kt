@@ -93,6 +93,10 @@ object ProviderIconCatalog {
                 backedShadeArtwork = R.drawable.status_icon_artwork_minimax_color),
             ProviderIconChoice("minimax", "MiniMax", IconStyle.MONOCHROME, R.drawable.icon_minimax),
         )
+        ProviderId.CCODE -> listOf(
+            ProviderIconChoice("ccode-color", "CCode", IconStyle.COLOR, R.drawable.icon_ccode_color),
+            ProviderIconChoice("ccode", "CCode", IconStyle.MONOCHROME, R.drawable.icon_ccode),
+        )
     }
     fun selected(provider: ProviderId, id: String?): ProviderIconChoice =
         choices(provider).firstOrNull { it.id == id } ?: choices(provider).first()

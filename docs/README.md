@@ -8,7 +8,7 @@ Every document in this directory, and what it answers.
 
 | Document | Covers |
 | --- | --- |
-| [Providers](PROVIDERS.md) | The eleven subscriptions and ten credit APIs: what you see and how you connect. |
+| [Providers](PROVIDERS.md) | The twelve subscriptions and ten credit APIs: what you see and how you connect. |
 | [Widgets](widgets.md) | Every widget style and size, with light and dark images, plus setup. |
 | [Notifications](notifications.md) | Pinned usage in the status bar / Lock Screen, and alerts. |
 | [Status icons](status-icons.md) | The detailed pinned-account glyphs, forms and evidence. |
@@ -22,6 +22,7 @@ Every document in this directory, and what it answers.
 One guide per provider, with the sign-in flow, the payload shape and the limits it reports.
 
 [Antigravity](providers/antigravity.md) ·
+[CCode](providers/ccode.md) ·
 [Claude](providers/claude.md) ·
 [Codex](providers/codex.md) ·
 [Devin](providers/devin.md) ·

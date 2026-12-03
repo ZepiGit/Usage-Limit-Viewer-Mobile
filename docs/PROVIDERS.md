@@ -1,6 +1,6 @@
 # Providers
 
-Supported services in [Usage Limits Mobile](../README.md) 0.5.2: eleven subscriptions and ten prepaid credit APIs, on Android and iOS.
+Supported services in [Usage Limits Mobile](../README.md): twelve subscriptions and ten prepaid credit APIs, on Android and iOS. CCode is not yet in a release; 0.5.2 has the other eleven subscriptions.
 
 [Back to the README](../README.md) · Per-provider setup notes are linked from each name where a dedicated guide exists.
 
@@ -23,6 +23,7 @@ A pasted key from the Kimi console reads usage either way. Kimi may need to appr
 | **[OpenCode Go](providers/opencode.md)** | Five-hour, weekly and monthly limits | API key |
 | **[Ollama Cloud](providers/ollama.md)** | Included allowance, or a legacy plan’s session and weekly limits | API key |
 | **[MiniMax Token Plan](providers/minimax.md)** | Five-hour and weekly limits per model, on minimax.io or minimaxi.com | API key |
+| **[CCode](providers/ccode.md)** | Five-hour, weekly and monthly (30-day) limits, counted in dollars | API key (CCode serves other apps only on a paid plan, Starter or Pro) |
 
 **Why isn’t my service here?** Some were left out on purpose. GitHub Copilot and Warp only answer apps that pretend to be their own tools. Gemini CLI no longer accepts personal Google accounts (Antigravity covers that now). Cursor, Perplexity, Mistral, Zed and Qwen only work with browser cookies. Vertex AI counts quota per cloud project, not per person. See the [provider policy](release.md#owner-responsibilities).
 

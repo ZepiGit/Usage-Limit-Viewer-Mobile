@@ -62,7 +62,7 @@ Each widget style and size has its own board in [Widgets](docs/widgets.md). Aler
 </h2>
 
 
-Eleven subscriptions and ten prepaid credit APIs, on Android and iOS, including Ollama Cloud, MiniMax Token Plan, Vercel AI Gateway, DeepInfra and TokenRouter.
+Twelve subscriptions and ten prepaid credit APIs, on Android and iOS, including CCode, Ollama Cloud, MiniMax Token Plan, Vercel AI Gateway, DeepInfra and TokenRouter.
 
 The same Ollama key can be a usage account and a credit account. Anthropic and OpenAI API balances cannot be shown. [See all supported services and details →](docs/PROVIDERS.md)
 

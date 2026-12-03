@@ -338,6 +338,16 @@ object ProviderEndpoints {
     }
 
     /**
+     * CCode: https://ccode.si/docs/api. Both GET routes use a Bearer key from app.ccode.si/keys
+     * and share a rate limit of 120 requests per minute.
+     */
+    object CCode {
+        const val LIMITS_ENDPOINT = "https://api.ccode.si/v1/limits"
+        const val KEY_ENDPOINT = "https://api.ccode.si/v1/key"
+        const val CONSOLE_URL = "https://app.ccode.si/keys"
+    }
+
+    /**
      * Devin / Cognition.
      *
      * Devin's CLI login is a PKCE authorization-code flow with an ephemeral loopback

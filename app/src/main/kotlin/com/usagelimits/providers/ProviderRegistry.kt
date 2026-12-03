@@ -5,6 +5,7 @@ import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.oauth.EnglishLoopbackPageTexts
 import com.usagelimits.core.oauth.LoopbackPageTexts
 import com.usagelimits.providers.antigravity.AntigravityProvider
+import com.usagelimits.providers.ccode.CCodeProvider
 import com.usagelimits.providers.claude.ClaudeProvider
 import com.usagelimits.providers.codex.CodexProvider
 import com.usagelimits.providers.devin.DevinProvider
@@ -38,6 +39,7 @@ class ProviderRegistry(private val providers: Map<ProviderId, UsageProvider>) {
             put(ProviderId.OPENCODE, OpenCodeProvider(http))
             put(ProviderId.OLLAMA, OllamaProvider(http))
             put(ProviderId.MINIMAX, MiniMaxProvider(http))
+            put(ProviderId.CCODE, CCodeProvider(http))
         },
     )
 

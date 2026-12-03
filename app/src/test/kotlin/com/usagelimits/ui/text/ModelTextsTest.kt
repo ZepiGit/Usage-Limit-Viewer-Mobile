@@ -8,9 +8,10 @@ import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ProviderRegion
 import com.usagelimits.core.model.UsageScope
 import com.usagelimits.core.model.WindowCategory
-import com.usagelimits.providers.KeyLoginCapable
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.sync.userMessage
+import com.usagelimits.providers.KeyLoginCapable
+import com.usagelimits.providers.ccode.CCodeProvider
 import com.usagelimits.providers.credits.CreditError
 import com.usagelimits.providers.kimi.KimiProvider
 import com.usagelimits.providers.minimax.MiniMaxProvider
@@ -71,6 +72,7 @@ class ModelTextsEnglishTest {
             ProviderId.OPENCODE to OpenCodeProvider(http),
             ProviderId.OLLAMA to OllamaProvider(http),
             ProviderId.MINIMAX to MiniMaxProvider(http),
+            ProviderId.CCODE to CCodeProvider(http),
         )
         for ((id, provider) in challenges) {
             val hint = provider.keyLoginChallenge().hint

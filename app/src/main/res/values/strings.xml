@@ -528,6 +528,7 @@
     <string name="add_api_key_hint_opencode">Create an OpenCode Go key in your OpenCode console and paste it here. It is stored on this device only, in the same encrypted store as every other account.</string>
     <string name="add_api_key_hint_ollama">Create a key in your Ollama account (ollama.com/settings/keys) and paste it here. It is stored on this device only, in the same encrypted store as every other account.</string>
     <string name="add_api_key_hint_minimax">Create a MiniMax key in your MiniMax console and paste it here. It is stored on this device only, in the same encrypted store as every other account.</string>
+    <string name="add_api_key_hint_ccode">Create a key in your CCode account (app.ccode.si/keys) and paste it here. It is stored on this device only, in the same encrypted store as every other account. Outside the CCode app, CCode accepts only keys on a paid plan (Starter or Pro), so a Free-plan key may be refused.</string>
     <string name="credit_balance_key_limit">Key limit</string>
     <string name="credit_balance_daily_key_limit">Daily key limit</string>
     <string name="credit_balance_weekly_key_limit">Weekly key limit</string>

@@ -16,6 +16,7 @@ public enum ProviderID: String, CaseIterable, Sendable, Codable {
     case opencode
     case ollama
     case minimax
+    case ccode
 
     public var displayName: String {
         switch self {
@@ -30,6 +31,7 @@ public enum ProviderID: String, CaseIterable, Sendable, Codable {
         case .opencode: return "OpenCode Go"
         case .ollama: return "Ollama Cloud"
         case .minimax: return "MiniMax Token Plan"
+        case .ccode: return "CCode"
         }
     }
 }

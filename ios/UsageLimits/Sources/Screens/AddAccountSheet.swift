@@ -380,6 +380,15 @@ struct AddAccountSheet: View {
                 .usageFont(.body)
                 .foregroundStyle(colors.muted)
 
+            if provider == .ccode {
+                // CCode serves other apps only on a paid plan (ccode.si/docs/api), and this app
+                // does not pose as CCode's own, so the reader learns that before pasting a
+                // Free-plan key.
+                Text("Outside the CCode app, CCode accepts only keys on a paid plan (Starter or Pro), so a Free-plan key may be refused.")
+                    .usageFont(.body)
+                    .foregroundStyle(colors.muted)
+            }
+
             if let region {
                 Text(verbatim: DisplayText.regionLabel(region, for: provider))
                     .usageFont(.small)

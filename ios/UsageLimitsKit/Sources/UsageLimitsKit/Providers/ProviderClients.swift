@@ -945,3 +945,54 @@ public struct MiniMaxClient: SyncProvider, Sendable {
         throw ProviderError.malformedPayload("minimax base_resp \(code): \(message)")
     }
 }
+
+/// CCode, reached with an API key the user pasted. No regions, no refresh grant; the responses
+/// name no user, so the account is filed under a digest of the key. The Free-plan fixture came
+/// from a client that identified itself as the CCode app. We do not copy its User-Agent.
+/// Each usage read also asks `GET /v1/key` for the plan name; Android asks only when the key is
+/// added. See docs/providers/ccode.md.
+public struct CCodeClient: SyncProvider, Sendable {
+    public let providerID = "ccode"
+
+    let httpClient: UsageHTTPClient
+
+    public init(httpClient: UsageHTTPClient) { self.httpClient = httpClient }
+
+    public func fetchUsage(
+        credentials: OAuthCredentials,
+        attributes: [String: String]
+    ) async throws -> UsageResult {
+        let limits = try await object(ProviderEndpoints.CCode.limitsEndpoint, credentials, endpoint: "ccode limits")
+        // A body without a windows object is not this endpoint's answer and must not read as
+        // "this plan has no limits" — a failed read keeps the previous readings.
+        guard limits["windows"] is [String: Any] else {
+            throw ProviderError.malformedPayload("ccode limits has no windows")
+        }
+        // A missing plan name must not discard a successful quota read.
+        let key: [String: Any]?
+        do {
+            key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key")
+        } catch let cancellation as CancellationError {
+            throw cancellation
+        } catch {
+            try Task.checkCancellation()
+            key = nil
+        }
+        return UsageResult(windows: CCodeUsageParser.parse(limits), plan: key.flatMap(CCodeUsageParser.plan))
+    }
+
+    /// A key has no refresh grant.
+    public func refresh(credentials: OAuthCredentials) async throws -> OAuthCredentials { credentials }
+
+    private func object(_ url: String, _ credentials: OAuthCredentials, endpoint: String) async throws -> [String: Any] {
+        let response = try await ProviderHTTP.request(
+            httpClient,
+            url: url,
+            headers: [
+                "Authorization": "Bearer \(credentials.accessToken)",
+                "Accept": "application/json",
+            ],
+            endpoint: endpoint)
+        return try ProviderHTTP.decodeObject(response.body, endpoint: endpoint)
+    }
+}

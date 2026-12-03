@@ -1,5 +1,5 @@
 {
-  "description": "How each provider's documented response becomes credit rows or usage windows, and which failures stay unknown rather than zero. Every expected value was worked out by hand from the vendor's documented response, not produced by running either parser. Android (ProviderPayloadMappingVectorsTest) and iOS (ProviderPayloadMappingVectorsTests) read this file directly; one section per provider, added as each parser lands.",
+  "description": "How each provider's documented or measured response becomes credit rows or usage windows, and which failures stay unknown rather than zero. Every expected value was worked out by hand from the mapping rules, not produced by running either parser. Android (ProviderPayloadMappingVectorsTest) and iOS (ProviderPayloadMappingVectorsTests) read this file directly; one section per provider, added as each parser lands.",
   "openrouterKeyWindow": [
     {
       "name": "a daily key limit reports the remaining share and resets at the next UTC midnight",
@@ -583,6 +583,214 @@
           {"id": "devin-weekly", "usedPercent": 23, "resetAt": null}
         ]
       }
+    }
+  ],
+  "ccode": [
+    {
+      "name": "the Free-plan response measured on 2026-11-30 reads used of limit, 0 of 2, 0.21135 of 5 and 0.21135 of 10 dollars, rather than the rounded percent, and the five-hour window that has not started has no reset",
+      "status": 200,
+      "body": {
+        "plan": "free",
+        "windows": {
+          "five_hour": {"used": 0, "limit": 2, "remaining": 2, "percent": 0, "resets_at": null},
+          "weekly": {"used": 0.21135, "limit": 5, "remaining": 4.78865, "percent": 4, "resets_at": "2026-12-07T11:34:55.776Z"},
+          "monthly": {"used": 0.21135, "limit": 10, "remaining": 9.78865, "percent": 2, "resets_at": "2026-12-30T11:34:55.776Z"}
+        },
+        "models": {},
+        "limited": null,
+        "tiers": {
+          "free": {
+            "plan": "free",
+            "windows": {
+              "five_hour": {"used": 0, "limit": 2, "remaining": 2, "percent": 0, "resets_at": null},
+              "weekly": {"used": 0.21135, "limit": 5, "remaining": 4.78865, "percent": 4, "resets_at": "2026-12-07T11:34:55.776Z"},
+              "monthly": {"used": 0.21135, "limit": 10, "remaining": 9.78865, "percent": 2, "resets_at": "2026-12-30T11:34:55.776Z"}
+            },
+            "models": {},
+            "limited": null
+          },
+          "paid": null,
+          "topup": {"plan": "topup"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": 0, "resetAt": null},
+          {"id": "ccode-weekly", "usedPercent": 4.227, "resetAt": "2026-12-07T11:34:55.776Z"},
+          {"id": "ccode-monthly", "usedPercent": 2.1135, "resetAt": "2026-12-30T11:34:55.776Z"}
+        ]
+      }
+    },
+    {
+      "name": "a paid plan reads the top-level windows, not the exhausted Free tier beside them, so 3.5 of 14, 17.5 of 35 and 7 of 70 dollars are 25, 50 and 10 percent used",
+      "status": 200,
+      "body": {
+        "plan": "pro",
+        "windows": {
+          "five_hour": {"used": 3.5, "limit": 14, "remaining": 10.5, "percent": 25, "resets_at": "2026-12-03T16:00:00Z"},
+          "weekly": {"used": 17.5, "limit": 35, "remaining": 17.5, "percent": 50, "resets_at": "2026-12-07T00:00:00Z"},
+          "monthly": {"used": 7, "limit": 70, "remaining": 63, "percent": 10, "resets_at": "2026-12-30T00:00:00Z"}
+        },
+        "models": {},
+        "limited": null,
+        "tiers": {
+          "free": {
+            "plan": "free",
+            "windows": {
+              "five_hour": {"used": 2, "limit": 2, "remaining": 0, "percent": 100, "resets_at": "2026-12-03T13:00:00Z"},
+              "weekly": {"used": 5, "limit": 5, "remaining": 0, "percent": 100, "resets_at": "2026-12-05T00:00:00Z"},
+              "monthly": {"used": 10, "limit": 10, "remaining": 0, "percent": 100, "resets_at": "2026-12-20T00:00:00Z"}
+            },
+            "models": {},
+            "limited": "monthly"
+          },
+          "paid": {"plan": "pro"},
+          "topup": {"plan": "topup"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": 25, "resetAt": "2026-12-03T16:00:00Z"},
+          {"id": "ccode-weekly", "usedPercent": 50, "resetAt": "2026-12-07T00:00:00Z"},
+          {"id": "ccode-monthly", "usedPercent": 10, "resetAt": "2026-12-30T00:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "the five-hour window sent under the alias 5h reads like five_hour and keeps its id, also when five_hour is null, so 0.5 of 1, 1 of 2.5 and 1 of 5 dollars are 50, 40 and 20 percent used",
+      "status": 200,
+      "body": {
+        "plan": "starter",
+        "windows": {
+          "five_hour": null,
+          "5h": {"used": 0.5, "limit": 1, "remaining": 0.5, "percent": 50, "resets_at": "2026-12-03T16:00:00Z"},
+          "weekly": {"used": 1, "limit": 2.5, "remaining": 1.5, "percent": 40, "resets_at": "2026-12-07T00:00:00Z"},
+          "monthly": {"used": 1, "limit": 5, "remaining": 4, "percent": 20, "resets_at": "2026-12-30T00:00:00Z"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": 50, "resetAt": "2026-12-03T16:00:00Z"},
+          {"id": "ccode-weekly", "usedPercent": 40, "resetAt": "2026-12-07T00:00:00Z"},
+          {"id": "ccode-monthly", "usedPercent": 20, "resetAt": "2026-12-30T00:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "five_hour wins over the 5h alias when both are sent, and the windows the response leaves out are omitted rather than read as zero",
+      "status": 200,
+      "body": {
+        "plan": "starter",
+        "windows": {
+          "five_hour": {"used": 0.25, "limit": 1, "remaining": 0.75, "percent": 25, "resets_at": "2026-12-03T16:00:00Z"},
+          "5h": {"used": 0.75, "limit": 1, "remaining": 0.25, "percent": 75, "resets_at": "2026-12-03T17:00:00Z"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": 25, "resetAt": "2026-12-03T16:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a non-object five_hour omits the window rather than falling back to 5h; the weekly window still reads 40 percent used",
+      "status": 200,
+      "body": {
+        "windows": {
+          "five_hour": 0,
+          "5h": {"used": 0.5, "limit": 1, "resets_at": "2026-12-03T16:00:00Z"},
+          "weekly": {"used": 1, "limit": 2.5, "resets_at": "2026-12-07T00:00:00Z"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-weekly", "usedPercent": 40, "resetAt": "2026-12-07T00:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "where used or limit is missing, the whole-number percent stands in: 37 and 12 percent used",
+      "status": 200,
+      "body": {
+        "plan": "pro",
+        "windows": {
+          "weekly": {"percent": 37, "resets_at": "2026-12-07T00:00:00Z"},
+          "monthly": {"used": 7, "percent": 12, "resets_at": "2026-12-30T00:00:00Z"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-weekly", "usedPercent": 37, "resetAt": "2026-12-07T00:00:00Z"},
+          {"id": "ccode-monthly", "usedPercent": 12, "resetAt": "2026-12-30T00:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "1.0425 of 1 dollar, or a percent of 103, is an exhausted window at 100 percent rather than an unknown one",
+      "status": 200,
+      "body": {
+        "plan": "starter",
+        "windows": {
+          "five_hour": {"used": 1.0425, "limit": 1, "remaining": 0, "percent": 104, "resets_at": "2026-12-03T16:00:00Z"},
+          "weekly": {"percent": 103, "resets_at": "2026-12-07T00:00:00Z"}
+        },
+        "limited": "five_hour"
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": 100, "resetAt": "2026-12-03T16:00:00Z"},
+          {"id": "ccode-weekly", "usedPercent": 100, "resetAt": "2026-12-07T00:00:00Z"}
+        ]
+      }
+    },
+    {
+      "name": "a zero limit, a negative used figure and a negative percent stay unknown instead of falling back, and a reset that is not a timestamp is no reset",
+      "status": 200,
+      "body": {
+        "plan": "pro",
+        "windows": {
+          "five_hour": {"used": 0, "limit": 0, "remaining": 0, "percent": 0, "resets_at": null},
+          "weekly": {"used": -1, "limit": 35, "remaining": 36, "percent": 0, "resets_at": "2026-12-07T00:00:00Z"},
+          "monthly": {"percent": -5, "resets_at": "soon"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-five_hour", "usedPercent": null, "resetAt": null},
+          {"id": "ccode-weekly", "usedPercent": null, "resetAt": "2026-12-07T00:00:00Z"},
+          {"id": "ccode-monthly", "usedPercent": null, "resetAt": null}
+        ]
+      }
+    },
+    {
+      "name": "a windows object without five_hour, 5h, weekly or monthly reads as no windows: a key the app does not know is not shown and no window is invented",
+      "status": 200,
+      "body": {"plan": "topup", "windows": {"daily": {"used": 1, "limit": 2, "remaining": 1, "percent": 50, "resets_at": "2026-12-04T00:00:00Z"}}, "models": {}, "limited": null},
+      "expect": {"windows": []}
+    },
+    {
+      "name": "a body without a windows object is not this endpoint's answer, so the read fails and keeps the previous reading",
+      "status": 200,
+      "body": {"plan": "free", "models": {}, "limited": null},
+      "expect": {"error": "unknown"}
+    },
+    {
+      "name": "a windows value that is not an object fails the same way",
+      "status": 200,
+      "body": {"plan": "free", "windows": []},
+      "expect": {"error": "unknown"}
+    },
+    {
+      "name": "a wrong, revoked or expired key (401 invalid_api_key) is a rejected key",
+      "status": 401,
+      "body": {"error": {"code": "invalid_api_key"}},
+      "expect": {"error": "invalidKey"}
+    },
+    {
+      "name": "a Free-plan key asked from outside the CCode app (403 plan_required) is a refusal, not a lost sign-in",
+      "status": 403,
+      "body": {"error": {"code": "plan_required"}},
+      "expect": {"error": "forbidden"}
     }
   ]
 }

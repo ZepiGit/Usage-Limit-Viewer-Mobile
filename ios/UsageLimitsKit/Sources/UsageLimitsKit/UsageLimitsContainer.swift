@@ -67,6 +67,7 @@ public actor UsageLimitsContainer {
             ProviderID.opencode.rawValue: OpenCodeClient(httpClient: http),
             ProviderID.ollama.rawValue: OllamaClient(httpClient: http),
             ProviderID.minimax.rawValue: MiniMaxClient(httpClient: http),
+            ProviderID.ccode.rawValue: CCodeClient(httpClient: http),
         ]
         self.providers = providers
 
