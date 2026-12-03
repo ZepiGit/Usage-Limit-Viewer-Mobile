@@ -183,7 +183,8 @@ internal fun UpdateDialog(
                 is UpdateState.Offer -> TextButton(onUpdate) { Text(stringResource(R.string.update_action_update), color = UsageColors.Ink) }
                 is UpdateState.NeedsPermission -> TextButton(onOpenSettings) { Text(stringResource(R.string.update_action_open_settings), color = UsageColors.Ink) }
                 is UpdateState.Downloading -> TextButton(onCancel) { Text(stringResource(R.string.action_cancel), color = UsageColors.Muted) }
-                is UpdateState.Installing, UpdateState.Hidden -> Unit
+                is UpdateState.Installing -> TextButton(onDismiss) { Text(stringResource(R.string.update_action_close), color = UsageColors.Muted) }
+                UpdateState.Hidden -> Unit
                 is UpdateState.Failed -> TextButton(onUpdate) { Text(stringResource(R.string.action_retry), color = UsageColors.Ink) }
             }
         },
