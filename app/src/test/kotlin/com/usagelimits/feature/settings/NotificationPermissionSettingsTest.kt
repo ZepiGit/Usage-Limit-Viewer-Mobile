@@ -283,7 +283,7 @@ class NotificationPermissionSettingsTest {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         var below20: Boolean? = null
         render(onNotifyBelow20 = { below20 = it })
-        scrollTo("Notifications not allowed")
+        scrollTo("No alerts will be shown until notifications are allowed. Your alert preferences are kept.")
         compose.onNodeWithText("Notifications not allowed").assertIsDisplayed()
         compose.onNodeWithText("No alerts will be shown until notifications are allowed. Your alert preferences are kept.")
             .assertIsDisplayed()
@@ -456,7 +456,7 @@ class NotificationPermissionSettingsTest {
     fun `German Settings explains denied notifications and offers a way to allow them`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         render()
-        scrollTo("Benachrichtigungen nicht erlaubt")
+        scrollTo("Es werden keine Hinweise angezeigt, bis Benachrichtigungen erlaubt sind. Deine Auswahl unten bleibt gespeichert.")
         compose.onNodeWithText("Benachrichtigungen nicht erlaubt").assertIsDisplayed()
         compose.onNodeWithText("Es werden keine Hinweise angezeigt, bis Benachrichtigungen erlaubt sind. Deine Auswahl unten bleibt gespeichert.")
             .assertIsDisplayed()
