@@ -424,6 +424,7 @@ private fun loginHintRes(provider: ProviderId): Int = when (provider) {
     ProviderId.OPENCODE -> R.string.add_hint_api_key
     ProviderId.OLLAMA -> R.string.add_hint_api_key
     ProviderId.MINIMAX -> R.string.add_hint_api_key
+    ProviderId.CCODE -> R.string.add_hint_api_key
 }
 
 @Composable

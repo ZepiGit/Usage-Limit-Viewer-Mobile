@@ -17,7 +17,8 @@ enum class ProviderId(val id: String, val displayName: String) {
     ZAI("zai", "Z.ai GLM"),
     OPENCODE("opencode", "OpenCode Go"),
     OLLAMA("ollama", "Ollama Cloud"),
-    MINIMAX("minimax", "MiniMax Token Plan");
+    MINIMAX("minimax", "MiniMax Token Plan"),
+    CCODE("ccode", "CCode");
 
     companion object {
         fun fromId(value: String?): ProviderId? = entries.firstOrNull { it.id == value }

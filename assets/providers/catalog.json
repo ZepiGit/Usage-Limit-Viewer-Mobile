@@ -144,5 +144,15 @@
       "minimax",
       "MiniMax · Monochrome"
     ]
+  ],
+  "ccode": [
+    [
+      "ccode-color",
+      "CCode · Color"
+    ],
+    [
+      "ccode",
+      "CCode · Monochrome"
+    ]
   ]
 }

@@ -39,6 +39,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                         balanceFields: ["currency", "amount", "total"]),
         "minimax": Shape(inputs: ["status", "body"], result: ["windows"]),
         "devin": Shape(inputs: ["status", "body"], result: ["windows"]),
+        "ccode": Shape(inputs: ["status", "body"], result: ["windows"]),
     ]
 
     private var sections: [String] { shapes.map { $0.key } }
@@ -76,7 +77,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
     private func instant(_ where_: String, _ value: Any?) throws {
         let text = try string(where_, value)
-        XCTAssertNotNil(Self.instantFormatter.date(from: text),
+        XCTAssertNotNil(Self.instantDate(text),
                         "\(where_) must be an ISO-8601 UTC instant, was \"\(text)\"")
     }
 
@@ -162,7 +163,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         for (index, vector) in try cases("openrouterKeyWindow").enumerated() {
             let where_ = "openrouterKeyWindow[\(index)]"
             let nowValue = try XCTUnwrap(vector["now"], "\(where_) needs a now instant")
-            let now = try XCTUnwrap(Self.instantFormatter.date(from: try string("\(where_).now", nowValue)))
+            let now = try XCTUnwrap(Self.instantDate(try string("\(where_).now", nowValue)))
             let body = try XCTUnwrap(vector["body"] as? [String: Any], "\(where_).body must be a JSON object")
             let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
             let balances: [CreditBalance]
@@ -192,7 +193,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 }
                 if let reset = expected["resetAt"], !(reset is NSNull) {
                     XCTAssertEqual(balance.resetsAt,
-                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
                 } else {
                     XCTAssertNil(balance.resetsAt, at)
                 }
@@ -246,7 +247,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 }
                 if let reset = expected["resetAt"], !(reset is NSNull) {
                     XCTAssertEqual(balance.resetsAt,
-                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
                 } else {
                     XCTAssertNil(balance.resetsAt, at)
                 }
@@ -397,7 +398,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 }
                 if let reset = expected["resetAt"], !(reset is NSNull) {
                     XCTAssertEqual(window.resetAt,
-                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
                 } else {
                     XCTAssertNil(window.resetAt, at)
                 }
@@ -471,7 +472,7 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 }
                 if let reset = expected["resetAt"], !(reset is NSNull) {
                     XCTAssertEqual(window.resetAt,
-                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
                 } else {
                     XCTAssertNil(window.resetAt, at)
                 }
@@ -525,7 +526,64 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
                 }
                 if let reset = expected["resetAt"], !(reset is NSNull) {
                     XCTAssertEqual(window.resetAt,
-                                   Self.instantFormatter.date(from: try string("\(at).resetAt", reset)), at)
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
+                } else {
+                    XCTAssertNil(window.resetAt, at)
+                }
+            }
+        }
+    }
+
+    /// CCode's dollar windows: `used / limit` is the used share where both figures are present,
+    /// the whole-number `percent` stands in where one is missing, and an over-limit window is
+    /// exhausted at 100 rather than unknown — CCode meters after each request, so `used` can pass
+    /// `limit`. `five_hour` wins over its `5h` alias, absent windows are omitted rather than read
+    /// as zero, and a body without a `windows` object is a failed read that keeps the previous
+    /// reading. The client's second request (`/v1/key`) receives the same scripted body, which is
+    /// harmless: every success body is a JSON object and every error case fails on `/v1/limits`.
+    func testCcodeReadsTheDollarWindowsAndKeepsAMissingWindowsObjectUnknown() async throws {
+        for (index, vector) in try cases("ccode").enumerated() {
+            let where_ = "ccode[\(index)]"
+            let status = try XCTUnwrap(Int(try XCTUnwrap(jsonText(vector["status"] as Any))),
+                                       "\(where_).status must be a JSON integer")
+            let body = try XCTUnwrap(jsonText(vector["body"] as Any), "\(where_).body must be JSON")
+            let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
+
+            var windows: [UsageWindow] = []
+            var errorKind: String?
+            do {
+                let client = CCodeClient(httpClient: UsageHTTPClient(
+                    transport: StatusTransport(status: status, body: body), maxRetries: 0))
+                windows = try await client.fetchUsage(
+                    credentials: OAuthCredentials(accessToken: "ccode-test"), attributes: [:]).windows
+            } catch {
+                errorKind = Self.usageErrorKind(error)
+            }
+
+            if let expected = expect["error"] as? String {
+                XCTAssertEqual(errorKind, expected, "\(where_): usage windows")
+                continue
+            }
+            XCTAssertNil(errorKind, "\(where_): the windows did not read")
+
+            let expectedWindows = try XCTUnwrap(expect["windows"] as? [Any], "\(where_).expect.windows")
+            XCTAssertEqual(expectedWindows.count, windows.count, "\(where_): window count")
+            for (row, element) in expectedWindows.enumerated() {
+                let at = "\(where_).expect.windows[\(row)]"
+                let expected = try XCTUnwrap(element as? [String: Any], "\(at) must be a JSON object")
+                let window = windows[row]
+                XCTAssertEqual(window.id, try string("\(at).id", expected["id"]), at)
+                if let used = expected["usedPercent"], !(used is NSNull) {
+                    let text = try XCTUnwrap(jsonText(used), "\(at).usedPercent must be a JSON number")
+                    let expectedUsed = try XCTUnwrap(Double(text))
+                    let actual = try XCTUnwrap(window.usedPercent, "\(at) has no used share")
+                    XCTAssertEqual(actual, expectedUsed, accuracy: 1e-9, at)
+                } else {
+                    XCTAssertNil(window.usedPercent, "\(at): an unreadable share stays unknown")
+                }
+                if let reset = expected["resetAt"], !(reset is NSNull) {
+                    XCTAssertEqual(window.resetAt,
+                                   Self.instantDate(try string("\(at).resetAt", reset)), at)
                 } else {
                     XCTAssertNil(window.resetAt, at)
                 }
@@ -593,6 +651,20 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
         if let balances = expect["balances"] { XCTAssertTrue(balances is [Any], "\(where_).balances must be an array") }
         if let windows = expect["windows"] { XCTAssertTrue(windows is [Any], "\(where_).windows must be an array") }
     }
+
+    /// An ISO-8601 UTC instant, with or without fractional seconds. CCode's vectors carry
+    /// millisecond stamps (`2026-12-07T11:34:55.776Z`), which the whole-second formatter rejects;
+    /// these are the two formatters `JSONSupport.date` tries, in the same order, so a parsed
+    /// expectation compares exactly against what the parser read.
+    private static func instantDate(_ text: String) -> Date? {
+        fractionalFormatter.date(from: text) ?? instantFormatter.date(from: text)
+    }
+
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private static let instantFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()

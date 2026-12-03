@@ -294,6 +294,15 @@ public enum ProviderEndpoints {
         }
     }
 
+    /// CCode. Documented at https://ccode.si/docs/api: GET /v1/limits and GET /v1/key with the
+    /// key as a Bearer token; keys are created at app.ccode.si/keys. The GET routes share 120
+    /// requests a minute.
+    public enum CCode {
+        public static let limitsEndpoint = "https://api.ccode.si/v1/limits"
+        public static let keyEndpoint = "https://api.ccode.si/v1/key"
+        public static let consoleURL = "https://app.ccode.si/keys"
+    }
+
     /// Devin / Cognition.
     ///
     /// Devin's CLI uses a PKCE authorization-code flow with a loopback callback. The callback
@@ -396,6 +405,7 @@ public enum ProviderEndpoints {
         case .opencode: return OpenCode.consoleURL
         case .ollama: return Ollama.consoleURL
         case .minimax: return MiniMax.consoleURL(region)
+        case .ccode: return CCode.consoleURL
         default: return nil
         }
     }

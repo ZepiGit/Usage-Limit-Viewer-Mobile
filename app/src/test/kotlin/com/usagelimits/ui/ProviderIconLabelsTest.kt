@@ -14,8 +14,7 @@ import org.robolectric.annotation.Config
 /**
  * The provider icon picker's labels: the brand as written, the style word from resources (R4).
  *
- * The 28 English labels the catalog shipped with are listed here so that moving the style words
- * into resources is proved not to have changed one of them.
+ * Localizing the style words must not change the catalog's English labels.
  */
 private val SHIPPED_ENGLISH_LABELS = mapOf(
     "claudecode-color" to "Claude Code \u00B7 Color",
@@ -49,6 +48,8 @@ private val SHIPPED_ENGLISH_LABELS = mapOf(
     "ollama" to "Ollama \u00B7 Monochrome",
     "minimax-color" to "MiniMax \u00B7 Color",
     "minimax" to "MiniMax \u00B7 Monochrome",
+    "ccode-color" to "CCode \u00B7 Color",
+    "ccode" to "CCode \u00B7 Monochrome",
 )
 
 @RunWith(RobolectricTestRunner::class)

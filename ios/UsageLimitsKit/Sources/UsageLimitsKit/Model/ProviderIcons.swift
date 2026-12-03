@@ -62,6 +62,10 @@ public enum ProviderIconCatalog {
             ProviderIconChoice(id: "minimax-color", label: "MiniMax · Color", assetName: "ProviderIconMinimaxColor"),
             ProviderIconChoice(id: "minimax", label: "MiniMax · Monochrome", assetName: "ProviderIconMinimax"),
         ]
+        case .ccode: return [
+            ProviderIconChoice(id: "ccode-color", label: "CCode · Color", assetName: "ProviderIconCcodeColor"),
+            ProviderIconChoice(id: "ccode", label: "CCode · Monochrome", assetName: "ProviderIconCcode"),
+        ]
         }
     }
 

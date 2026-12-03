@@ -9,7 +9,7 @@ import org.junit.Test
 
 class ProviderIconsTest {
     @Test fun `two logo families share one provider and have the requested defaults`() {
-        assertEquals(11, ProviderId.entries.size)
+        assertEquals(12, ProviderId.entries.size)
         assertEquals("claudecode-color", ProviderIconCatalog.selected(ProviderId.CLAUDE, null).id)
         assertEquals("gemini-color", ProviderIconCatalog.selected(ProviderId.ANTIGRAVITY, null).id)
         assertEquals(6, ProviderIconCatalog.choices(ProviderId.CLAUDE).size)
@@ -21,8 +21,10 @@ class ProviderIconsTest {
         assertEquals(listOf("ollama"), ProviderIconCatalog.choices(ProviderId.OLLAMA).map { it.id })
         assertEquals(listOf("minimax-color", "minimax"), ProviderIconCatalog.choices(ProviderId.MINIMAX).map { it.id })
         assertEquals("minimax-color", ProviderIconCatalog.selected(ProviderId.MINIMAX, null).id)
+        assertEquals(listOf("ccode-color", "ccode"), ProviderIconCatalog.choices(ProviderId.CCODE).map { it.id })
+        assertEquals("ccode-color", ProviderIconCatalog.selected(ProviderId.CCODE, null).id)
         assertEquals("ollama", ProviderIconCatalog.selected(ProviderId.OLLAMA, "deleted-variant").id)
-        assertEquals(31, ProviderId.entries.sumOf { ProviderIconCatalog.choices(it).size })
+        assertEquals(33, ProviderId.entries.sumOf { ProviderIconCatalog.choices(it).size })
     }
 
     @Test fun `stored selections remain independent and unknown icons fall back safely`() {

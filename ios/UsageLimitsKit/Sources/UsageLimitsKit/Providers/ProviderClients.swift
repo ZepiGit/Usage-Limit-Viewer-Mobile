@@ -945,3 +945,46 @@ public struct MiniMaxClient: SyncProvider, Sendable {
         throw ProviderError.malformedPayload("minimax base_resp \(code): \(message)")
     }
 }
+
+/// CCode, reached with an API key the user pasted. No regions, no refresh grant; the responses
+/// name no user, so the account is filed under a digest of the key. Only the key is sent — CCode's
+/// own app sends `User-Agent: Bun/…`, which its Free plan is gated on, and that is deliberately
+/// not copied. The plan comes from `GET /v1/key`. The Kit takes a pasted key's plan from the
+/// usage read (`completePastedKeyLogin`), so every read asks for it; Android asks once, when the
+/// key is added. See docs/providers/ccode.md.
+public struct CCodeClient: SyncProvider, Sendable {
+    public let providerID = "ccode"
+
+    let httpClient: UsageHTTPClient
+
+    public init(httpClient: UsageHTTPClient) { self.httpClient = httpClient }
+
+    public func fetchUsage(
+        credentials: OAuthCredentials,
+        attributes: [String: String]
+    ) async throws -> UsageResult {
+        let limits = try await object(ProviderEndpoints.CCode.limitsEndpoint, credentials, endpoint: "ccode limits")
+        // A body without a windows object is not this endpoint's answer and must not read as
+        // "this plan has no limits" — a failed read keeps the previous readings.
+        guard limits["windows"] is [String: Any] else {
+            throw ProviderError.malformedPayload("ccode limits has no windows")
+        }
+        let key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key")
+        return UsageResult(windows: CCodeUsageParser.parse(limits), plan: CCodeUsageParser.plan(key))
+    }
+
+    /// A key has no refresh grant.
+    public func refresh(credentials: OAuthCredentials) async throws -> OAuthCredentials { credentials }
+
+    private func object(_ url: String, _ credentials: OAuthCredentials, endpoint: String) async throws -> [String: Any] {
+        let response = try await ProviderHTTP.request(
+            httpClient,
+            url: url,
+            headers: [
+                "Authorization": "Bearer \(credentials.accessToken)",
+                "Accept": "application/json",
+            ],
+            endpoint: endpoint)
+        return try ProviderHTTP.decodeObject(response.body, endpoint: endpoint)
+    }
+}

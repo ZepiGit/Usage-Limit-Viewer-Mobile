@@ -81,6 +81,7 @@ final class DeviceLoginTests: XCTestCase {
         XCTAssertEqual(DeviceLoginSupport.style(for: .opencode), .pastedKey)
         XCTAssertEqual(DeviceLoginSupport.style(for: .ollama), .pastedKey)
         XCTAssertEqual(DeviceLoginSupport.style(for: .minimax), .pastedKey)
+        XCTAssertEqual(DeviceLoginSupport.style(for: .ccode), .pastedKey)
         XCTAssertTrue(DeviceLoginSupport.acceptsPastedKey(.kimi))
         XCTAssertFalse(DeviceLoginSupport.acceptsPastedKey(.codex))
         XCTAssertEqual(DeviceLoginSupport.supported, ProviderID.allCases)

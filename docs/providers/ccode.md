@@ -1,0 +1,13 @@
+# CCode
+
+Add CCode in Accounts and paste a key from [API keys](https://app.ccode.si/keys) in your CCode account. There is no region choice. The app checks the key against the limits endpoint before saving it in Android's encrypted credential store or iOS Keychain. Keys have no refresh grant. If a key has expired or been revoked, CCode returns 401 and the app asks you to reconnect with a new key.
+
+CCode's [API documentation](https://ccode.si/docs/api) says the Free plan works only in the CCode app. Keys for other apps require a paid plan (Starter or Pro). Usage Limits Mobile does not identify itself as the CCode app. If CCode refuses the key with `403 plan_required`, the app shows “Access denied for this account” without asking you to sign in again. The key screen explains the paid-plan requirement before you paste.
+
+Usage comes from `GET https://api.ccode.si/v1/limits`. The plan name comes from `GET https://api.ccode.si/v1/key` (`plan`: Free, Starter or Pro). For both requests the app sets `Authorization: Bearer <key>` and `Accept: application/json`. Android reads the plan when you add the key; iOS reads it on each refresh. On both platforms, re-add the key to update the saved plan name.
+
+The response's top-level `windows` hold `five_hour` (also accepted as `5h`), `weekly` and `monthly`. The app shows them as 5h limit, Weekly and Monthly (a 30-day window). Each counts dollars. The app prefers `used / limit` for the share used and falls back to the whole-number `percent` if either dollar figure cannot be read. If both figures are readable but usage is negative or the limit is zero or negative, the share stays unknown. CCode charges after each request, so spending can go over the limit; the app shows that window as exhausted. The reset time is read from the ISO timestamp in `resets_at`. A window that has not started has no reset time. The app omits absent windows and does not read `tiers`, `models` (per-model caps) or `limited`. If the response lacks a `windows` object, the app keeps the previous reading.
+
+The response names no user, so a one-way key digest identifies the local account. Pasting the same key updates that account; rotating the key creates a new account. Removing an account deletes the local key. To revoke the key, use CCode's key page.
+
+The endpoints, plans and error codes come from CCode's API documentation, read on 2026-12-03. The first CCode case in [`provider-payload-mapping.json`](../../shared/test-vectors/provider-payload-mapping.json) records the response shape seen on 2026-11-30 with a Free-plan key and a client that identified itself as the CCode app. No live account was checked with Usage Limits Mobile, so its access with a Free-plan key is unverified.

@@ -5,10 +5,10 @@ import XCTest
 import FoundationNetworking
 #endif
 
-/// Kimi's China / International regions, and the two key-only providers Z.ai and OpenCode Go.
+/// Kimi's China / International regions, and the key-only providers Z.ai, OpenCode Go and CCode.
 ///
 /// Every key and token is synthetic. Fixtures are the shapes recorded in
-/// docs/providers/zai.md and docs/providers/opencode.md.
+/// docs/providers/zai.md, docs/providers/opencode.md and docs/providers/ccode.md.
 final class RegionalProvidersTests: XCTestCase {
 
     private let now = Date(timeIntervalSince1970: 1_757_000_000)
@@ -469,6 +469,53 @@ final class RegionalProvidersTests: XCTestCase {
         XCTAssertEqual(saved?.providerData["region"], "cn")
         let accounts = await subject.usage()
         XCTAssertEqual(accounts.count, 2)
+    }
+
+    // MARK: - CCode
+
+    static let ccodeLimits = #"""
+    {"plan":"pro","windows":{
+      "five_hour":{"used":3.5,"limit":14,"remaining":10.5,"percent":25,"resets_at":"2026-12-03T16:00:00Z"},
+      "weekly":{"used":35,"limit":35,"remaining":0,"percent":100,"resets_at":"2026-12-07T00:00:00Z"},
+      "monthly":{"used":7,"limit":70,"remaining":63,"percent":10,"resets_at":"2026-12-30T00:00:00Z"}},
+     "models":{},"limited":null}
+    """#
+
+    static let ccodeKey = #"{"id":"key-id","prefix":"sk-lg-synthetic","plan":"pro"}"#
+
+    func testCCodeClientSendsOnlyTheBearerKeyAndReadsThePlanFromTheKeyRoute() async throws {
+        let (http, transport) = client([(200, Self.ccodeLimits), (200, Self.ccodeKey)])
+        let result = try await CCodeClient(httpClient: http)
+            .fetchUsage(credentials: OAuthCredentials(accessToken: "sk-lg-synthetic"), attributes: [:])
+        XCTAssertEqual(result.windows.map(\.label), ["5h limit", "Weekly", "Monthly"])
+        XCTAssertEqual(result.windows.map(\.category), [.fiveHour, .weekly, .monthly])
+        XCTAssertEqual(result.windows.map(\.periodSeconds), [18_000, 604_800, 2_592_000])
+        XCTAssertEqual(result.windows.map(\.exhausted), [false, true, false])
+        XCTAssertEqual(result.windows.map(\.scope), [.global, .global, .global])
+        XCTAssertEqual(result.plan, "Pro")
+
+        let requests = await transport.requests
+        XCTAssertEqual(requests.map { $0.url?.absoluteString },
+                       ["https://api.ccode.si/v1/limits", "https://api.ccode.si/v1/key"])
+        for request in requests {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-lg-synthetic")
+            // The scripted transport sits before URLSession, so this sees only what the client
+            // set. CCode's own app sends `User-Agent: Bun/…`; that is deliberately not copied.
+            XCTAssertNil(request.value(forHTTPHeaderField: "User-Agent"))
+        }
+    }
+
+    func testCCodeKeyIsStoredWithoutRegionUnderItsDigestWithItsPlan() async throws {
+        let (subject, store) = container([(200, Self.ccodeLimits), (200, Self.ccodeKey)])
+        let account = try await subject.completePastedKeyLogin(provider: .ccode, key: " sk-lg-synthetic ")
+        XCTAssertEqual(account.provider, .ccode)
+        XCTAssertNil(account.attributes["region"])
+        XCTAssertEqual(account.externalAccountID, UsageLimitsContainer.pastedKeyIdentity("sk-lg-synthetic"))
+        XCTAssertEqual(account.plan, "Pro")
+        let saved = try await store.load(reference: account.credentialReference)
+        XCTAssertEqual(saved?.accessToken, "sk-lg-synthetic")
+        XCTAssertEqual(ProviderEndpoints.consoleURL(for: .ccode, region: .intl), "https://app.ccode.si/keys")
+        XCTAssertTrue(ProviderRegion.options(for: .ccode).isEmpty)
     }
 
     // MARK: - Adding accounts

@@ -83,6 +83,7 @@ fun apiKeyHintRes(provider: ProviderId): Int? = when (provider) {
     ProviderId.OPENCODE -> R.string.add_api_key_hint_opencode
     ProviderId.OLLAMA -> R.string.add_api_key_hint_ollama
     ProviderId.MINIMAX -> R.string.add_api_key_hint_minimax
+    ProviderId.CCODE -> R.string.add_api_key_hint_ccode
     else -> null
 }
 
