@@ -68,7 +68,7 @@ The same Ollama key can be a usage account and a credit account. Anthropic and O
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/10-providers-dark.png">
-  <img src="docs/images/readme/10-providers-light.png" width="880" alt="Icons and names of the eleven supported subscriptions with what the app reads, and the ten prepaid credit APIs, including Ollama Cloud, MiniMax Token Plan, Vercel AI Gateway, DeepInfra and TokenRouter.">
+  <img src="docs/images/readme/10-providers-light.png" width="880" alt="Icons and names of the twelve supported subscriptions with what the app reads, and the ten prepaid credit APIs, including Ollama Cloud, MiniMax Token Plan, Vercel AI Gateway, DeepInfra and TokenRouter.">
 </picture>
 
 <h2 id="appearance">

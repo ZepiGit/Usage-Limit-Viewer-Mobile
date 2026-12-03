@@ -33,7 +33,7 @@ import org.junit.Test
 /**
  * The shape of the shared provider payload vectors.
  *
- * The file pins how a documented response becomes credit rows or usage windows, and which
+ * The file pins how a documented or measured response becomes credit rows or usage windows, and which
  * failures stay unknown rather than zero. Both parsers read it — Android here, iOS in
  * `ProviderPayloadMappingVectorsTests` — so a section this file loses or a field one side reads
  * differently has to fail a suite rather than pass as an empty test.

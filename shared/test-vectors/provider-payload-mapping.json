@@ -1,5 +1,5 @@
 {
-  "description": "How each provider's documented response becomes credit rows or usage windows, and which failures stay unknown rather than zero. Every expected value was worked out by hand from the vendor's documented response, not produced by running either parser. Android (ProviderPayloadMappingVectorsTest) and iOS (ProviderPayloadMappingVectorsTests) read this file directly; one section per provider, added as each parser lands.",
+  "description": "How each provider's documented or measured response becomes credit rows or usage windows, and which failures stay unknown rather than zero. Every expected value was worked out by hand from the mapping rules, not produced by running either parser. Android (ProviderPayloadMappingVectorsTest) and iOS (ProviderPayloadMappingVectorsTests) read this file directly; one section per provider, added as each parser lands.",
   "openrouterKeyWindow": [
     {
       "name": "a daily key limit reports the remaining share and resets at the next UTC midnight",
@@ -693,6 +693,22 @@
       }
     },
     {
+      "name": "a non-object five_hour omits the window rather than falling back to 5h; the weekly window still reads 40 percent used",
+      "status": 200,
+      "body": {
+        "windows": {
+          "five_hour": 0,
+          "5h": {"used": 0.5, "limit": 1, "resets_at": "2026-12-03T16:00:00Z"},
+          "weekly": {"used": 1, "limit": 2.5, "resets_at": "2026-12-07T00:00:00Z"}
+        }
+      },
+      "expect": {
+        "windows": [
+          {"id": "ccode-weekly", "usedPercent": 40, "resetAt": "2026-12-07T00:00:00Z"}
+        ]
+      }
+    },
+    {
       "name": "where used or limit is missing, the whole-number percent stands in: 37 and 12 percent used",
       "status": 200,
       "body": {
@@ -710,7 +726,7 @@
       }
     },
     {
-      "name": "dollars are metered after each request, so 1.0425 of 1 dollar, or a percent of 103, is an exhausted window at 100 percent rather than an unknown one",
+      "name": "1.0425 of 1 dollar, or a percent of 103, is an exhausted window at 100 percent rather than an unknown one",
       "status": 200,
       "body": {
         "plan": "starter",

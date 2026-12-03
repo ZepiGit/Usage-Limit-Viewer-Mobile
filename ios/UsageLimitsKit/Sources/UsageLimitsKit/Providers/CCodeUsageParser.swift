@@ -6,9 +6,8 @@ import Foundation
 /// The top-level `windows` hold `five_hour` (also accepted under the alias `5h`), `weekly` and
 /// `monthly` — a 30-day window. Each counts dollars, `used` of `limit`, so the used share is
 /// `used / limit` (more precise than the whole-number `percent`), falling back to `percent` only
-/// when a dollar figure is missing. CCode meters after each request, so `used` can pass `limit`:
-/// such a window is exhausted at 100 %, not unknown — unlike the percent-only providers, where an
-/// out-of-range share stays unknown. A zero limit, a negative figure and a negative percent stay
+/// when a dollar figure is missing. If `used` exceeds `limit`, the window is exhausted at 100 %,
+/// not unknown. A zero limit, a negative figure and a negative percent stay
 /// unknown. `resets_at` is an ISO timestamp; `null` means the window has not started, so it shows
 /// no reset time. An absent window, or one whose value is not an object, is omitted, never zero.
 /// `tiers`, `models` (per-model caps) and `limited` are not read.

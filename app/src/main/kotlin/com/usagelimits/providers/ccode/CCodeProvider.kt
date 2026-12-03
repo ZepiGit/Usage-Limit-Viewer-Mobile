@@ -14,6 +14,9 @@ import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.keyIdentity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -21,8 +24,8 @@ import kotlinx.serialization.json.JsonObject
  * name no user, so the account is filed under a digest of the key. See docs/providers/ccode.md.
  *
  * The Free-plan fixture came from a client that identified itself as the CCode app with
- * `User-Agent: Bun/…`. We deliberately do not copy it. The plan comes from `GET /v1/key`
- * when the key is added, not during usage refreshes.
+ * `User-Agent: Bun/…`. We deliberately do not copy it. When the key is added, its plan name
+ * is read from `GET /v1/key` if available. Usage refreshes only read `GET /v1/limits`.
  */
 class CCodeProvider(private val http: HttpClient) : UsageProvider, KeyLoginCapable {
 
@@ -55,7 +58,15 @@ class CCodeProvider(private val http: HttpClient) : UsageProvider, KeyLoginCapab
         externalAccountId = keyIdentity(credentials.accessToken),
         email = null,
         displayName = null,
-        plan = CCodeUsageParser.plan(get(CCode.KEY_ENDPOINT, credentials)),
+        // A key that can read limits can still be added without its plan name.
+        plan = try {
+            CCodeUsageParser.plan(get(CCode.KEY_ENDPOINT, credentials))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ProviderException) {
+            currentCoroutineContext().ensureActive()
+            null
+        },
     )
 
     override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult =

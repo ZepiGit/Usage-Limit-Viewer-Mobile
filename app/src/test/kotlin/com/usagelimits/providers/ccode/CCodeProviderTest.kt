@@ -84,6 +84,21 @@ class CCodeProviderTest {
     }
 
     @Test
+    fun `a refused plan read still allows adding the key and reading its limits`() = runBlocking {
+        val seen = mutableListOf<RecordedRequest>()
+        val subject = CCodeProvider(scriptedHttp(200 to limits, 403 to "{}", 200 to limits, seen = seen))
+        val credentials = subject.completeLogin(subject.beginLogin(), "ccode-test")
+
+        val profile = subject.fetchProfile(credentials)
+        assertEquals("https://api.ccode.si/v1/key", seen.last().request.url.toString())
+        assertEquals(keyIdentity("ccode-test"), profile.externalAccountId)
+        assertNull(profile.plan)
+
+        val windows = subject.fetchUsage(ccodeAccount(), credentials).windows
+        assertEquals(listOf(25.0, 100.0, 10.0), windows.map { it.usedPercent })
+    }
+
+    @Test
     fun `the three windows carry the app's horizon labels, durations and exhaustion`() = runBlocking {
         val seen = mutableListOf<RecordedRequest>()
         val subject = CCodeProvider(scriptedHttp(200 to limits, seen = seen))

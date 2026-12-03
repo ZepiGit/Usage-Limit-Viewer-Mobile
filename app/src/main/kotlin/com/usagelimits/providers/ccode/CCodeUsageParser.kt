@@ -17,10 +17,9 @@ import kotlinx.serialization.json.JsonObject
  * The three windows count dollars: `used` of `limit`, both JSON numbers or numeric strings.
  * `used / limit` is preferred over the whole-number `percent` because it is more precise, but
  * when the dollar figures are present and unusable (a zero limit, a negative figure) the share
- * stays unknown instead of falling back. Dollars are metered after each request, so `used`
- * can pass `limit`: that reads as exhausted at 100 %, deliberately not as an out-of-range
- * unknown. When a dollar figure is missing, a non-negative `percent` stands in, clamped to
- * 100.
+ * stays unknown instead of falling back. When `used` exceeds `limit`, the share is capped
+ * at 100 % and the window is exhausted. If a dollar figure cannot be read, a non-negative
+ * `percent` stands in, also capped at 100.
  *
  * `resets_at` is an ISO timestamp; `null` (a window that has not started) or an unparseable
  * value means no reset time, and the window keeps its figures. `tiers`, `models` (per-model

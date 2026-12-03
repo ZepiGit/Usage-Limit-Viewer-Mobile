@@ -499,10 +499,21 @@ final class RegionalProvidersTests: XCTestCase {
                        ["https://api.ccode.si/v1/limits", "https://api.ccode.si/v1/key"])
         for request in requests {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-lg-synthetic")
-            // The scripted transport sits before URLSession, so this sees only what the client
-            // set. CCode's own app sends `User-Agent: Bun/…`; that is deliberately not copied.
+            // The Free-plan fixture came from a client that identified itself as the CCode app.
+            // The scripted transport sees our headers before URLSession adds its own.
             XCTAssertNil(request.value(forHTTPHeaderField: "User-Agent"))
         }
+    }
+
+    func testCCodeReadsUsageWhenThePlanEndpointRejectsTheKey() async throws {
+        let (http, transport) = client([(200, Self.ccodeLimits), (403, "{}")])
+        let result = try await CCodeClient(httpClient: http)
+            .fetchUsage(credentials: OAuthCredentials(accessToken: "sk-lg-synthetic"), attributes: [:])
+
+        let paths = await transport.requests.map { $0.url?.path }
+        XCTAssertEqual(paths, ["/v1/limits", "/v1/key"])
+        XCTAssertNil(result.plan)
+        XCTAssertEqual(result.windows.map(\.usedPercent), [25, 100, 10])
     }
 
     func testCCodeKeyIsStoredWithoutRegionUnderItsDigestWithItsPlan() async throws {

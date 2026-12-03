@@ -7,7 +7,7 @@ import FoundationNetworking
 
 /// The shape of the shared provider payload vectors.
 ///
-/// The file pins how a documented response becomes credit rows or usage windows, and which
+/// The file pins how a documented or measured response becomes credit rows or usage windows, and which
 /// failures stay unknown rather than zero. Both parsers read it — iOS here, Android in
 /// `ProviderPayloadMappingVectorsTest` — so a section this file loses or a field one side reads
 /// differently has to fail a suite rather than pass as an empty test.
@@ -536,9 +536,9 @@ final class ProviderPayloadMappingVectorsTests: XCTestCase {
 
     /// CCode's dollar windows: `used / limit` is the used share where both figures are present,
     /// the whole-number `percent` stands in where one is missing, and an over-limit window is
-    /// exhausted at 100 rather than unknown — CCode meters after each request, so `used` can pass
-    /// `limit`. `five_hour` wins over its `5h` alias, absent windows are omitted rather than read
-    /// as zero, and a body without a `windows` object is a failed read that keeps the previous
+    /// exhausted at 100 rather than unknown. `five_hour` wins over its `5h` alias even when the
+    /// primary value is not an object. Absent windows are omitted rather than read as zero, and a
+    /// body without a `windows` object is a failed read that keeps the previous
     /// reading. The client's second request (`/v1/key`) receives the same scripted body, which is
     /// harmless: every success body is a JSON object and every error case fails on `/v1/limits`.
     func testCcodeReadsTheDollarWindowsAndKeepsAMissingWindowsObjectUnknown() async throws {

@@ -947,11 +947,10 @@ public struct MiniMaxClient: SyncProvider, Sendable {
 }
 
 /// CCode, reached with an API key the user pasted. No regions, no refresh grant; the responses
-/// name no user, so the account is filed under a digest of the key. Only the key is sent — CCode's
-/// own app sends `User-Agent: Bun/…`, which its Free plan is gated on, and that is deliberately
-/// not copied. The plan comes from `GET /v1/key`. The Kit takes a pasted key's plan from the
-/// usage read (`completePastedKeyLogin`), so every read asks for it; Android asks once, when the
-/// key is added. See docs/providers/ccode.md.
+/// name no user, so the account is filed under a digest of the key. The Free-plan fixture came
+/// from a client that identified itself as the CCode app. We do not copy its User-Agent.
+/// Each usage read also asks `GET /v1/key` for the plan name; Android asks only when the key is
+/// added. See docs/providers/ccode.md.
 public struct CCodeClient: SyncProvider, Sendable {
     public let providerID = "ccode"
 
@@ -969,8 +968,17 @@ public struct CCodeClient: SyncProvider, Sendable {
         guard limits["windows"] is [String: Any] else {
             throw ProviderError.malformedPayload("ccode limits has no windows")
         }
-        let key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key")
-        return UsageResult(windows: CCodeUsageParser.parse(limits), plan: CCodeUsageParser.plan(key))
+        // A missing plan name must not discard a successful quota read.
+        let key: [String: Any]?
+        do {
+            key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key")
+        } catch let cancellation as CancellationError {
+            throw cancellation
+        } catch {
+            try Task.checkCancellation()
+            key = nil
+        }
+        return UsageResult(windows: CCodeUsageParser.parse(limits), plan: key.flatMap(CCodeUsageParser.plan))
     }
 
     /// A key has no refresh grant.
