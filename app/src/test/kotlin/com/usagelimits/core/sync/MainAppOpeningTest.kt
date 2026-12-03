@@ -37,27 +37,33 @@ class MainAppOpeningTest {
     @Test fun `a failing claim does not kill the opening`() = runTest {
         val presented = mutableListOf<Set<String>>()
         var syncs = 0
-        val opening = MainAppOpening(this, { throw java.io.IOException("disk") }, { presented += it }, { syncs++ }, {})
+        var checks = 0
+        val opening = MainAppOpening(this, { throw java.io.IOException("disk") }, { presented += it }, { syncs++ }, {},
+            checkForUpdate = { checks++ })
         opening.processStarted()
         opening.activityStarted(true)
         opening.job?.join()
         assertTrue(presented.isEmpty())
         assertEquals(1, syncs)
+        assertEquals("a failed claim does not prevent the update check", 1, checks)
     }
 
     @Test fun `either callback order opens once and recreation or resume does not reopen`() = runTest {
         for (processFirst in listOf(true, false)) {
             var openings = 0
-            val opening = MainAppOpening(this, { emptySet() }, {}, { openings++ }, {})
+            var checks = 0
+            val opening = MainAppOpening(this, { emptySet() }, {}, { openings++ }, {}, checkForUpdate = { checks++ })
             if (processFirst) { opening.processStarted(); opening.activityStarted(true) }
             else { opening.activityStarted(true); opening.processStarted() }
             opening.activityStarted(true)
             opening.job?.join()
             assertEquals("one opening despite activity recreation ($processFirst)", 1, openings)
+            assertEquals("one update check despite activity recreation ($processFirst)", 1, checks)
             opening.processStopped()
             opening.activityStarted(true); opening.processStarted()
             opening.job?.join()
             assertEquals("background return is a new opening ($processFirst)", 2, openings)
+            assertEquals("a background return checks for updates again ($processFirst)", 2, checks)
         }
     }
 
@@ -67,12 +73,15 @@ class MainAppOpeningTest {
         for (processFirst in listOf(true, false)) {
             val claimed = mutableListOf<Set<String>>()
             var syncs = 0
-            val opening = MainAppOpening(this, { repository().claimPendingResetConfirmations() }, { claimed += it }, { syncs++ }, {})
+            var checks = 0
+            val opening = MainAppOpening(this, { repository().claimPendingResetConfirmations() }, { claimed += it }, { syncs++ }, {},
+                checkForUpdate = { checks++ })
             if (processFirst) { opening.processStarted(); opening.activityStarted(false) }
             else { opening.activityStarted(false); opening.processStarted() }
             opening.activityStarted(true)
             runCurrent()
             assertEquals("non-main interval enqueues no on-open sync ($processFirst)", 0, syncs)
+            assertEquals("non-main interval checks for no update ($processFirst)", 0, checks)
             assertEquals("widget configuration leaves the reset pending ($processFirst)", 2500L,
                 db.accountDao().getById(id)!!.pendingResetConfirmationAt)
             opening.processStopped()
@@ -80,6 +89,7 @@ class MainAppOpeningTest {
             opening.job?.join()
             assertEquals(listOf(setOf(id)), claimed)
             assertEquals("next genuine main opening enqueues one sync", 1, syncs)
+            assertEquals("next genuine main opening checks for an update", 1, checks)
             confirm(id)
         }
     }
@@ -101,7 +111,7 @@ class MainAppOpeningTest {
         val opening = MainAppOpening(this, { repository(accounts).claimPendingResetConfirmations() }, { claimed += it }, {
             syncs++
             syncJobs += launch { repository().saveSnapshot(reading(id, 2500, 4000)) }
-        }, {})
+        }, {}, checkForUpdate = {})
         opening.processStarted(); opening.activityStarted(true)
         entered.await()
         try {

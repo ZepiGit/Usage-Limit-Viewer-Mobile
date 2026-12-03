@@ -4,13 +4,18 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Joins process ON_START and the interval's first activity start, in either callback order. */
+/**
+ * Joins process ON_START and the interval's first activity start, in either callback order; an
+ * opening also checks for an app update, whose policy decides itself whether to ask the network.
+ */
 internal class MainAppOpening(
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val claim: suspend () -> Set<String>,
     private val present: (Set<String>) -> Unit,
     private val enqueueSync: () -> Unit,
     private val stopPlayback: () -> Unit,
+    /** Asks the release channel once per opening; it decides itself whether to ask the network. */
+    private val checkForUpdate: () -> Unit,
 ) {
     var job: kotlinx.coroutines.Job? = null
         private set
@@ -18,6 +23,7 @@ internal class MainAppOpening(
 
     private fun open() {
         val current = ++generation
+        checkForUpdate()
         val previous = job
         job = scope.launch {
             previous?.join()

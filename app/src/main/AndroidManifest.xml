@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!--
       Adaptive by default: resizeable so the app is a first-class citizen in split-screen,
@@ -140,6 +141,12 @@
             android:name=".core.oauth.SignInKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+
+        <!--
+          Receives PackageInstaller's answer for an in-app update session. Not exported: only
+          the app's own PendingIntent, sent by the system, reaches it.
+        -->
+        <receiver android:name=".core.update.UpdateInstallReceiver" android:exported="false" />
 
         <receiver
             android:name=".widget.CompactUsageWidgetReceiver"
