@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -142,17 +143,16 @@ fun UsageBar(
 }
 
 /**
- * The track and its fill, shared by both bars so they clip and animate identically.
+ * The track and fill shared by quota and progress bars so they clip and animate alike.
  *
  * The animated length is read only while drawing. Read in composition it would recompose and
  * remeasure the bar on every frame of the fill, and a display-mode flip moves every bar on
  * screen at once.
  */
 @Composable
-private fun QuotaBarTrack(target: Float, fill: Color?, modifier: Modifier, height: Dp) {
+private fun QuotaBarTrack(target: Float, fill: Color?, modifier: Modifier, height: Dp, track: Color = UsageColors.Rule) {
     val motion = UsageMotion.current
     val animated = animateFloatAsState(targetValue = target, animationSpec = motion.move(), label = "usageBar")
-    val track = UsageColors.Rule
 
     Box(
         modifier = modifier
@@ -172,6 +172,17 @@ private fun QuotaBarTrack(target: Float, fill: Color?, modifier: Modifier, heigh
                 }
             },
     )
+}
+
+/**
+ * Progress of a wait the app can measure, such as an update download: the quota bar's shape and
+ * motion with an ink fill, because progress is app chrome, not data. The track is the control
+ * tone: the bar sits on a raised dialog, where the rule tone all but disappears in Light paper.
+ */
+@Composable
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+    val value = fraction.coerceIn(0f, 1f)
+    QuotaBarTrack(value, UsageColors.Ink, modifier.progressSemantics(value), height, track = UsageColors.Control)
 }
 
 /** A severity dot: the only place a status hue appears. */

@@ -10,7 +10,7 @@ This describes the integrated Android and iOS software as shipped in 0.5.2 on `m
 
 ## Code layout
 
-Android has one `:app` Gradle module. `core/` contains models, networking, authentication, storage, settings and sync. `providers/` owns each service's endpoints and parsers. `feature/` contains screens and ViewModels, `ui/` shared presentation, and `widget/` home-screen rendering. `AppContainer` wires dependencies through constructors.
+Android has one `:app` Gradle module. `core/` contains models, networking, authentication, storage, settings, sync and the Android update check. `providers/` owns each service's endpoints and parsers. `feature/` contains screens and ViewModels, `ui/` shared presentation, and `widget/` home-screen rendering. `AppContainer` wires dependencies through constructors.
 
 On iOS, `UsageLimitsKit` owns provider clients, authentication, models and sync. The app handles browser presentation and background work; the widget extension reads the published App Group snapshot. The platforms share behavior, not a database or credentials.
 
@@ -105,6 +105,18 @@ On iOS the app writes the pinned-accounts switch and the pinned account IDs into
 The App Group snapshot keeps its dates exact. A whole-second date is written as an ISO 8601 string, a date with a fraction as seconds since the Foundation reference date, and the reader accepts both, so snapshots from earlier builds still decode. The fraction matters because a reset inside a second can change an account's headline, and the app and a widget entry must rank at the same instant. An earlier build cannot read a snapshot that holds a fractional date, which is nearly every new one: after a downgrade its widgets show "Can't read usage" until that build's app writes the file again.
 
 On Android 13+, first-launch notification permission handling is recorded in the settings DataStore, including existing grants; earlier Android versions need no runtime request. Settings shows current authorization without disabling alert preferences and offers a dialog retry or system settings. Android cannot distinguish dismissal from permanent denial, so both recover through system settings. iOS uses `UNUserNotificationCenter` authorization.
+
+## App updates (Android)
+
+From 0.5.3, Android release builds (`com.usagelimits`) offer a newer published version in a dialog. The check belongs to the main-app opening: `MainAppOpening` asks `AppUpdates` once per opening, alongside the reset-confirmation claim and the on-open sync. `AppUpdates` reads `https://api.github.com/repos/ZepiGit/Usage-Limit-Viewer-Mobile/releases/latest` through `HttpClient`, at most once an hour while the process lives, and evaluates its last answer at every opening; a new process asks again. The request names no API version, so installed builds keep GitHub's default version. A failed or rate-limited request shows nothing.
+
+A release qualifies when it is published and not a prerelease, its tag is `vMAJOR.MINOR.PATCH`, exactly one asset name contains `apk` and ends in `.apk`, and it has a `SHA256SUMS` asset: the asset rule of the release workflow's `publish` job and of the app's Orion Store entry ([Release artifacts](release.md#release-artifacts)). The dialog appears when that version is above the installed `versionName` and above the version the person skipped.
+
+**Update** needs Android's “Install unknown apps” permission for the app; without it the dialog explains and opens that setting, and the download starts when the person returns with it allowed. The app reads `SHA256SUMS` into memory and streams the APK into its cache. It compares the APK's SHA-256 with its `SHA256SUMS` line and, only on a match, writes the APK into a `PackageInstaller` session. Android shows its own confirmation and installs the APK only over an app with the same package name and signing key; the app's process ends during the install. A failed download, a checksum mismatch or a refused install ends in a dialog that names it and offers to try again. **Skip update** stores the version as `update_skipped_version` in the settings DataStore, outside `AppSettings`, so widgets do not repaint; closing the dialog any other way hides it until the next opening. The debug build (`com.usagelimits.debug`) never checks, downloads or installs.
+
+`SHA256SUMS` is published in the same release as the APK, so the comparison catches a damaged or truncated download, not a replaced release; Android's signing-key check on update is what ties the APK to the release key.
+
+iOS has no counterpart: an iOS app cannot install app packages, and iOS updates come through Apple's distribution. The rule exists on one platform only, so it has no shared test vector; the `core/update` unit tests hold it.
 
 ## Widget behaviour reference
 

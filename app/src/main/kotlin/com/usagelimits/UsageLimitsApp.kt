@@ -7,11 +7,15 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.usagelimits.core.sync.MainAppOpening
+import com.usagelimits.core.update.AppUpdates
+import com.usagelimits.core.update.GitHubUpdateSource
+import com.usagelimits.core.update.SessionUpdateInstaller
 import com.usagelimits.ui.HoorayPlayback
 import android.util.Log
 import androidx.work.Configuration
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.sync.SyncWorker
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,12 +74,31 @@ class UsageLimitsApp : Application(), Configuration.Provider {
         statusIconEligibility.observe(com.usagelimits.statusicon.StatusIconPublisher.canShow(this))
 
     internal val hoorayPlayback = HoorayPlayback()
+
+    // Debug builds have no update path: the GitHub APK can replace only com.usagelimits.
+    internal val appUpdates by lazy {
+        AppUpdates(
+            enabled = BuildConfig.APPLICATION_ID == AppUpdates.RELEASE_APPLICATION_ID,
+            installedVersion = BuildConfig.VERSION_NAME,
+            scope = CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
+            io = Dispatchers.IO,
+            source = GitHubUpdateSource(container.httpClient),
+            installer = SessionUpdateInstaller(this),
+            readSkipped = { container.settingsStore.skippedUpdateVersion.first() },
+            writeSkipped = container.settingsStore::skipUpdate,
+            canInstall = { packageManager.canRequestPackageInstalls() },
+            updatesDir = java.io.File(cacheDir, "updates"),
+            now = System::currentTimeMillis,
+        )
+    }
+
     internal val mainOpening = MainAppOpening(
         scope = CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
         claim = { container.repository.claimPendingResetConfirmations() },
         present = hoorayPlayback::open,
         enqueueSync = { SyncWorker.syncOnOpen(this) },
         stopPlayback = hoorayPlayback::stop,
+        checkForUpdate = { appUpdates.check() },
     )
 
     override fun onCreate() {

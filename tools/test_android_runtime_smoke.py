@@ -1188,6 +1188,63 @@ class OverviewReadyTest(unittest.TestCase):
             self.assertFalse(runtime_smoke.overview_ready(root, "previous"))
 
 
+class BaselineUpdateOfferTest(unittest.TestCase):
+    @staticmethod
+    def offer(title, label):
+        return ET.fromstring(f'''<hierarchy>
+          <node package="com.usagelimits" text="{title}" bounds="[55,600][640,645]"/>
+          <node package="com.usagelimits" enabled="true" clickable="true" bounds="[70,770][375,830]">
+            <node package="com.usagelimits" text="{label}" bounds="[91,785][350,812]"/>
+          </node>
+        </hierarchy>''')
+
+    def test_baseline_taps_the_localized_skip_only_once_and_records_it(self):
+        for title, label in (("Update available", "Skip update"), ("Update verfügbar", "Update überspringen")):
+            with self.subTest(title=title), TemporaryDirectory() as directory:
+                root = self.offer(title, label)
+                report = {}
+                smoke = Smoke(Path(directory), "test-device")
+                with patch.object(smoke, "tap") as tap:
+                    self.assertTrue(smoke.skip_update_offer(root, "baseline", report))
+                    self.assertTrue(smoke.skip_update_offer(root, "baseline", report))
+                tap.assert_called_once_with(root[1])
+                self.assertEqual({"title": title, "button": label, "observedDuring": "baseline",
+                                  "hierarchy": "baseline-update-offer.xml"}, report)
+                self.assertEqual(report, json.loads((Path(directory) / "baseline-update-skipped.json").read_text()))
+                self.assertEqual(title, ET.parse(Path(directory) / report["hierarchy"]).getroot()[0].get("text"))
+
+    def test_base_screen_or_a_foreign_dialog_never_taps_skip(self):
+        for root in (self.offer("Usage Limits", "Skip update"),
+                     self.offer("Update available", "Skip update")):
+            if root[0].get("text") == "Update available":
+                root[0].set("package", "other.app")
+            with TemporaryDirectory() as directory:
+                smoke = Smoke(Path(directory), "test-device")
+                report = {}
+                with patch.object(smoke, "tap") as tap:
+                    self.assertFalse(smoke.skip_update_offer(root, "baseline", report))
+                tap.assert_not_called()
+                self.assertEqual({}, report)
+
+    def test_baseline_navigation_waits_for_a_late_offer_to_close_before_tapping_settings(self):
+        offer = self.offer("Update available", "Skip update")
+        overview = OverviewReadyTest.overview("Nothing to monitor yet")
+        settings = SettingsReadinessTest.settings("Provider icons")
+        overview.append(ET.fromstring('''<node package="com.usagelimits" enabled="true" clickable="true"
+            bounds="[480,1400][720,1560]"><node package="com.usagelimits" text="Settings"/></node>'''))
+        with TemporaryDirectory() as directory:
+            smoke = Smoke(Path(directory), "test-device")
+            report = {}
+            with patch.object(smoke, "dump", side_effect=[overview, offer, offer, overview, settings, settings, settings]), \
+                    patch.object(smoke, "tap") as tap, patch.object(smoke, "capture"), \
+                    patch.object(smoke, "adb", return_value="com.usagelimits/.MainActivity"), \
+                    patch.object(runtime_smoke.time, "sleep"):
+                smoke.launch("previous-start", baseline_update=report)
+                smoke.navigate("Settings", "Provider icons", "previous-settings", baseline_update=report)
+            self.assertEqual([unittest.mock.call(offer[1]), unittest.mock.call(overview[-1])], tap.call_args_list)
+            self.assertEqual("previous-settings-before", report["observedDuring"])
+
+
 class SettingsReadinessTest(unittest.TestCase):
     @staticmethod
     def settings(marker):
@@ -1247,9 +1304,9 @@ class SettingsReadinessTest(unittest.TestCase):
                     return tier
                 return baseline if name.startswith("previous-") else top
 
-            def navigate(tab, marker, name, *args):
+            def navigate(tab, marker, name, *args, **kwargs):
                 if tab == "Settings":
-                    navigator.navigate(tab, marker, name, *args)
+                    navigator.navigate(tab, marker, name, *args, **kwargs)
                     reached.append(name)
 
             def adb(*args, **kwargs):
@@ -1299,6 +1356,12 @@ class SettingsReadinessTest(unittest.TestCase):
             self.assertLess(next(i for i, call in enumerate(calls) if call[0] == "navigate"
                                  and call.args[2] == "current-settings"),
                             calls.index(unittest.mock.call.setting_is_disabled("current-persisted")))
+            previous_launch, relaunch = (call for call in calls if call[0] == "launch"
+                                         and call.args[0].startswith("previous-"))
+            self.assertIs(previous_launch.kwargs["baseline_update"], relaunch.kwargs["baseline_update"])
+            result = next(json.loads(call.args[1]) for call in calls
+                          if call[0] == "text" and call.args[0] == "result.json")
+            self.assertEqual("not observed", result["baselineUpdateOffer"])
 
 
 class InvocationTest(unittest.TestCase):

@@ -143,6 +143,12 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     internal val statusIconEligibility: Flow<Boolean?> = dataStore.data
         .map { it[Keys.STATUS_ICON_ELIGIBILITY] }.distinctUntilChanged()
 
+    /** The skipped release is outside [AppSettings], so recording it does not repaint widgets. */
+    internal val skippedUpdateVersion: Flow<String?> = dataStore.data
+        .map { it[Keys.UPDATE_SKIPPED_VERSION] }.distinctUntilChanged()
+
+    internal suspend fun skipUpdate(version: String) = edit { it[Keys.UPDATE_SKIPPED_VERSION] = version }
+
     /** Records one observation and claims only a known blocked-to-allowed edge, atomically. */
     internal suspend fun recordStatusIconEligibility(allowed: Boolean): Boolean {
         var allowedAgain = false
@@ -343,6 +349,7 @@ private object Keys {
     val PERCENT_DISPLAY = stringPreferencesKey("percent_display")
     val STATUS_ICON_ELIGIBILITY = booleanPreferencesKey("status_icon_eligibility")
     val STATUS_ICONS_ENABLED = booleanPreferencesKey("status_icons_enabled")
+    val UPDATE_SKIPPED_VERSION = stringPreferencesKey("update_skipped_version")
     val PINNED_ACCOUNTS = stringPreferencesKey("pinned_account_ids")
     val APP_THEME = stringPreferencesKey("appearance_theme")
     val TEXT_FONT = stringPreferencesKey("appearance_text_font")

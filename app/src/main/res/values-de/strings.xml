@@ -603,4 +603,21 @@
     <!-- Claude Code figure (CH-3): the switch under Claude's provider icon row. -->
     <string name="settings_animate_claude_code_title">Claude-Code-Symbol animieren</string>
     <string name="settings_animate_claude_code_subtitle">Bewegt sich mit Claudes Nutzung in der Übersicht und in den Kontodetails. Aus, wenn in Android „Animationen entfernen“ aktiviert ist.</string>
+
+    <!-- In-app update dialog, Android only (core/update/AppUpdates.kt, feature/update/UpdateDialog.kt). -->
+    <string name="update_title">Update verfügbar</string>
+    <string name="update_body">Usage Limits %1$s ist verfügbar. Installiert ist %2$s.</string>
+    <string name="update_action_update">Aktualisieren</string>
+    <string name="update_action_skip">Update überspringen</string>
+    <string name="update_permission_title">Update erlauben</string>
+    <string name="update_permission_body">Android fragt, bevor eine App ein Update installiert. Erlaube Usage Limits unter „Unbekannte Apps installieren“ und kehre dann hierher zurück.</string>
+    <string name="update_action_open_settings">Einstellungen öffnen</string>
+    <string name="update_downloading_title">Usage Limits %1$s wird heruntergeladen</string>
+    <string name="update_installing_title">Update wird installiert</string>
+    <string name="update_installing_body">Bestätige das Update, wenn Android fragt. Usage Limits wird geschlossen, während Android es installiert.</string>
+    <string name="update_failed_title">Update fehlgeschlagen</string>
+    <string name="update_failed_download">Das Update konnte nicht heruntergeladen werden. Versuche es erneut.</string>
+    <string name="update_failed_checksum">Die heruntergeladene Datei passt nicht zur Prüfsumme, die mit dem Release veröffentlicht wurde. Sie wurde nicht installiert.</string>
+    <string name="update_failed_install">Android hat das Update nicht installiert.</string>
+    <string name="update_action_close">Schließen</string>
 </resources>
