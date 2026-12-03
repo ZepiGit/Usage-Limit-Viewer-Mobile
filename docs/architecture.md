@@ -4,7 +4,7 @@ Provider adapters turn responses into shared account, quota and balance models. 
 
 ## Redesign scope
 
-This describes the integrated Android and iOS software as shipped in 0.5.2 on `main`. Both native apps have Overview, Resets and Settings. List shows every usage window; Dials uses the same headline and automatic account order without List filters.
+This describes the integrated Android and iOS software as shipped in 0.5.3 on `main`. Both native apps have Overview, Resets and Settings. List shows every usage window; Dials uses the same headline and automatic account order without List filters.
 
 [ADR 0001](adr/0001-one-presentation-per-usage-window.md) and [ADR 0002](adr/0002-one-account-headline-per-platform.md) define shared window presentation and account headlines. [ADR 0004](adr/0004-automatic-overview-order-and-stored-order.md) separates automatic Overview/All accounts ranking from stored pin and other selection order. [ADR 0003](adr/0003-status-icons-and-lock-screen-substitute.md#consequences) retains SystemUI's ordering limits, and [ADR 0005](adr/0005-app-and-widget-appearance.md) separates app appearance from widget styling. Retained branch histories include obsolete prototypes for provenance, not as enabled experiments.
 
@@ -149,7 +149,7 @@ All accounts ordering is not pin ordering. Android status icons retain the store
 
 ### iOS widgets
 
-The native WidgetKit behaviour below ships in 0.5.2.
+The native WidgetKit behaviour below ships in 0.5.3.
 
 Add Usage Limits from the Home Screen widget gallery. On iOS 17 and later, configurable Usage Bars, Account Rings and Mini Rings support account selection, provider selection and saved custom layouts. Edit a custom layout's accounts and order in app Settings; widgets using that layout share those choices. Content, transparency and text-tone choices belong to each widget. App palettes and text/figure fonts do not restyle widgets or their in-app configuration previews: those retain the widget palette, `WidgetInk` and system fonts. The bundled app fonts do not enter the extension.
 

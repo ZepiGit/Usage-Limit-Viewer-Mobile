@@ -1,6 +1,6 @@
 # Providers
 
-Supported services in [Usage Limits Mobile](../README.md): twelve subscriptions and ten prepaid credit APIs, on Android and iOS. CCode is not yet in a release; 0.5.2 has the other eleven subscriptions.
+Supported services in [Usage Limits Mobile](../README.md) 0.5.3: twelve subscriptions and ten prepaid credit APIs, on Android and iOS.
 
 [Back to the README](../README.md) · Per-provider setup notes are linked from each name where a dedicated guide exists.
 
