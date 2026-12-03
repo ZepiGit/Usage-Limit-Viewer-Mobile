@@ -405,7 +405,7 @@ jobs:
             echo "::error::Tag version $RELEASE_VERSION does not match source version $SOURCE_VERSION at $RELEASE_COMMIT." >&2
             exit 1
           fi
-          if latest_tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>&1)"; then
+          if latest_tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> latest-release.err)"; then
             latest="${latest_tag#v}"
             if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$latest" = "$RELEASE_VERSION" ] ||
                [ "$(printf '%s\n' "$latest" "$RELEASE_VERSION" | LC_ALL=C sort -V | tail -n 1)" != "$RELEASE_VERSION" ]; then
@@ -413,8 +413,8 @@ jobs:
               exit 1
             fi
           # Only a missing latest release permits the first publication; other API failures stop it.
-          elif ! grep -Eq '^gh: .* \(HTTP 404\)$' <<< "$latest_tag"; then
-            printf '%s\n' "$latest_tag" >&2
+          elif ! grep -Eq '^gh: .*\(HTTP 404\)$' latest-release.err; then
+            cat latest-release.err >&2
             exit 1
           fi
       - name: Publish the release
