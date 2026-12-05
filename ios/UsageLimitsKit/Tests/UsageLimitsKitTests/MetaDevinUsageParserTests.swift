@@ -11,11 +11,11 @@ final class MetaDevinUsageParserTests: XCTestCase {
             let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
             let expected = try XCTUnwrap(vector["windows"] as? [[String: Any]])
             let actual = DevinUsageParser.windows(from: DevinUsageParser.parse(payload))
-            XCTAssertEqual(actual.map(\.id), expected.map { $0["id"] as! String }, vector["name"] as? String)
+            XCTAssertEqual(actual.map(\.id), expected.map { $0["id"] as! String }, (vector["name"] as? String) ?? "")
             for (window, row) in zip(actual, expected) {
-                XCTAssertEqual(window.usedPercent, row["usedPercent"] as? Double, vector["name"] as? String)
+                XCTAssertEqual(window.usedPercent, row["usedPercent"] as? Double, (vector["name"] as? String) ?? "")
                 let resetMillis = window.resetAt.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
-                XCTAssertEqual(resetMillis, row["resetAt"] as? Int64, vector["name"] as? String)
+                XCTAssertEqual(resetMillis, row["resetAt"] as? Int64, (vector["name"] as? String) ?? "")
             }
         }
     }

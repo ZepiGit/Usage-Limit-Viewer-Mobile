@@ -410,7 +410,7 @@ final class ClaudeUsageParserTests: XCTestCase {
         for vector in vectors {
             let body = try XCTUnwrap(vector["payload"] as? [String: Any])
             let expected = try XCTUnwrap(vector["expectedInvalid"] as? Bool)
-            XCTAssertEqual(ClaudeUsageParser.hasInvalidUsage(body), expected, vector["name"] as? String)
+            XCTAssertEqual(ClaudeUsageParser.hasInvalidUsage(body), expected, (vector["name"] as? String) ?? "")
         }
     }
 }

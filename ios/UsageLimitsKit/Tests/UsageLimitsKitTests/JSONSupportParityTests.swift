@@ -18,7 +18,7 @@ final class JSONSupportParityTests: XCTestCase {
             let epoch = try XCTUnwrap(vector["epoch"] as? NSNumber).int64Value
             let expected = (vector["expectedMillis"] as? NSNumber)?.int64Value
             let actual = JSONSupport.date(epoch: epoch).map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
-            XCTAssertEqual(actual, expected, vector["name"] as? String)
+            XCTAssertEqual(actual, expected, (vector["name"] as? String) ?? "")
         }
     }
 
