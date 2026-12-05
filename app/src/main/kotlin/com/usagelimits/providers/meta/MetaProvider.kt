@@ -13,6 +13,7 @@ import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.pollWaitMs
+import com.usagelimits.providers.throttledWait
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -212,9 +213,11 @@ class MetaProvider(
             } catch (_: ProviderException.ServerError) {
                 delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 continue
-            } catch (_: ProviderException.RateLimited) {
-                intervalMs = increasePollInterval(intervalMs)
-                delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
+            } catch (e: ProviderException.RateLimited) {
+                // A 429 means slow down, not a failed sign-in: the code stays valid.
+                val throttled = throttledWait(e.retryAfterMs, intervalMs, challenge.expiresAt - nowMs())
+                intervalMs = throttled.intervalMs
+                delay(throttled.waitMs)
                 continue
             }
 
