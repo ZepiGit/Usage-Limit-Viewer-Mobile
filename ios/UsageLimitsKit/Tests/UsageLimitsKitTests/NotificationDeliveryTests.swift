@@ -121,16 +121,22 @@ final class NotificationDeliveryTests: XCTestCase {
             }
             await SerialScheduling.settle()
 
-            await provider.set(credits: 2)
-            _ = try await subject.refresh()
-            let newer = Task {
-                try await subject.deliverNotifications { events in
-                    await shade.post(events)
-                    return []
+            let newer: Task<Void, Error>
+            do {
+                await provider.set(credits: 2)
+                _ = try await subject.refresh()
+                newer = Task {
+                    try await subject.deliverNotifications { events in
+                        await shade.post(events)
+                        return []
+                    }
                 }
+                // Everything that can run does: a newer delivery not made to wait has posted by now.
+                await SerialScheduling.settle()
+            } catch {
+                await hold.release()
+                throw error
             }
-            // Everything that can run does: a newer delivery not made to wait has posted by now.
-            await SerialScheduling.settle()
 
             await hold.release()
             try await older.value
@@ -162,15 +168,21 @@ final class NotificationDeliveryTests: XCTestCase {
             }
             await SerialScheduling.settle()
 
-            await provider.set(credits: 2)
-            _ = try await subject.refresh()
-            let background = Task {
-                try await subject.deliverNotifications { events in
-                    await shade.post(events)
-                    return []
+            let background: Task<Void, Error>
+            do {
+                await provider.set(credits: 2)
+                _ = try await subject.refresh()
+                background = Task {
+                    try await subject.deliverNotifications { events in
+                        await shade.post(events)
+                        return []
+                    }
                 }
+                await SerialScheduling.settle()
+            } catch {
+                await hold.release()
+                throw error
             }
-            await SerialScheduling.settle()
             background.cancel()
 
             await hold.release()
@@ -253,7 +265,12 @@ final class NotificationDeliveryTests: XCTestCase {
                 }
             }
             await SerialScheduling.settle()
-            try await subject.remove(id: "a")
+            do {
+                try await subject.remove(id: "a")
+            } catch {
+                await hold.release()
+                throw error
+            }
             await hold.release()
             try await inFlight.value
 

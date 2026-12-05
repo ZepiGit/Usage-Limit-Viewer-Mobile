@@ -3,7 +3,6 @@ package com.usagelimits.core.oauth
 import com.usagelimits.core.network.ProviderException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -70,9 +69,19 @@ class LoopbackServerTest {
             }
         }
 
-        // Let accept() actually start blocking before pulling the rug out.
-        delay(400)
-        loginJob.cancel()
+        // A stray request that no redirect answers: once its reply arrives the wait loop is
+        // running and goes back to accepting, so the cancel below hits a live wait.
+        try {
+            withContext(Dispatchers.IO) {
+                Socket(InetAddress.getByName("127.0.0.1"), port).use { client ->
+                    client.getOutputStream().write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(Charsets.UTF_8))
+                    client.getOutputStream().flush()
+                    client.getInputStream().readBytes()
+                }
+            }
+        } finally {
+            loginJob.cancel()
+        }
         loginJob.join()
 
         assertTrue("port $port was still bound after cancellation", portIsFree(port))
@@ -85,7 +94,6 @@ class LoopbackServerTest {
         server.start()
 
         val redirect = async(Dispatchers.IO) { server.awaitRedirect(timeoutMs = 20_000) }
-        delay(200)
 
         val reply = withContext(Dispatchers.IO) {
             Socket(InetAddress.getByName("127.0.0.1"), port).use { client ->
@@ -115,7 +123,6 @@ class LoopbackServerTest {
         assertTrue("the OS must choose a usable loopback port", port > 0)
 
         val redirect = async(Dispatchers.IO) { server.awaitRedirect(timeoutMs = 20_000) }
-        delay(200)
 
         withContext(Dispatchers.IO) {
             Socket(InetAddress.getByName("127.0.0.1"), port).use { client ->

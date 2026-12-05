@@ -3,6 +3,7 @@ package com.usagelimits
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.WorkManager
+import com.usagelimits.core.sync.resetTestWorkManager
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -48,6 +49,8 @@ class AppLaunchTest {
         // startupJob only *enqueues*; WorkManager's serial executor opens its database — and
         // on SDK < 35 loads the native runtime — afterwards. Wait for it, or it races the next class.
         WorkManager.getInstance(app()).cancelAllWork().result.get()
+        ShadowLooper.idleMainLooper()
+        resetTestWorkManager()
     }
 
     @Test

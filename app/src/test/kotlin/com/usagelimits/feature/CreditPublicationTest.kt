@@ -8,6 +8,7 @@ import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderRegion
+import com.usagelimits.core.sync.resetTestWorkManager
 import com.usagelimits.feature.credits.AddCreditState
 import com.usagelimits.feature.credits.AddCreditViewModel
 import com.usagelimits.providers.credits.CreditRegistry
@@ -45,6 +46,7 @@ class CreditPublicationTest {
         viewModels.clear()
         WorkManager.getInstance(app).cancelAllWork().result.get()
         ShadowLooper.idleMainLooper()
+        resetTestWorkManager()
         Dispatchers.resetMain()
     }
 
