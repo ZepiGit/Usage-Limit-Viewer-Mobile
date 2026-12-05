@@ -2,7 +2,7 @@ import Foundation
 
 /// Reads Kimi Code's `GET /coding/v1/usages`.
 ///
-/// The response carries two kinds of window, and — this is the part worth knowing — they report
+/// The legacy windows report
 /// consumption in OPPOSITE terms:
 ///
 /// - the weekly block under `usage` has `limit` and `used`, and never `remaining`
@@ -25,7 +25,24 @@ public enum KimiUsageParser {
         var windows: [UsageWindow] = []
         if let weekly = weeklyWindow(payload) { windows.append(weekly) }
         windows.append(contentsOf: rateLimitWindows(payload))
+        if !windows.contains(where: { $0.category == .monthly }), let monthly = monthlyWindow(payload) {
+            windows.append(monthly)
+        }
         return windows
+    }
+
+    private static func monthlyWindow(_ payload: [String: Any]) -> UsageWindow? {
+        guard let total = JSONSupport.object(JSONSupport.object(payload, "usages"), "limit_month_total"),
+              let ratio = JSONSupport.double(total, "used_ratio"), (0...1).contains(ratio) else { return nil }
+        return UsageWindow(
+            id: "kimi-monthly",
+            label: "Monthly",
+            category: .monthly,
+            usedPercent: ratio * 100,
+            periodSeconds: 30 * 24 * 60 * 60,
+            resetAt: resetInstant(total),
+            exhausted: ratio == 1
+        )
     }
 
     /// The membership's weekly request allowance, which Kimi states as `used`.

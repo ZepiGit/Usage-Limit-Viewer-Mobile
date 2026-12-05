@@ -18,4 +18,6 @@ Tokens and keys stay bound to their region. Pasted keys have no refresh grant; a
 
 The weekly `usage` block reports `limit` and `used`; rolling `limits[].detail` commonly reports `limit` and `remaining`. Reported consumption takes precedence over a value derived from remaining quota. Zero or absent capacity drops the window rather than producing a percentage.
 
+If `limits[]` does not already provide a monthly window, the app reads the account-wide total from `usages.limit_month_total`. A `used_ratio` from 0 to 1 becomes 0% to 100% used, and `reset_time` gives the reset. The code-only breakdown (`limit_month_code`) is not a substitute for the total. This format comes from the Kimi client source, not from a response observed on an account.
+
 Window duration follows `window.duration` and `window.timeUnit`, independent of array position. `resetTime` accepts ISO timestamps or epoch seconds/milliseconds. Removing an account deletes its local credential; revoke it separately in Kimi's console.

@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Reads Kimi Code's `GET /coding/v1/usages`.
  *
- * The response carries two kinds of window, and — this is the part worth knowing — they report
+ * The legacy windows report
  * consumption in OPPOSITE terms:
  *
  *   - the weekly block under `usage` has `limit` and `used`, and never `remaining`
@@ -36,7 +36,24 @@ object KimiUsageParser {
         val windows = mutableListOf<UsageWindow>()
         weeklyWindow(payload)?.let(windows::add)
         windows += rateLimitWindows(payload)
+        if (windows.none { it.category == WindowCategory.MONTHLY }) {
+            monthlyWindow(payload)?.let(windows::add)
+        }
         return windows
+    }
+
+    private fun monthlyWindow(payload: JsonObject): UsageWindow? {
+        val total = JsonSupport.obj(JsonSupport.obj(payload, "usages"), "limit_month_total") ?: return null
+        val ratio = JsonSupport.double(total, "used_ratio")?.takeIf { it in 0.0..1.0 } ?: return null
+        return UsageWindow(
+            id = "kimi-monthly",
+            label = "Monthly",
+            category = WindowCategory.MONTHLY,
+            usedPercent = ratio * 100.0,
+            periodSeconds = 30L * 24 * 60 * 60,
+            resetAt = resetInstant(total),
+            exhausted = ratio == 1.0,
+        )
     }
 
     /** The membership's weekly request allowance, which Kimi states as `used`. */
