@@ -27,7 +27,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Where the add-account flow currently is. */
 sealed interface AddAccountState {
@@ -125,7 +127,11 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
     /** Hands the key the user pasted to the login job that is waiting for it. */
     fun submitApiKey(key: String) {
         val trimmed = key.trim()
-        if (trimmed.isNotEmpty()) pendingApiKey?.complete(trimmed)
+        if (trimmed.isNotEmpty() && pendingApiKey?.complete(trimmed) == true) {
+            (_state.value as? AddAccountState.AwaitingApiKey)?.provider?.let {
+                _state.value = AddAccountState.Starting(it)
+            }
+        }
     }
 
     /**
@@ -157,10 +163,10 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
             // port and finish clearing PKCE state before a new attempt creates either.
             previous?.join()
             var keepAlive: Long? = null
+            var keyLogin = false
             try {
                 val provider = container.providerRegistry.forId(providerId)
                     ?: throw ProviderException.Unexpected("Provider unavailable")
-
                 val challenge = when {
                     withKey -> (provider as? KeyLoginCapable)?.keyLoginChallenge(region)
                         ?: throw ProviderException.Unexpected("This provider takes no key")
@@ -169,6 +175,7 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                     region != null -> provider.beginLogin(region)
                     else -> provider.beginLogin()
                 }
+                keyLogin = challenge is LoginChallenge.ApiKey
 
                 when (challenge) {
                     is LoginChallenge.DeviceCode -> {
@@ -227,18 +234,28 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                 val credentials = provider.completeLogin(challenge, typed)
                 val profile = provider.fetchProfile(credentials)
 
-                val account = container.repository.upsertFromLogin(
-                    provider = providerId,
-                    externalAccountId = profile.externalAccountId,
-                    email = profile.email,
-                    displayName = profile.displayName,
-                    plan = profile.plan,
-                    attributes = profile.attributes,
-                )
-
-                // Store credentials only once the account row exists, so a crash cannot leave
-                // a credential nothing references.
-                container.credentialStore.save(account.credentialReference, credentials)
+                val existed = container.repository.accounts().any {
+                    it.provider == providerId && it.externalAccountId == profile.externalAccountId
+                }
+                val account = withContext(NonCancellable) {
+                    val saved = container.repository.upsertFromLogin(
+                        provider = providerId,
+                        externalAccountId = profile.externalAccountId,
+                        email = profile.email,
+                        displayName = profile.displayName,
+                        plan = profile.plan,
+                        attributes = profile.attributes,
+                    )
+                    try {
+                        // Store credentials only once the account row exists, so a crash cannot leave
+                        // a credential nothing references.
+                        container.credentialStore.save(saved.credentialReference, credentials)
+                    } catch (e: Exception) {
+                        if (!existed) container.repository.deleteAccount(saved.localId)
+                        throw e
+                    }
+                    saved
+                }
 
                 container.syncEngine.syncAccount(account)
                 container.publication.cacheMoved()
@@ -246,8 +263,13 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                 chosenRegion = null
                 _state.value = AddAccountState.Success(providerId, account.label)
             } catch (e: ProviderException) {
+                val message = if (keyLogin && (e is ProviderException.Unauthorized || e is ProviderException.Forbidden)) {
+                    context.getString(R.string.add_key_rejected)
+                } else {
+                    storedMessageText(context.resources, e.userMessage())
+                }
                 _state.value = AddAccountState.Failed(
-                    providerId, storedMessageText(context.resources, e.userMessage()), keyAlternative, deviceCodeAlternative, withDeviceCode,
+                    providerId, message, keyAlternative, deviceCodeAlternative, withDeviceCode,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
