@@ -260,6 +260,31 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
     }
 
+    func testACorruptCreditRegisterPreservesPublishedCreditsWithoutBlockingUsage() async throws {
+        let (subject, credentials) = container([
+            (200, #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"8.00"}]}"#),
+        ])
+        try await subject.addCreditAccount(provider: .deepseek, key: "ds-secret")
+        guard case .loaded(let previous) = GlanceSnapshotCodec.loadCredits(fromDirectory: directory) else {
+            return XCTFail("expected the initial credit publication")
+        }
+        let registerFile = directory.appendingPathComponent(CreditRepository.fileName)
+        let register = try Data(contentsOf: registerFile)
+        try Data("not json".utf8).write(to: registerFile)
+        let restarted = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+
+        try await restarted.add(account())
+
+        let published = GlanceSnapshotCodec.read(fromDirectory: directory)
+        XCTAssertEqual(published.accounts.map(\.id), ["a"])
+        XCTAssertEqual(published.credits, previous.credits)
+
+        try register.write(to: registerFile)
+        try await restarted.removeCreditAccount(id: previous.credits[0].id)
+        XCTAssertEqual(GlanceSnapshotCodec.loadCredits(fromDirectory: directory), .empty)
+    }
+
     func testARegisterThatRecoversBeforeTheCheckedReadPublishesItsAccounts() async throws {
         // The plain read failed and answered no accounts; the register became readable before
         // the publish checked it. Publishing the earlier empty list showed "No accounts yet" at

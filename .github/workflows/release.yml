@@ -153,8 +153,9 @@ jobs:
     needs: [metadata, android]
     runs-on: ubuntu-latest
     # Eight rounds revisit all four widget configurations, plus placement and geometry checks.
-    # Individual UI/control deadlines remain bounded in the smoke script.
-    timeout-minutes: 60
+    # Individual UI/control deadlines remain bounded in the smoke script, but the whole matrix
+    # outgrew 60 minutes on main 0f0cf8fb (see android.yml), and this job runs the same checks.
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read

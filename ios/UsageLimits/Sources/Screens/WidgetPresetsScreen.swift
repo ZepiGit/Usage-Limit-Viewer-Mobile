@@ -9,6 +9,7 @@ struct WidgetPresetsScreen: View {
     @State private var presets: [WidgetPreset] = []
     @State private var editing: WidgetPreset?
     @State private var error: String?
+    @State private var loaded = false
 
     var body: some View {
         List {
@@ -30,16 +31,27 @@ struct WidgetPresetsScreen: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(preset.name).foregroundStyle(colors.ink)
-                                Text("\(preset.accountIDs.count) accounts").usageFont(.small).foregroundStyle(colors.muted)
+                                Text("\(preset.accountIDs.filter { id in store.accounts.contains { $0.account.id == id } }.count) accounts").usageFont(.small).foregroundStyle(colors.muted)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(colors.faint)
                         }
                     }
                 }
+                .onDelete { offsets in
+                    var updated = presets
+                    updated.remove(atOffsets: offsets)
+                    Task {
+                        do {
+                            try await WidgetPresetStore.shared.save(updated)
+                            presets = updated
+                            WidgetCenter.shared.reloadAllTimelines()
+                        } catch { self.error = String(localized: "Could not save this layout. Try again.") }
+                    }
+                }
                 Button("New custom layout") {
                     editing = WidgetPreset(name: String(localized: "Custom \(presets.count + 1)"), accountIDs: [])
-                }
+                }.disabled(!loaded)
             }
             .listRowBackground(colors.surface)
             if let error { Section { NoticeLine(message: error, dot: colors.negative) }.listRowBackground(colors.surface) }
@@ -47,7 +59,7 @@ struct WidgetPresetsScreen: View {
         .usageFont(.body)
         .ledgerList().navigationTitle("Widget layouts")
         .task {
-            do { presets = try await WidgetPresetStore.shared.load() }
+            do { presets = try await WidgetPresetStore.shared.load(); loaded = true }
             catch { self.error = String(localized: "Could not load your widget layouts.") }
         }
         .sheet(item: $editing) { preset in

@@ -228,9 +228,6 @@ enum ProviderHTTP {
 public struct CodexClient: SyncProvider, Sendable {
     public let providerID = "codex"
 
-    private static let usageURL = "https://chatgpt.com/backend-api/wham/usage"
-    private static let resetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
-
     /// Shared with the token exchange in `ProviderTokenRefresh.swift`, so one adapter makes one
     /// kind of request through one client.
     let httpClient: UsageHTTPClient
@@ -261,7 +258,7 @@ public struct CodexClient: SyncProvider, Sendable {
 
         let usageResponse = try await ProviderHTTP.request(
             httpClient,
-            url: Self.usageURL,
+            url: ProviderEndpoints.Codex.usageURL,
             method: "GET",
             headers: headers,
             body: nil,
@@ -270,8 +267,6 @@ public struct CodexClient: SyncProvider, Sendable {
         let usagePayload = try ProviderHTTP.decodeObject(usageResponse.body, endpoint: "codex usage")
         let windows = CodexUsageParser.parse(usagePayload, now: now())
         let plan = CodexUsageParser.parsePlan(usagePayload)
-
-        let credits = try await fetchResetCredits(headers: headers, usagePayload: usagePayload)
 
         // The two sources are not the same payload with the same fields. The dedicated endpoint
         // returns `credits`, `available_count` and `total_earned_count` and NO applicable count;
@@ -283,12 +278,16 @@ public struct CodexClient: SyncProvider, Sendable {
         // snake-case container, so a camel-case summary kept its rows and lost both counts.
         let embedded = JSONSupport.object(usagePayload, "rate_limit_reset_credits", "rateLimitResetCredits")
 
+        let credits = try await fetchResetCredits(headers: headers, embedded: embedded)
+
         return UsageResult(
             windows: windows,
             resetCredits: credits.rows,
             resetCreditCount: credits.available,
             applicableResetCreditCount: CodexUsageParser.applicableCreditCount(embedded),
-            plan: plan
+            plan: plan,
+            status: credits.unknown ? .partial : .ok,
+            errorMessage: credits.unknown ? "Some usage data could not be read" : nil
         )
     }
 
@@ -344,12 +343,12 @@ public struct CodexClient: SyncProvider, Sendable {
     /// the pass or pausing the main reading on a throttle.
     private func fetchResetCredits(
         headers: [String: String],
-        usagePayload: [String: Any]
-    ) async throws -> (rows: [ResetCredit], available: Int?) {
+        embedded: [String: Any]?
+    ) async throws -> (rows: [ResetCredit], available: Int?, unknown: Bool) {
         do {
             let response = try await ProviderHTTP.request(
                 httpClient,
-                url: Self.resetCreditsURL,
+                url: ProviderEndpoints.Codex.resetCreditsURL,
                 method: "GET",
                 headers: headers,
                 body: nil,
@@ -359,17 +358,17 @@ public struct CodexClient: SyncProvider, Sendable {
             let payload = try ProviderHTTP.decodeObject(response.body, endpoint: "codex reset credits")
             return (
                 rows: CodexUsageParser.parseResetCredits(payload),
-                available: CodexUsageParser.availableCreditCount(payload)
+                available: CodexUsageParser.availableCreditCount(payload),
+                unknown: false
             )
         } catch let error as CancellationError {
             // Cancellation is the caller's decision, not an endpoint fault to absorb.
             throw error
         } catch {
-            let embedded = JSONSupport.object(usagePayload, "rate_limit_reset_credits", "rateLimitResetCredits")
-            return (
-                rows: CodexUsageParser.parseEmbeddedResetCredits(usagePayload),
-                available: CodexUsageParser.availableCreditCount(embedded)
-            )
+            let rows = CodexUsageParser.parseResetCredits(embedded)
+            let available = CodexUsageParser.availableCreditCount(embedded)
+                ?? (embedded?["credits"] is [Any] ? rows.count : nil)
+            return (rows, available, available == nil)
         }
     }
 }
@@ -402,7 +401,7 @@ public struct ClaudeClient: SyncProvider, Sendable {
         // failed the same way on every sync after.
         let response = try await ProviderHTTP.request(
             httpClient,
-            url: "https://api.anthropic.com/api/oauth/usage",
+            url: ProviderEndpoints.Claude.usageURL,
             method: "GET",
             headers: [
                 "Authorization": "Bearer \(credentials.accessToken)",
@@ -558,9 +557,6 @@ public struct AntigravityClient: SyncProvider, Sendable {
 public struct XaiClient: SyncProvider, Sendable {
     public let providerID = "xai"
 
-    private static let creditsURL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
-    private static let billingURL = "https://cli-chat-proxy.grok.com/v1/billing"
-
     /// Shared with the token exchange in `ProviderTokenRefresh.swift`, so one adapter makes one
     /// kind of request through one client.
     let httpClient: UsageHTTPClient
@@ -592,7 +588,7 @@ public struct XaiClient: SyncProvider, Sendable {
         var creditsFailure: Error?
         do {
             let fetched = try await fetchWindows(
-                url: Self.creditsURL,
+                url: "\(ProviderEndpoints.Xai.billingURL)?format=credits",
                 endpoint: "credits billing",
                 headers: headers,
                 parse: XaiBillingParser.parseCredits
@@ -609,7 +605,7 @@ public struct XaiClient: SyncProvider, Sendable {
         var billingFailure: Error?
         do {
             let fetched = try await fetchWindows(
-                url: Self.billingURL,
+                url: ProviderEndpoints.Xai.billingURL,
                 endpoint: "billing",
                 headers: headers,
                 parse: XaiBillingParser.parseBilling
@@ -964,7 +960,7 @@ public struct CCodeClient: SyncProvider, Sendable {
         // A missing plan name must not discard a successful quota read.
         let key: [String: Any]?
         do {
-            key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key")
+            key = try await object(ProviderEndpoints.CCode.keyEndpoint, credentials, endpoint: "ccode key", retries: 0)
         } catch let cancellation as CancellationError {
             throw cancellation
         } catch {
@@ -977,7 +973,9 @@ public struct CCodeClient: SyncProvider, Sendable {
     /// A key has no refresh grant.
     public func refresh(credentials: OAuthCredentials) async throws -> OAuthCredentials { credentials }
 
-    private func object(_ url: String, _ credentials: OAuthCredentials, endpoint: String) async throws -> [String: Any] {
+    private func object(
+        _ url: String, _ credentials: OAuthCredentials, endpoint: String, retries: Int? = nil
+    ) async throws -> [String: Any] {
         let response = try await ProviderHTTP.request(
             httpClient,
             url: url,
@@ -985,7 +983,7 @@ public struct CCodeClient: SyncProvider, Sendable {
                 "Authorization": "Bearer \(credentials.accessToken)",
                 "Accept": "application/json",
             ],
-            endpoint: endpoint)
+            endpoint: endpoint, retries: retries)
         return try ProviderHTTP.decodeObject(response.body, endpoint: endpoint)
     }
 }

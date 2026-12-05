@@ -596,6 +596,10 @@ public enum GlanceModel {
     /// The tightest window of a category — the number worth surfacing in one row.
     ///
     /// Known blocks lead, then measured quotas; unknown optional figures stay available in details.
+    ///
+    /// Severity first, like `longSummaryLine` and Kotlin's `WidgetDataBuilder.summaryLine`: a
+    /// window at zero remaining is exhausted whether or not the provider set the raw flag, so
+    /// ranking on the flag alone could put a blocked row with 70 % left above a spent one.
     private static func summaryLine(
         _ windows: [UsageWindow],
         _ category: WindowCategory
@@ -603,7 +607,8 @@ public enum GlanceModel {
         windows
             .filter { $0.category == category }
             .min { lhs, rhs in
-                if lhs.exhausted != rhs.exhausted { return lhs.exhausted }
+                let lu = urgency(lhs.severity), ru = urgency(rhs.severity)
+                if lu != ru { return lu < ru }
                 return (lhs.remainingPercent ?? .greatestFiniteMagnitude)
                     < (rhs.remainingPercent ?? .greatestFiniteMagnitude)
             }

@@ -116,14 +116,6 @@ public enum Countdown {
             : texts.updatedAgo(duration: format(seconds: secondsAgo, texts: texts))
     }
 
-    /// "Weekly renews 3d 2h". `label` is the window's own and is not translated.
-    public static func renewsLine(
-        label: String, until date: Date, from now: Date,
-        texts: any CountdownTexts = EnglishCountdownTexts()
-    ) -> String {
-        texts.renews(label: label, duration: format(until: date, from: now, texts: texts))
-    }
-
     /// The absolute local time, for a surface that cannot tick.
     ///
     /// A widget recomposes only when its worker updates it, so a relative countdown rendered

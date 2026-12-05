@@ -42,6 +42,18 @@ abstract class UsageWidgetReceiver : GlanceAppWidgetReceiver() {
         SyncWorker.syncIfCacheAged(context)
     }
 
+    /** A removed widget takes its saved settings with it; the row is keyed by the system widget id. */
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val dao = (context.applicationContext as UsageLimitsApp).container.widgetConfigDao
+        // No goAsync() here: Glance's onDeleted has already taken the broadcast's pending result
+        // (glance-appwidget 1.2.0), and a second call returns null. A row left behind by a
+        // process that dies in these few milliseconds is harmless.
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            appWidgetIds.forEach { dao.delete(it) }
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action != Intent.ACTION_TIMEZONE_CHANGED) return

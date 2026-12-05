@@ -339,6 +339,19 @@ final class ConfiguredWidgetPlanningTests: XCTestCase {
         XCTAssertEqual(request.reloadDate(after: now), now.addingTimeInterval(15 * 60))
     }
 
+    // A reset that passed longer ago than the prompt retry window leaves the cache unchanged
+    // until the app publishes; the tile falls back to the routine reload instead of asking
+    // every 15 minutes for days behind an expired sign-in. The exact cutoff is routine too.
+    func testLongOverdueResetFallsBackToTheRoutineReload() {
+        let routine = now.addingTimeInterval(4 * 3600)
+        for overdue in [24 * 3600, 15 * 60] {
+            let request = capture(.loaded(resetting(
+                at: now.addingTimeInterval(-TimeInterval(overdue)),
+                fetchedAt: now.addingTimeInterval(-48 * 3600))))
+            XCTAssertEqual(request.reloadDate(after: now), routine)
+        }
+    }
+
     // A reading taken after its reset already describes the new window: nothing is pending, so
     // the passed reset earns no prompt retry.
     func testResetConfirmedByALaterReadingKeepsTheRoutineReload() {

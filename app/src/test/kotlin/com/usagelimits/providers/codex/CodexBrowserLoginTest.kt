@@ -6,7 +6,6 @@ import com.usagelimits.core.network.ProviderException
 import com.usagelimits.providers.LoginChallenge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -84,6 +83,9 @@ class CodexBrowserLoginTest {
             val challenge = provider.beginLogin()
             assertTrue("browser flow, not a code to carry", challenge is LoginChallenge.Redirect)
             challenge as LoginChallenge.Redirect
+            // Started before the assertions: if one fails, runBlocking cancels this child and its
+            // `finally` closes the listener, so port 1455 is not left bound for the next test.
+            val completing = async(Dispatchers.IO) { provider.completeLogin(challenge, null) }
             assertEquals(Codex.REDIRECT_URI, challenge.redirectUri)
             assertTrue(challenge.authorizationUrl.startsWith("${Codex.AUTHORIZE_URL}?"))
 
@@ -99,7 +101,6 @@ class CodexBrowserLoginTest {
             assertTrue(params.getValue("state").length >= 32)
             assertTrue(params.getValue("code_challenge").isNotBlank())
 
-            val completing = async(Dispatchers.IO) { provider.completeLogin(challenge, null) }
             withContext(Dispatchers.IO) {
                 send(Codex.REDIRECT_PORT, "GET /auth/callback?code=C1&state=${params["state"]} HTTP/1.1")
             }
@@ -192,7 +193,11 @@ class CodexBrowserLoginTest {
         val provider = CodexProvider(answering(tokenJson, bodies))
         val first = provider.beginLogin() as LoginChallenge.Redirect
         val abandoned = async(Dispatchers.IO) { runCatching { provider.completeLogin(first, null) } }
-        delay(300)
+        // A callback for another state is answered and ignored, so once it returns the wait is
+        // running and goes back to accepting; the cancel then hits a live login.
+        withContext(Dispatchers.IO) {
+            send(Codex.REDIRECT_PORT, "GET /auth/callback?code=x&state=not-ours HTTP/1.1")
+        }
         abandoned.cancel()
         abandoned.join()
         assertTrue("the abandoned listener released the port", portIsFree())

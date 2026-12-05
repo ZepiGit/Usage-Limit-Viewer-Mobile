@@ -17,6 +17,7 @@ import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.sync.resetTestWorkManager
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +56,7 @@ class WidgetConfigPublicationTest {
         activity?.pause()?.stop()?.destroy()
         WorkManager.getInstance(app).cancelAllWork().result.get()
         ShadowLooper.idleMainLooper()
+        resetTestWorkManager()
     }
 
     @Test fun `saving widget configuration reschedules presentation without consuming an alert`() = runBlocking {

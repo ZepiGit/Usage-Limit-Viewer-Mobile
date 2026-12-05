@@ -1,7 +1,10 @@
 package com.usagelimits.providers.devin
 
+import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.JsonSupport
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -123,5 +126,29 @@ class DevinQuotaParserTest {
         val window = DevinQuotaParser.parse(snake).single()
         assertEquals("devin-daily", window.id)
         assertEquals("Team", DevinQuotaParser.parsePlan(snake))
+    }
+
+    @Serializable
+    private data class ExpectedWindow(val id: String, val usedPercent: Double, val resetAt: Long?)
+
+    @Serializable
+    private data class IsoResetVector(val name: String, val payload: JsonObject, val windows: List<ExpectedWindow>)
+
+    @Serializable
+    private data class IsoResetFile(val description: String, val vectors: List<IsoResetVector>)
+
+    @Test
+    fun `shared ISO reset vectors keep an epoch placeholder from implying a spent window`() {
+        val vectors = SharedVectors.parse(
+            SharedVectors.file("devin-iso-reset.json").readText(), IsoResetFile.serializer(),
+        ).vectors
+        for (vector in vectors) {
+            val actual = DevinQuotaParser.parse(vector.payload)
+            assertEquals(vector.name, vector.windows.map { it.id }, actual.map { it.id })
+            for ((window, expected) in actual.zip(vector.windows)) {
+                assertEquals(vector.name, expected.usedPercent, window.usedPercent!!, 0.0)
+                assertEquals(vector.name, expected.resetAt, window.resetAt)
+            }
+        }
     }
 }

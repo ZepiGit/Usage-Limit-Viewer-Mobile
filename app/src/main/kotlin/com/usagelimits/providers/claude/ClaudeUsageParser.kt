@@ -100,8 +100,11 @@ object ClaudeUsageParser {
             return value != JsonNull && JsonSupport.double(entry, key)?.let { it in 0.0..100.0 } != true
         }
         if (JsonSupport.array(payload, "limits").any { it is JsonObject && invalid(it, "percent") }) return true
+        val knownKeys = Claude.USAGE_WINDOW_KEYS.map { it.first }.toSet()
         return payload.any { (key, value) ->
-            key !in NON_WINDOW_KEYS && value is JsonObject && invalid(value, "utilization")
+            key !in NON_WINDOW_KEYS && value is JsonObject &&
+                (key in knownKeys || value.containsKey("resets_at") || value.containsKey("resetsAt")) &&
+                invalid(value, "utilization")
         }
     }
 

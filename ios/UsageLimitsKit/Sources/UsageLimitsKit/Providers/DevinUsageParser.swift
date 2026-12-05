@@ -281,7 +281,10 @@ public enum DevinUsageParser {
             if let seconds = Int64(trimmed) {
                 return seconds < JSONSupport.secondsBound ? JSONSupport.date(epoch: seconds) : nil
             }
-            return trimmed.contains(where: { $0 == "T" || $0 == "t" }) ? JSONSupport.date(trimmed) : nil
+            guard trimmed.contains(where: { $0 == "T" || $0 == "t" }) else { return nil }
+            return JSONSupport.date(trimmed).flatMap {
+                $0.timeIntervalSince1970 > 0 ? $0 : nil
+            }
         }
         guard let seconds = JSONSupport.double(source, in: names),
               seconds.rounded() == seconds, seconds >= 0,

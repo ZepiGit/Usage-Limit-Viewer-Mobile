@@ -1,5 +1,6 @@
 package com.usagelimits.feature.resets
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,9 +122,13 @@ fun ResetsScreen(
 
 @Composable
 private fun ResetRow(reset: UpcomingReset, nowMs: Long, zone: ZoneId, isNext: Boolean) {
-    val time = remember(reset.resetAt, zone) {
-        Instant.ofEpochMilli(reset.resetAt).atZone(zone)
-            .format(DateTimeFormatter.ofPattern("HH:mm"))
+    // The phone's 12/24-hour switch decides the clock style; the locale decides its shape.
+    val locale = LocalConfiguration.current.locales[0]
+    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val time = remember(reset.resetAt, zone, locale, is24Hour) {
+        Instant.ofEpochMilli(reset.resetAt).atZone(zone).format(
+            DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (is24Hour) "Hm" else "hm"), locale),
+        )
     }
     val statusLabel = stringResource(SeverityPalette.labelRes(reset.severity))
     val countdown = Countdown.format(reset.resetAt - nowMs, rememberCountdownTexts())

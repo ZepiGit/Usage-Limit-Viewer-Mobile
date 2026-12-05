@@ -56,20 +56,23 @@ enum BackgroundRefresh {
         let minutes = await container.settings().syncIntervalMinutes
         schedule(after: minutes)
 
-        let work = Task {
-            try await container.refresh(automatic: true)
-            try await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        let refresh = Task {
+            _ = try await container.refresh(automatic: true)
         }
 
         // The system's warning that time is up. Cancelling lets the sync engine unwind — with
         // the deliberate exception of a token exchange in flight, which is never cancelled
         // because abandoning one between the rotation and the save loses the account.
-        task.expirationHandler = { work.cancel() }
+        task.expirationHandler = { refresh.cancel() }
 
-        let succeeded = (try? await work.value) != nil
+        let refreshed = (try? await refresh.value) != nil
+        // Keep delivery outside the cancelled task so it can claim alerts from recorded readings.
+        let delivered = (try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) {
+            await NotificationScheduler.post($0)
+        }) != nil
         // Reporting honestly matters: iOS uses the success rate to decide how often to run this
         // app again, so claiming success after a failed refresh buys nothing and claiming
         // failure after a good one costs future runs.
-        task.setTaskCompleted(success: succeeded)
+        task.setTaskCompleted(success: refreshed && delivered && !refresh.isCancelled)
     }
 }

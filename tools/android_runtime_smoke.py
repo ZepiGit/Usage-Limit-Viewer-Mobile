@@ -94,7 +94,32 @@ def run(*args, timeout=40, binary=False, deadline=None):
             if stream:
                 print(stream.decode(errors="replace") if isinstance(stream, bytes) else stream, file=sys.stderr, end="")
         raise
-    return result.stdout if binary else result.stdout.decode().strip()
+    return result.stdout if binary else result.stdout.decode(errors="replace").strip()
+
+
+def receiver_command(adb, command, *, package=DEBUG_PACKAGE, receiver=DEBUG_RECEIVER, extras=(), on_broadcast=None):
+    """Broadcast one evidence-receiver command and return its token and matching completion.
+
+    The completion file belongs to the whole debug package, so a concurrent writer can leave a
+    previous command's state in it; only the state carrying this command's token is ours.
+    """
+    token = uuid.uuid4().hex
+    args = ("shell", "am", "broadcast", "-f", "0x20", "-n", receiver,
+            "--es", "command", command, "--es", "token", token, *extras)
+    broadcast = adb(*args, timeout=120)
+    if on_broadcast is not None:
+        on_broadcast(token, broadcast)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            state = json.loads(adb("exec-out", "run-as", package, "cat",
+                                   "files/status-icon-evidence.json", timeout=8))
+        except (subprocess.SubprocessError, json.JSONDecodeError):
+            state = None
+        if state is not None and state.get("token") == token:
+            return token, state
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+    raise AssertionError("No matching receiver completion token for " + command)
 
 
 def digest(path):
@@ -1520,20 +1545,8 @@ class Smoke:
         # As for the release app above: granted before the first launch, or Android's prompt
         # covers the List on API 33 and later.
         self.adb("shell", "pm", "grant", DEBUG_PACKAGE, "android.permission.POST_NOTIFICATIONS")
-        token = uuid.uuid4().hex
-        self.text(name + "-broadcast.txt", self.adb("shell", "am", "broadcast", "-f", "0x20", "-n", DEBUG_RECEIVER,
-                                                     "--es", "command", "seed", "--es", "token", token, timeout=120))
-        state = None
-        for _ in range(90):
-            try:
-                state = json.loads(self.adb("exec-out", "run-as", DEBUG_PACKAGE, "cat", "files/status-icon-evidence.json",
-                                            timeout=8))
-            except (subprocess.SubprocessError, json.JSONDecodeError):
-                state = None
-            if state is not None and state.get("token") == token:
-                break
-            time.sleep(1)
-        assert state is not None and state.get("token") == token, "The debug build did not confirm the seed"
+        token, state = receiver_command(
+            self.adb, "seed", on_broadcast=lambda token, text: self.text(name + "-broadcast.txt", text))
         self.text(name + "-seed.json", json.dumps(state, indent=2))
         assert state.get("success") is True, "Seed failed: " + str(state.get("error"))
         assert len(state.get("accounts", [])) == 6 and len(state.get("overview", [])) == 6, "Seed did not add six accounts"
@@ -1614,21 +1627,9 @@ class Smoke:
         self.adb("install", "-r", str(apk), timeout=180)
         self.adb("shell", "pm", "grant", DEBUG_PACKAGE, "android.permission.POST_NOTIFICATIONS")
         self.adb("shell", "cmd", "locale", "set-app-locales", DEBUG_PACKAGE, "--locales", locale, "--user", "0")
-        token = uuid.uuid4().hex
-        self.text(name + "-broadcast.txt", self.adb(
-            "shell", "am", "broadcast", "-f", "0x20", "-n", DEBUG_RECEIVER,
-            "--es", "command", "seed-credits", "--es", "token", token, timeout=120))
-        state = None
-        for _ in range(90):
-            try:
-                state = json.loads(self.adb("exec-out", "run-as", DEBUG_PACKAGE, "cat",
-                                            "files/status-icon-evidence.json", timeout=8))
-            except (subprocess.SubprocessError, json.JSONDecodeError):
-                state = None
-            if state is not None and state.get("token") == token:
-                break
-            time.sleep(1)
-        assert state is not None and state.get("token") == token, "The debug build did not confirm the credit seed"
+        token, state = receiver_command(
+            self.adb, "seed-credits",
+            on_broadcast=lambda token, text: self.text(name + "-broadcast.txt", text))
         assert state.get("success") is True, "Credit seed failed: " + str(state.get("error"))
         assert state.get("accounts") == [] and state.get("creditAccounts") == ["Synthetic credit"], state
         self.text(name + "-seed.json", json.dumps(state, indent=2))

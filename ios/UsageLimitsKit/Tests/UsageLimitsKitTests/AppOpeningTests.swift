@@ -172,12 +172,18 @@ final class AppOpeningTests: XCTestCase {
         let original = await container.repository.accounts()
         let sync = Task { try await container.refresh() }
         await gate.waitForEntry()
-        try await container.repository.remove(id: "claude")
-        try await container.repository.upsert(account())
-        let replacement = await container.repository.accounts()
-        XCTAssertNotEqual(original.first?.instanceID, replacement.first?.instanceID)
-        try await oldReading(container.repository)
+        let replacement: [ProviderAccount]
+        do {
+            try await container.repository.remove(id: "claude")
+            try await container.repository.upsert(account())
+            replacement = await container.repository.accounts()
+            try await oldReading(container.repository)
+        } catch {
+            await gate.release()
+            throw error
+        }
         await gate.release()
+        XCTAssertNotEqual(original.first?.instanceID, replacement.first?.instanceID)
         _ = try await sync.value
         let afterOld = await container.repository.usage()
         XCTAssertEqual(afterOld.first?.snapshot?.fetchedAt, Date(timeIntervalSince1970: 1_000))

@@ -1,11 +1,14 @@
 package com.usagelimits.providers.claude
 
+import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageScope
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.JsonSupport
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -780,4 +783,18 @@ class ClaudeUsageParserTest {
         assertEquals(rows.associate { it.usedPercent to it.id }, reordered.associate { it.usedPercent to it.id })
     }
 
+    @Serializable
+    private data class InvalidUsageVector(val name: String, val payload: JsonObject, val expectedInvalid: Boolean)
+
+    @Serializable
+    private data class InvalidUsageFile(val description: String, val vectors: List<InvalidUsageVector>)
+
+    @Test fun `shared vectors warn only on objects that parse as windows`() {
+        val vectors = SharedVectors.parse(
+            SharedVectors.file("claude-invalid-usage.json").readText(), InvalidUsageFile.serializer(),
+        ).vectors
+        for (vector in vectors) {
+            assertEquals(vector.name, vector.expectedInvalid, ClaudeUsageParser.hasInvalidUsage(vector.payload))
+        }
+    }
 }

@@ -304,6 +304,9 @@ public func withAnimation<Result>(_ animation: Any? = nil,
 public extension RangeReplaceableCollection where Self: MutableCollection, Index == Int {
     /// SwiftUI's own helper, which is what an `onMove` handler is expected to call.
     mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {}
+
+    /// SwiftUI's own helper, which is what an `onDelete` handler is expected to call.
+    mutating func remove(atOffsets offsets: IndexSet) {}
 }
 
 public enum DynamicTypeSize: Comparable {

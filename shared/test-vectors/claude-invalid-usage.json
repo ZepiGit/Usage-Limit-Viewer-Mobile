@@ -1,0 +1,30 @@
+{
+  "description": "Synthetic Claude JSON usage responses. An unreadable utilization can warn only on a known flat usage window or a discoverable object with a reset key, never on a blocked non-window object.",
+  "vectors": [
+    {
+      "name": "unrelated telemetry does not trigger a partial read",
+      "payload": {"five_hour": {"utilization": 25}, "telemetry": {"utilization": "bad"}},
+      "expectedInvalid": false
+    },
+    {
+      "name": "known usage without a reset still triggers a partial read",
+      "payload": {"five_hour": {"utilization": "bad"}, "seven_day": {"utilization": 63}},
+      "expectedInvalid": true
+    },
+    {
+      "name": "unfamiliar usage with resets_at still triggers a partial read",
+      "payload": {"five_hour": {"utilization": 25}, "new_pool": {"utilization": "bad", "resets_at": null}},
+      "expectedInvalid": true
+    },
+    {
+      "name": "unfamiliar usage with resetsAt still triggers a partial read",
+      "payload": {"five_hour": {"utilization": 25}, "new_pool": {"utilization": "bad", "resetsAt": "2026-09-20T08:00:00Z"}},
+      "expectedInvalid": true
+    },
+    {
+      "name": "blocked credit usage is not a window even with a reset key",
+      "payload": {"five_hour": {"utilization": 25}, "extra_usage": {"utilization": "bad", "resets_at": null}},
+      "expectedInvalid": false
+    }
+  ]
+}

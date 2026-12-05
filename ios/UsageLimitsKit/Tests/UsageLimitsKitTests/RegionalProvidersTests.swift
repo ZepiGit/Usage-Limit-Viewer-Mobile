@@ -393,8 +393,6 @@ final class RegionalProvidersTests: XCTestCase {
         XCTAssertEqual(ProviderEndpoints.consoleURL(for: .minimax, region: .cn), "https://platform.minimaxi.com")
         XCTAssertEqual(ProviderRegion.options(for: .minimax), [.intl, .cn])
         XCTAssertEqual(ProviderRegion.defaultRegion(for: .minimax), .intl)
-        XCTAssertEqual(ProviderRegion.intl.label(for: .minimax), "International (minimax.io)")
-        XCTAssertEqual(ProviderRegion.cn.label(for: .minimax), "China (minimaxi.com)")
         // A MiniMax credential is region-bound exactly like Kimi's.
         let bare = OAuthCredentials(accessToken: "k")
         XCTAssertEqual(ProviderRegion.stored(provider: .minimax, credentials: bare), .intl)

@@ -3,6 +3,52 @@
   "schema": "Each vector holds one actual provider payload and the complete expected windows in provider order; resetAt is epoch milliseconds, category uses the Swift spelling. Groups of original/reordered/shortened payloads keep stable identities while readings change.",
   "vectors": [
     {
+      "name": "kimi-monthly-plural-only",
+      "provider": "kimi",
+      "payload": {
+        "usages": {
+          "limit_5h": {"used_ratio": 0.125},
+          "limit_7d": {"used_ratio": 0.25},
+          "limit_month_total": {"used_ratio": 0.625, "reset_time": "2026-10-27T00:00:00.000Z"},
+          "limit_month_code": {"used_ratio": 1}
+        }
+      },
+      "expected": [{"id": "kimi-monthly", "label": "Monthly", "category": "monthly", "usedPercent": 62.5, "periodSeconds": 2592000, "resetAt": 1793059200000, "exhausted": false}]
+    },
+    {
+      "name": "kimi-monthly-mixed-with-five-hour",
+      "provider": "kimi",
+      "payload": {
+        "limits": [{"name": "A", "windowSeconds": 18000, "detail": {"limit": 100, "remaining": 75}}],
+        "usages": {"limit_5h": {"used_ratio": 0.75}, "limit_month_total": {"used_ratio": 1}}
+      },
+      "expected": [
+        {"id": "kimi-limit:QQ:18000", "label": "A", "category": "fiveHour", "usedPercent": 25, "periodSeconds": 18000, "resetAt": null, "exhausted": false},
+        {"id": "kimi-monthly", "label": "Monthly", "category": "monthly", "usedPercent": 100, "periodSeconds": 2592000, "resetAt": null, "exhausted": true}
+      ]
+    },
+    {
+      "name": "kimi-monthly-legacy-takes-precedence",
+      "provider": "kimi",
+      "payload": {
+        "limits": [{"name": "A", "windowSeconds": 2592000, "detail": {"limit": 100, "remaining": 75}}],
+        "usages": {"limit_month_total": {"used_ratio": 1}}
+      },
+      "expected": [{"id": "kimi-limit:QQ:2592000", "label": "A", "category": "monthly", "usedPercent": 25, "periodSeconds": 2592000, "resetAt": null, "exhausted": false}]
+    },
+    {
+      "name": "kimi-monthly-invalid-ratio",
+      "provider": "kimi",
+      "payload": {"usages": {"limit_month_total": {"used_ratio": 1.25}, "limit_month_code": {"used_ratio": 0.25}}},
+      "expected": []
+    },
+    {
+      "name": "kimi-monthly-code-only",
+      "provider": "kimi",
+      "payload": {"usages": {"limit_month_code": {"used_ratio": 0.25}}},
+      "expected": []
+    },
+    {
       "name": "kimi-original",
       "provider": "kimi",
       "payload": {

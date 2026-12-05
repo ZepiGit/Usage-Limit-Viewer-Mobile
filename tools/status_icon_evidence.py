@@ -15,10 +15,9 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 import xml.etree.ElementTree as ET
 
-from android_runtime_smoke import bounds, png_frame, png_bytes, scaled_crop
+from android_runtime_smoke import bounds, png_frame, png_bytes, receiver_command, scaled_crop
 
 
 PACKAGE = "com.usagelimits.debug"
@@ -637,37 +636,24 @@ class Evidence:
 
     def command(self, command, account=None):
         self.report["lastAssertion"] = "receiver " + command + (": " + account if account else "")
-        token = uuid.uuid4().hex
-        args = ["shell", "am", "broadcast", "-f", "0x20", "-n", RECEIVER, "--es", "command", command, "--es", "token", token]
-        if account:
-            args += ["--es", "account", account]
-        self.save("command-" + token + ".txt", self.adb(*args, timeout=120))
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            try:
-                response = self.adb("exec-out", "run-as", PACKAGE, "cat", "files/status-icon-evidence.json", timeout=8)
-                state = json.loads(response)
-            except (subprocess.SubprocessError, json.JSONDecodeError):
-                time.sleep(0.5)
-                continue
-            if state.get("token") != token:
-                time.sleep(0.5)
-                continue
-            self.save("command-" + token + ".json", json.dumps(state, indent=2))
-            assert state.get("command") == command, "Receiver command mismatch"
-            assert state.get("success") is True, "Receiver failed: " + str(state.get("error"))
-            assert isinstance(state.get("enabled"), bool) and isinstance(state.get("accounts"), list) and isinstance(state.get("pins"), list), "Receiver result missing state"
-            expected_aliases = set(ACCOUNTS) | ({DUPLICATE_ACCOUNT} if command == "same-provider" else set())
-            assert set(state.get("localIds", {})) == expected_aliases, "Receiver missing/unexpected fixture localIds mapping"
-            if command == "same-provider":
-                assert self.state and state["accounts"] == [*self.state["accounts"], DUPLICATE_ACCOUNT], "Duplicate fixture changed previous account order"
-                assert self.state and all(state["localIds"][alias] == self.state["localIds"][alias] for alias in ACCOUNTS), "Duplicate fixture changed original local IDs"
-                assert state["pins"] == [ACCOUNTS[0], DUPLICATE_ACCOUNT] and state["enabled"], "Duplicate scenario must enable exactly the personal/work Claude pair"
-                assert state.get("duplicateLocalIds") == {"personal": state["localIds"][ACCOUNTS[0]], "work": state["localIds"][DUPLICATE_ACCOUNT]}, "Duplicate completion missing personal/work identity mapping"
-            self.state = state
-            self.last_post = time.monotonic()
-            return state
-        raise AssertionError("No matching receiver completion token for " + command)
+        extras = ("--es", "account", account) if account else ()
+        token, state = receiver_command(
+            self.adb, command, package=PACKAGE, receiver=RECEIVER, extras=extras,
+            on_broadcast=lambda token, text: self.save("command-" + token + ".txt", text))
+        self.save("command-" + token + ".json", json.dumps(state, indent=2))
+        assert state.get("command") == command, "Receiver command mismatch"
+        assert state.get("success") is True, "Receiver failed: " + str(state.get("error"))
+        assert isinstance(state.get("enabled"), bool) and isinstance(state.get("accounts"), list) and isinstance(state.get("pins"), list), "Receiver result missing state"
+        expected_aliases = set(ACCOUNTS) | ({DUPLICATE_ACCOUNT} if command == "same-provider" else set())
+        assert set(state.get("localIds", {})) == expected_aliases, "Receiver missing/unexpected fixture localIds mapping"
+        if command == "same-provider":
+            assert self.state and state["accounts"] == [*self.state["accounts"], DUPLICATE_ACCOUNT], "Duplicate fixture changed previous account order"
+            assert self.state and all(state["localIds"][alias] == self.state["localIds"][alias] for alias in ACCOUNTS), "Duplicate fixture changed original local IDs"
+            assert state["pins"] == [ACCOUNTS[0], DUPLICATE_ACCOUNT] and state["enabled"], "Duplicate scenario must enable exactly the personal/work Claude pair"
+            assert state.get("duplicateLocalIds") == {"personal": state["localIds"][ACCOUNTS[0]], "work": state["localIds"][DUPLICATE_ACCOUNT]}, "Duplicate completion missing personal/work identity mapping"
+        self.state = state
+        self.last_post = time.monotonic()
+        return state
 
     def settled(self):
         time.sleep(max(0, self.last_post + SETTLE_SECONDS - time.monotonic()))

@@ -349,6 +349,18 @@ class CreditScreensRenderTest {
         assertEquals("https://console.x.ai/team/default/api-keys", CreditProviderId.XAI.consoleUrl)
     }
 
+    @Test fun `a failure from another provider is not shown in a newly opened form`() {
+        render {
+            AddCreditScreen(
+                state = AddCreditState.Failed("The key was rejected (HTTP 401)"),
+                onSubmit = { _, _, _, _, _, _ -> }, onCancel = {}, onDone = {},
+            )
+        }
+        compose.onNode(hasText(CreditProviderId.OPENROUTER.displayName)).performScrollTo().performClick()
+        compose.onNode(hasText("Connect ${CreditProviderId.OPENROUTER.displayName}")).assertExists()
+        compose.onNode(hasText("The key was rejected (HTTP 401)", substring = true)).assertDoesNotExist()
+    }
+
     @Test fun `each credit provider has its own readable icon`() {
         val resources = ApplicationProvider.getApplicationContext<Context>().resources
         assertEquals(10, CreditProviderId.entries.map(::creditIcon).distinct().size)

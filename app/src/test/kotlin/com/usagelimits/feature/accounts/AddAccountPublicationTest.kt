@@ -16,6 +16,7 @@ import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.ProviderException
+import com.usagelimits.core.sync.resetTestWorkManager
 import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.ProviderRegistry
@@ -58,6 +59,7 @@ class AddAccountPublicationTest {
         viewModels.clear()
         WorkManager.getInstance(app).cancelAllWork().result.get()
         ShadowLooper.idleMainLooper()
+        resetTestWorkManager()
         Dispatchers.resetMain()
     }
 
