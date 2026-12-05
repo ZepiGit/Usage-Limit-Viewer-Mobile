@@ -43,13 +43,13 @@ private struct MediumAccountRow: View {
                     WidgetProviderMark(account: account, date: now, size: 27, ink: ink)
                 }
                 // A severity dot: the colour-blind-readable twin of the bar colour.
-                // Redundant to VoiceOver, which already hears the percentage.
                 // A healthy account is the default and keeps the slot empty, so titles align.
                 let accountSeverity = account.severity(at: now, staleAfter: staleAfter)
                 Circle()
                     .fill(accountSeverity == .healthy ? Color.clear : SeverityPalette.accent(accountSeverity))
                     .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
+                    .accessibilityLabel(SeverityPalette.label(accountSeverity))
+                    .accessibilityHidden(accountSeverity == .healthy)
                 Text(verbatim: account.title)
                     .usageFont(.bodyStrong)
                     .foregroundColor(ink.primary)

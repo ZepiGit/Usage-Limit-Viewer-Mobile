@@ -49,8 +49,12 @@ struct CreditsProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CreditsEntry>) -> Void) {
         let now = Date()
-        let entries = Self.entries(from: Self.load(), now: now)
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(Self.routineReloadInterval))))
+        let load = Self.load()
+        let entries = Self.entries(from: load, now: now)
+        // A balance file locked before first unlock asks again promptly, like the usage tiles.
+        let reload = load == .unreadable
+            ? WidgetReloadPolicy.lockedRetryDate(now: now) : now.addingTimeInterval(Self.routineReloadInterval)
+        completion(Timeline(entries: entries, policy: .after(reload)))
     }
 
     private static func load() -> GlanceSnapshotCodec.CreditsLoad {

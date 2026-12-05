@@ -25,6 +25,30 @@ final class AppearanceRenderingTests: XCTestCase {
         }
     }
 
+    func testWhiteCreditMarksContrastWithLightPaper() throws {
+        let settings = AppSettings(appearanceTheme: .lightPaper)
+        let palette = UsagePalette(theme: .lightPaper)
+        let surface = try rgb(palette.surface)
+        let providers: [CreditProviderID] = [.xai, .moonshot, .vercelAiGateway, .tokenrouter, .ollama]
+        for provider in providers {
+            let renderer = ImageRenderer(content: ProviderMark(assetName: provider.iconAssetName)
+                .frame(width: 32, height: 32).background(palette.surface).appAppearance(settings))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.uiImage?.cgImage)
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            try pixels.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+            }
+            XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).contains { offset in
+                let ink = UInt32(pixels[offset]) << 16 | UInt32(pixels[offset + 1]) << 8 | UInt32(pixels[offset + 2])
+                return AppearancePalette.contrast(ink, surface) >= 3
+            }, "\(provider.iconAssetName) has no contrasting pixels on Light Paper")
+        }
+    }
+
     func testRegisteredVariableFacesUseActualWeightsAndMoneyUsesRealBold() throws {
         for text in [AppearanceTextFont.robotoFlex, .figtree] {
             let appearance = UsageAppearance(settings: AppSettings(appearanceTextFont: text))
