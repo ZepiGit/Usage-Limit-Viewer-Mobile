@@ -42,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
+import java.io.IOException
 
 /** A reset event on the Resets timeline. */
 data class UpcomingReset(
@@ -222,6 +223,7 @@ class UsageViewModel internal constructor(
             retryAccountStorage()
             return
         }
+        if (refreshing.value) return
         viewModelScope.launch {
             refreshing.value = true
             try {
@@ -362,8 +364,18 @@ class UsageViewModel internal constructor(
         }
     }
 
-    fun setSyncInterval(minutes: Int) {
+    private fun launchSettingsChange(change: suspend () -> Unit) {
         viewModelScope.launch {
+            try {
+                change()
+            } catch (_: IOException) {
+                transientMessage.value = appContext.getString(R.string.message_changes_save_failed)
+            }
+        }
+    }
+
+    fun setSyncInterval(minutes: Int) {
+        launchSettingsChange {
             withContext(NonCancellable) {
                 container.settingsStore.setSyncInterval(minutes)
                 // Read the persisted choice during scheduling so an older caller cannot undo it.
@@ -376,49 +388,49 @@ class UsageViewModel internal constructor(
 
     /** Silences one account, or lets it speak again. */
     fun setAccountNotifications(accountId: String, enabled: Boolean) {
-        viewModelScope.launch {
+        launchSettingsChange {
             container.settingsStore.setAccountNotifications(accountId, enabled)
         }
     }
 
     fun setAppTheme(theme: AppTheme) {
-        viewModelScope.launch { container.settingsStore.setAppTheme(theme) }
+        launchSettingsChange { container.settingsStore.setAppTheme(theme) }
     }
 
     fun setTextFont(font: TextFont) {
-        viewModelScope.launch { container.settingsStore.setTextFont(font) }
+        launchSettingsChange { container.settingsStore.setTextFont(font) }
     }
 
     fun setFigureFont(font: FigureFont) {
-        viewModelScope.launch { container.settingsStore.setFigureFont(font) }
+        launchSettingsChange { container.settingsStore.setFigureFont(font) }
     }
 
     fun setShowSubscriptionTier(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setShowSubscriptionTier(enabled) }
+        launchSettingsChange { container.settingsStore.setShowSubscriptionTier(enabled) }
     }
 
     fun setOverviewLayout(layout: OverviewLayout) {
-        viewModelScope.launch { container.settingsStore.setOverviewLayout(layout) }
+        launchSettingsChange { container.settingsStore.setOverviewLayout(layout) }
     }
 
     fun setOverviewCreditLayout(layout: OverviewCreditLayout) {
-        viewModelScope.launch { container.settingsStore.setOverviewCreditLayout(layout) }
+        launchSettingsChange { container.settingsStore.setOverviewCreditLayout(layout) }
     }
 
     fun setOverviewShowFirst(showFirst: OverviewShowFirst) {
-        viewModelScope.launch { container.settingsStore.setOverviewShowFirst(showFirst) }
+        launchSettingsChange { container.settingsStore.setOverviewShowFirst(showFirst) }
     }
 
     fun setOverviewShowCredits(show: Boolean) {
-        viewModelScope.launch { container.settingsStore.setOverviewShowCredits(show) }
+        launchSettingsChange { container.settingsStore.setOverviewShowCredits(show) }
     }
 
     fun setAnimateClaudeCodeIcon(animate: Boolean) {
-        viewModelScope.launch { container.settingsStore.setAnimateClaudeCodeIcon(animate) }
+        launchSettingsChange { container.settingsStore.setAnimateClaudeCodeIcon(animate) }
     }
 
     fun setPercentDisplay(mode: PercentDisplay) {
-        viewModelScope.launch {
+        launchSettingsChange {
             container.settingsStore.setPercentDisplay(mode)
             // Widgets render the mode from the observed settings; refresh so cold compositions
             // repaint immediately rather than on their next tick.
@@ -428,7 +440,7 @@ class UsageViewModel internal constructor(
 
     /** Turns the status icons on or off; stored and published in turn with every other change. */
     fun setStatusIcons(enabled: Boolean) {
-        viewModelScope.launch { container.statusIconChanges.setEnabled(enabled) }
+        launchSettingsChange { container.statusIconChanges.setEnabled(enabled) }
     }
 
     /**
@@ -438,7 +450,7 @@ class UsageViewModel internal constructor(
     fun setPinned(accountId: String, pinned: Boolean) {
         val request = PinRequest(nextPinRequest++, pinned)
         pinRequests.update { it + (accountId to request) }
-        viewModelScope.launch {
+        launchSettingsChange {
             try {
                 val applied = container.statusIconChanges.setPinned(accountId, pinned)
                 // A refusal of the person's latest wish for this account is told, not dropped:
@@ -465,35 +477,35 @@ class UsageViewModel internal constructor(
 
 
     fun recordNotificationPermissionHandled() {
-        viewModelScope.launch { container.settingsStore.recordNotificationPermissionHandled() }
+        launchSettingsChange { container.settingsStore.recordNotificationPermissionHandled() }
     }
 
     fun setNotifyBelow20(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyBelow20Percent(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyBelow20Percent(enabled) }
     }
 
     fun setNotifyBelow10(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyBelow10Percent(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyBelow10Percent(enabled) }
     }
 
     fun setNotifyResetApproaching(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyOnResetApproaching(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyOnResetApproaching(enabled) }
     }
 
     fun setNotifyCreditExpiring(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyOnResetCreditExpiring(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyOnResetCreditExpiring(enabled) }
     }
 
     fun setNotifyExhausted(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyOnExhausted(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyOnExhausted(enabled) }
     }
 
     fun setNotifyResetCredit(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyOnResetCredit(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyOnResetCredit(enabled) }
     }
 
     fun setNotifyAuthExpired(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setNotifyOnAuthExpired(enabled) }
+        launchSettingsChange { container.settingsStore.setNotifyOnAuthExpired(enabled) }
     }
 
     fun clearMessage() {
