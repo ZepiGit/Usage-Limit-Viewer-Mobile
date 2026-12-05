@@ -385,7 +385,7 @@ final class UsageStore: ObservableObject {
         #endif
         try? await container.prepareForUse()
 
-        credits = await container.credits()
+        await reloadCredits(from: container)
         // The checked read, because a link opened on a cold launch is resolved against this
         // list: read as empty, an unreadable register would send it to "this account is no
         // longer on this device". No alert is raised for it. The detail says what happened
@@ -493,7 +493,7 @@ final class UsageStore: ObservableObject {
             // The container returns the usage as it stands after the sync, rather than leaving
             // this to re-read it: re-reading races the write that just happened.
             accounts = try await container.refresh(automatic: automatic)
-            credits = await container.credits()
+            await reloadCredits(from: container)
             lastError = nil
 
             // Posted from the foreground too, not only from the background task. A user who
@@ -508,7 +508,7 @@ final class UsageStore: ObservableObject {
             // Per-account failures never reach here — the engine records those on the accounts
             // themselves, which is where a user can act on them. This is the whole run failing.
             accounts = await container.usage()
-            credits = await container.credits()
+            await reloadCredits(from: container)
             lastError = error.localizedDescription
         }
 
@@ -605,6 +605,10 @@ final class UsageStore: ObservableObject {
 
     // MARK: - Credits
 
+    private func reloadCredits(from container: UsageLimitsContainer) async {
+        if let cached = try? await container.checkedCredits() { credits = cached }
+    }
+
     /// Proves the key, then stores it. Throws so the sheet can show why it was refused.
     func addCreditAccount(
         provider: CreditProviderID, key: String, label: String, region: ProviderRegion?,
@@ -617,7 +621,7 @@ final class UsageStore: ObservableObject {
         }
         try await container.addCreditAccount(
             provider: provider, key: key, label: label, region: region, teamID: teamID, lowThreshold: lowThreshold)
-        credits = await container.credits()
+        await reloadCredits(from: container)
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
     }
 
@@ -625,7 +629,7 @@ final class UsageStore: ObservableObject {
         guard let container else { return }
         do {
             try await container.updateCreditAccount(id: id, label: label, lowThreshold: lowThreshold)
-            credits = await container.credits()
+            await reloadCredits(from: container)
         } catch {
             lastError = error.localizedDescription
         }
@@ -635,7 +639,7 @@ final class UsageStore: ObservableObject {
         guard let container else { return }
         do {
             try await container.removeCreditAccount(id: id)
-            credits = await container.credits()
+            await reloadCredits(from: container)
         } catch {
             // The row stays: the key is deleted first, so a failure leaves it retryable.
             lastError = error.localizedDescription

@@ -942,6 +942,23 @@ final class CreditsTests: XCTestCase {
         XCTAssertEqual(GlanceSnapshotCodec.load(fromDirectory: directory), .empty)
     }
 
+    func testReaddingACreditKeyWithACorruptRegisterKeepsTheStoredKey() async throws {
+        let (subject, store, transport) = container([
+            ("api.deepseek.com", [(200, #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"8.00"}]}"#)]),
+        ], clock: { [now] in now })
+        let added = try await subject.addCreditAccount(provider: .deepseek, key: "ds-secret")
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(CreditRepository.fileName))
+        let restarted = UsageLimitsContainer(
+            directory: directory, credentials: store, transport: transport, now: { [now] in now })
+
+        do {
+            try await restarted.addCreditAccount(provider: .deepseek, key: "ds-secret")
+            XCTFail("expected a refusal")
+        } catch { XCTAssertEqual(error as? AccountStoreError, .corrupt) }
+        let stored = try await store.load(reference: added.credentialReference)
+        XCTAssertEqual(stored?.accessToken, "ds-secret")
+    }
+
     func testARejectedKeyLeavesNoAccountAndNoKey() async throws {
         let (subject, store, _) = container([("api.deepseek.com", [(401, "{}")])], clock: { [now] in now })
         do {

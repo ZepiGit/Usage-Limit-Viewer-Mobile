@@ -68,7 +68,16 @@ public actor CreditRepository {
 
     public func entries() -> [CreditEntry] {
         ensureLoaded()
-        return ordered().map { CreditEntry(account: $0.account, snapshot: $0.snapshot) }
+        return orderedEntries()
+    }
+
+    func checkedEntries() throws -> [CreditEntry] {
+        try requireLoaded()
+        return orderedEntries()
+    }
+
+    private func orderedEntries() -> [CreditEntry] {
+        ordered().map { CreditEntry(account: $0.account, snapshot: $0.snapshot) }
     }
 
     public func accounts() -> [CreditAccount] {

@@ -411,6 +411,11 @@ public actor UsageLimitsContainer {
         await creditRepository.entries()
     }
 
+    /// The credits, or the reason the credit register could not be read.
+    public func checkedCredits() async throws -> [CreditEntry] {
+        try await creditRepository.checkedEntries()
+    }
+
     /// Proves a pasted key against the provider, then stores the key and the account.
     ///
     /// Nothing is saved when the provider refuses the key, so a wrong key leaves no row and no
@@ -463,11 +468,12 @@ public actor UsageLimitsContainer {
         // its id, so its keychain item, widget selections and place in the list stay where they
         // are. One that reads another team stays apart.
         let legacyID = "credit-\(provider.rawValue)-\(Self.pastedKeyIdentity(trimmed))"
-        let stored = await creditRepository.accounts()
-        let existing = stored.first { $0.id == computed } ?? stored.first {
-            $0.id == legacyID
-                && CreditAccount.accountID(provider: provider, key: trimmed, region: $0.region, teamID: $0.teamID) == computed
-        }
+        let stored = try await checkedCredits()
+        let existing = (stored.first { $0.id == computed } ?? stored.first {
+            let account = $0.account
+            return account.id == legacyID
+                && CreditAccount.accountID(provider: provider, key: trimmed, region: account.region, teamID: account.teamID) == computed
+        })?.account
         let id = existing?.id ?? computed
         let reference = existing?.credentialReference ?? "credit:\(id)"
         if lowThreshold == nil, let storedThreshold = existing?.attributes[CreditAccount.lowThresholdKey] {
@@ -496,7 +502,7 @@ public actor UsageLimitsContainer {
 
     /// Renames an account and sets its own low-balance figure (nil restores the default).
     public func updateCreditAccount(id: String, label: String, lowThreshold: Decimal?) async throws {
-        guard let account = await creditRepository.accounts().first(where: { $0.id == id }) else { return }
+        guard let account = try await checkedCredits().first(where: { $0.id == id })?.account else { return }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? account.provider.displayName
         try await creditRepository.upsert(account.with(label: name, lowThreshold: lowThreshold.flatMap { $0 > 0 ? $0 : nil }))
         await publishCurrent(await repository.usage())
@@ -505,7 +511,7 @@ public actor UsageLimitsContainer {
     /// Forgets a credit account. The key goes first: a failure leaves the row visible and
     /// retryable, where the other order could strand a key nothing references.
     public func removeCreditAccount(id: String) async throws {
-        if let account = await creditRepository.accounts().first(where: { $0.id == id }) {
+        if let account = try await checkedCredits().first(where: { $0.id == id })?.account {
             try await credentials.delete(reference: account.credentialReference)
         }
         try await creditRepository.remove(id: id)
@@ -750,20 +756,32 @@ public actor UsageLimitsContainer {
             guard let checked = try? await repository.checkedUsage() else { return }
             current = checked
         }
-        publish(current, credits: await creditRepository.entries(), settings: await settingsStore.settings())
+        let entries = try? await checkedCredits()
+        let settings = await settingsStore.settings()
+        let time = now()
+        let credits: [GlanceCredit]
+        if let entries {
+            credits = GlanceModel.buildCredits(entries, now: time, staleAfter: settings.staleAfter)
+        } else {
+            switch GlanceSnapshotCodec.loadCredits(fromDirectory: containerDirectory) {
+            case .loaded(let previous): credits = previous.credits
+            case .empty, .missing: credits = []
+            case .unreadable, .corrupt: return
+            }
+        }
+        publish(current, credits: credits, settings: settings, at: time)
     }
 
     /// Publishes the register order; widget scopes select from it at their entry date.
     /// Best-effort: failing to update a tile must never fail the refresh the user is watching.
-    private func publish(_ usage: [AccountUsage], credits: [CreditEntry], settings: AppSettings) {
-        let time = now()
+    private func publish(_ usage: [AccountUsage], credits: [GlanceCredit], settings: AppSettings, at time: Date) {
         try? GlanceSnapshotCodec.write(
             GlanceModel.build(
                 usage, now: time, scope: .allAccounts, staleAfter: settings.staleAfter,
                 providerIcons: settings.providerIcons, percentDisplay: settings.percentDisplay,
                 statusIconsEnabled: settings.statusIconsEnabled,
                 pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: usage.map(\.account)))
-                .with(credits: GlanceModel.buildCredits(credits, now: time, staleAfter: settings.staleAfter)),
+                .with(credits: credits),
             toDirectory: containerDirectory)
 
         // Writing the file is only half of it. A widget extension does not watch the container,
