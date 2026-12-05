@@ -1,0 +1,53 @@
+{
+  "description": "Cross-platform parser parity cases. Expected values are worked out by hand from the payload mapping rules.",
+  "deepseekNullBalanceRow": {
+    "payload": {
+      "is_available": true,
+      "balance_infos": [
+        {"currency": "USD", "total_balance": "12.50"},
+        null
+      ]
+    },
+    "expect": {
+      "balances": [
+        {"currency": "USD", "amount": "12.50"}
+      ]
+    }
+  },
+  "xaiInvalidNestedReset": {
+    "payload": {
+      "config": {
+        "creditUsagePercent": 25,
+        "currentPeriod": {
+          "type": "weekly",
+          "start": "2026-12-01T00:00:00Z",
+          "end": "pending"
+        },
+        "usagePeriodEnd": "2026-12-08T00:00:00Z"
+      }
+    },
+    "now": "2026-12-05T12:00:00Z",
+    "expect": {
+      "usedPercent": 25,
+      "periodSeconds": 604800,
+      "resetAt": "2026-12-08T00:00:00Z"
+    }
+  },
+  "xaiNullProductUsageAlias": {
+    "payload": {
+      "config": {
+        "creditUsagePercent": 50,
+        "productUsage": null,
+        "product_usage": [
+          {"product": "GrokBuild", "usage_percent": 40}
+        ]
+      }
+    },
+    "expect": {
+      "usedPercent": 50,
+      "segments": [
+        {"label": "GrokBuild", "usedPercent": 40}
+      ]
+    }
+  }
+}

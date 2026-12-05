@@ -52,7 +52,7 @@ public enum XaiBillingParser: Sendable {
             }
         }
 
-        let segments = (firstValue(body, ["productUsage", "product_usage"]) as? [Any] ?? [])
+        let segments = JSONSupport.array(body, "productUsage", "product_usage")
             .compactMap { entry -> UsageSegment? in
                 guard let product = entry as? [String: Any],
                       let name = product["product"] as? String,
