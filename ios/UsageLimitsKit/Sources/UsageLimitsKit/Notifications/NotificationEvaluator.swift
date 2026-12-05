@@ -292,12 +292,12 @@ public enum NotificationEvaluator {
             }
 
             if snapshot.failed {
-                // The payload of a failed fetch cannot be trusted for positive findings,
-                // so only the failure itself is interpreted. Expired credentials are the
-                // one failure the user must personally fix, and that is a standing fact.
+                // A failed fetch has no new quota reading, but it carries forward
+                // reconnect status and reset credits.
                 if !muted,
                     settings.notifyOnAuthExpired,
-                    meansSignInExpired(snapshot.errorMessage)
+                    (snapshot.connectionStatus == .reconnectRequired
+                        || meansSignInExpired(snapshot.errorMessage))
                 {
                     // No separator, unlike every other line: this one reads as a sentence, and
                     // it is worded identically on Android. Two platforms phrasing the same
@@ -305,6 +305,16 @@ public enum NotificationEvaluator {
                     findings.append(Event(
                         accountId: id, key: "\(id)|needs-reconnect",
                         line: texts.needsReconnect(name: account.label), isStanding: true))
+                }
+                if !muted {
+                    appendCreditsAvailableFinding(
+                        accountId: id,
+                        accountLabel: account.label,
+                        settings: settings,
+                        snapshot: snapshot,
+                        now: now,
+                        texts: texts,
+                        into: &findings)
                 }
                 continue
             }

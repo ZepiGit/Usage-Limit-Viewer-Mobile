@@ -1,0 +1,30 @@
+{
+  "description": "When a pasted key already names an account, an empty name or low-balance figure keeps the stored value; a typed value replaces it.",
+  "schema": "cases: nonempty array of { name: string; provider: credit provider id; key: string; teamId: string; initialLabel: string; initialThreshold: decimal string; readdLabel: string; readdThreshold: decimal string or null; expectedLabel: string; expectedThreshold: decimal string }.",
+  "cases": [
+    {
+      "name": "blank fields keep the stored name and threshold",
+      "provider": "xai",
+      "key": "mk-readd-blank",
+      "teamId": "team-blank",
+      "initialLabel": "Work key",
+      "initialThreshold": "12.5",
+      "readdLabel": "",
+      "readdThreshold": null,
+      "expectedLabel": "Work key",
+      "expectedThreshold": "12.5"
+    },
+    {
+      "name": "typed fields replace the stored name and threshold",
+      "provider": "xai",
+      "key": "mk-readd-typed",
+      "teamId": "team-typed",
+      "initialLabel": "Old name",
+      "initialThreshold": "12.5",
+      "readdLabel": "Renamed key",
+      "readdThreshold": "20",
+      "expectedLabel": "Renamed key",
+      "expectedThreshold": "20"
+    }
+  ]
+}

@@ -157,13 +157,6 @@ private extension ProviderError {
 /// Diagnostics carry only endpoint names and HTTP status codes — never a header, token or
 /// account identifier — because these errors end up in logs and user interfaces.
 enum ProviderHTTP {
-    /// Enforces the one rule every endpoint shares, that only a 2xx body may be parsed,
-    /// while keeping 401 distinct because the caller can repair it alone by refreshing the
-    /// token, and 403 distinct because refreshing cannot.
-    static func ensureSuccess(_ response: HTTPResponse, endpoint: String) throws {
-        try translate(status: response.status, endpoint: endpoint)
-    }
-
     /// Sends a request and reports the outcome in the provider's own terms.
     ///
     /// Every adapter goes through here rather than calling the HTTP client directly, because
@@ -402,7 +395,7 @@ public struct ClaudeClient: SyncProvider, Sendable {
 
     public func fetchUsage(credentials: OAuthCredentials, attributes: [String: String]) async throws -> UsageResult {
         // Through `ProviderHTTP.request`, like every other adapter. Calling the client directly
-        // meant a 401 surfaced as the client's own `HTTPError.status` before `ensureSuccess`
+        // meant a 401 surfaced as the client's own `HTTPError.status` before `translate`
         // could translate it, so this adapter never produced `ProviderError.unauthorised` — and
         // that is the one error the engine's reactive refresh is triggered by. A Claude
         // credential that expired therefore read as a generic failure, refreshed nothing, and

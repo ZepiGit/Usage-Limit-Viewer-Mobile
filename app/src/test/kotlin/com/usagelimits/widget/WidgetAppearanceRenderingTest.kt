@@ -17,7 +17,9 @@ import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.runComposition
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.sync.resetTestWorkManager
 import com.usagelimits.core.database.WidgetConfigEntity
 import com.usagelimits.core.model.*
 import com.usagelimits.core.settings.AppTheme
@@ -49,6 +51,16 @@ import org.robolectric.shadows.ShadowLooper
 class WidgetAppearanceRenderingTest {
     @Before fun initializeApplication() {
         runBlocking { ApplicationProvider.getApplicationContext<UsageLimitsApp>().startupJob?.join() }
+    }
+
+    @org.junit.After fun drain() {
+        val app = ApplicationProvider.getApplicationContext<UsageLimitsApp>()
+        try {
+            WorkManager.getInstance(app).cancelAllWork().result.get()
+            ShadowLooper.idleMainLooper()
+        } finally {
+            resetTestWorkManager()
+        }
     }
 
     @Test fun `detailed widget retains more than ten independent limits`() = runTest {

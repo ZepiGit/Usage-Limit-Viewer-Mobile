@@ -36,6 +36,47 @@ final class CreditsTests: XCTestCase {
         return formatter.date(from: text)!
     }
 
+    private struct ReaddVectorFile: Decodable {
+        let cases: [ReaddVector]
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["description", "schema", "cases"])
+            let values = try decoder.container(keyedBy: Keys.self)
+            _ = try values.decode(String.self, forKey: Keys("description"))
+            _ = try values.decode(String.self, forKey: Keys("schema"))
+            cases = try values.decode([ReaddVector].self, forKey: Keys("cases"))
+            guard !cases.isEmpty else { throw VectorFileError(description: "credit re-add cases must be nonempty") }
+        }
+    }
+
+    private struct ReaddVector: Decodable {
+        let name: String
+        let provider: String
+        let key: String
+        let teamID: String
+        let initialLabel: String
+        let initialThreshold: String
+        let readdLabel: String
+        let readdThreshold: String?
+        let expectedLabel: String
+        let expectedThreshold: String
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["name", "provider", "key", "teamId", "initialLabel", "initialThreshold", "readdLabel", "readdThreshold", "expectedLabel", "expectedThreshold"])
+            let values = try decoder.container(keyedBy: Keys.self)
+            name = try values.decode(String.self, forKey: Keys("name"))
+            provider = try values.decode(String.self, forKey: Keys("provider"))
+            key = try values.decode(String.self, forKey: Keys("key"))
+            teamID = try values.decode(String.self, forKey: Keys("teamId"))
+            initialLabel = try values.decode(String.self, forKey: Keys("initialLabel"))
+            initialThreshold = try values.decode(String.self, forKey: Keys("initialThreshold"))
+            readdLabel = try values.decode(String.self, forKey: Keys("readdLabel"))
+            readdThreshold = try values.decodeIfPresent(String.self, forKey: Keys("readdThreshold"))
+            expectedLabel = try values.decode(String.self, forKey: Keys("expectedLabel"))
+            expectedThreshold = try values.decode(String.self, forKey: Keys("expectedThreshold"))
+        }
+    }
+
     /// Answers by URL fragment, in order per route, repeating the last. Records every request.
     private actor Transport: HTTPTransport {
         private var routes: [(match: String, replies: [(status: Int, body: String)])]
@@ -262,6 +303,16 @@ final class CreditsTests: XCTestCase {
     }
 
     // MARK: - DeepSeek
+
+    func testDeepSeekSkipsNullBalanceRowsFromParityVector() throws {
+        let data = try Data(contentsOf: SharedVectors.file("credit-and-xai-parser-parity.json"))
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vector = try XCTUnwrap(root["deepseekNullBalanceRow"] as? [String: Any])
+        let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
+        let balances = try DeepSeekCreditParser.parse(payload)
+        XCTAssertEqual(balances.map(\.currency), ["USD"])
+        XCTAssertEqual(balances.map(\.amount), [dec("12.50")])
+    }
 
     func testDeepSeekGivesOneBalancePerCurrency() throws {
         let body = #"""
@@ -846,6 +897,25 @@ final class CreditsTests: XCTestCase {
     private func firstSnapshot(_ repository: CreditRepository) async throws -> CreditSnapshot {
         let entries = await repository.entries()
         return try XCTUnwrap(entries.first?.snapshot)
+    }
+
+    func testReaddingACreditKeyUsesStoredValuesForBlankFieldsAndTypedValuesOtherwise() async throws {
+        let vectors = try SharedVectors.parse(
+            ReaddVectorFile.self, from: Data(contentsOf: SharedVectors.file("credit-account-readd.json"))).cases
+        for vector in vectors {
+            let (subject, _, _) = container([
+                ("api.x.ai", [(200, #"{"total":{"val":"-1000"}}"#)]),
+            ], clock: { [now] in now })
+            let first = try await subject.addCreditAccount(
+                provider: .xai, key: vector.key, label: vector.initialLabel,
+                teamID: vector.teamID, lowThreshold: dec(vector.initialThreshold))
+            let second = try await subject.addCreditAccount(
+                provider: .xai, key: vector.key, label: vector.readdLabel,
+                teamID: vector.teamID, lowThreshold: vector.readdThreshold.map(dec))
+            XCTAssertEqual(first.id, second.id, vector.name)
+            XCTAssertEqual(second.label, vector.expectedLabel, vector.name)
+            XCTAssertEqual(second.attributes[CreditAccount.lowThresholdKey], vector.expectedThreshold, vector.name)
+        }
     }
 
     func testAddingAKeyProvesItStoresItInTheKeychainOnlyAndPublishesTheWidgetFile() async throws {

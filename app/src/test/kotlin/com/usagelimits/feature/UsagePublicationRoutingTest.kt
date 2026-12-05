@@ -142,6 +142,44 @@ class UsagePublicationRoutingTest {
         }
     }
 
+    @Test fun `a second detail refresh is ignored during a detail refresh`() =
+        assertDetailRefreshIgnored(single = true)
+
+    @Test fun `a detail refresh is ignored during a global refresh`() =
+        assertDetailRefreshIgnored(single = false)
+
+    private fun assertDetailRefreshIgnored(single: Boolean) = runBlocking {
+        val account = container.repository.upsertFromLogin(ProviderId.CODEX, "refresh", null, null, null, emptyMap())
+        container.credentialStore.save(account.credentialReference, OAuthCredentials("fixture", null, null, null))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        syncEntered = entered
+        continueSync = release
+        val observing = launch { vm.state.collect {} }
+        try {
+            withTimeout(5_000) {
+                vm.state.first { it.loaded }
+                val scope = vm.viewModelScope.coroutineContext[Job]!!
+                val backgroundJobs = scope.children.toSet()
+                if (single) vm.refreshAccount(account.localId) else vm.refresh()
+                entered.await()
+                vm.state.first { it.isRefreshing }
+
+                vm.refreshAccount(account.localId)
+                val refreshJobs = scope.children.filterNot { it in backgroundJobs }.toList()
+                release.complete(Unit)
+                refreshJobs.joinAll()
+
+                vm.state.first { !it.isRefreshing }
+                assertEquals("cache moved", events.tryReceive().getOrNull())
+                assertEquals("Only the in-flight refresh should publish", null, events.tryReceive().getOrNull())
+            }
+        } finally {
+            release.complete(Unit)
+            observing.cancelAndJoin()
+        }
+    }
+
     /**
      * Overview has no writer of its own any more (ADR 0004): a new reading reaches it through the
      * one cache event, reranks it, and leaves the stored order the pins follow untouched.

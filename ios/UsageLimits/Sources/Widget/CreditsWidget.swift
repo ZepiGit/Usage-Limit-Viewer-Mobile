@@ -49,8 +49,12 @@ struct CreditsProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CreditsEntry>) -> Void) {
         let now = Date()
-        let entries = Self.entries(from: Self.load(), now: now)
-        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(Self.routineReloadInterval))))
+        let load = Self.load()
+        let entries = Self.entries(from: load, now: now)
+        // A balance file locked before first unlock asks again promptly, like the usage tiles.
+        let reload = load == .unreadable
+            ? WidgetReloadPolicy.lockedRetryDate(now: now) : now.addingTimeInterval(Self.routineReloadInterval)
+        completion(Timeline(entries: entries, policy: .after(reload)))
     }
 
     private static func load() -> GlanceSnapshotCodec.CreditsLoad {
@@ -112,15 +116,22 @@ private struct CreditRow: View {
 
     var body: some View {
         let severity = credit.severity(at: now, staleAfter: staleAfter)
+        let showsStaleMarker = severity == .stale && credit.fetchedAt != nil && credit.statusMessage == nil
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // A healthy balance is the default and leaves the slot empty, so titles align.
                 Circle().fill(severity == .healthy ? Color.clear : SeverityPalette.accent(severity))
                     .frame(width: 6, height: 6)
                     .accessibilityLabel(SeverityPalette.label(severity))
+                    .accessibilityHidden(showsStaleMarker)
                 Text(verbatim: credit.title).usageFont(.bodyStrong)
                     .foregroundColor(ink.primary).lineLimit(1)
                 Spacer(minLength: 4)
+                if showsStaleMarker {
+                    Text(verbatim: SeverityPalette.label(.stale)).usageFont(.micro)
+                        .foregroundColor(ink.secondary).lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
                 Text(verbatim: credit.headlineText)
                     .usageFont(credit.balances.isEmpty ? .small : .rowMoney)
                     .foregroundColor(credit.balances.isEmpty ? ink.secondary : ink.primary)

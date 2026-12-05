@@ -32,7 +32,7 @@ class LoopbackServerNoiseTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `a stray connection does not end the wait, and the real redirect still lands`() =
         runBlocking {
             val port = freePort()
@@ -49,14 +49,17 @@ class LoopbackServerNoiseTest {
                 send(port, "GET /callback?code=the-code&state=the-state HTTP/1.1")
             }
 
-            val response = waiting.await()
-            server.close()
+            val response = try {
+                waiting.await()
+            } finally {
+                server.close()
+            }
 
             assertEquals("the-code", response.code)
             assertEquals("the-state", response.state)
         }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `a connection reset before it says anything does not end the wait`() = runBlocking {
         // A browser or another app can abandon a connection with a reset instead of a clean
         // close. Reading it then fails with "Connection reset" rather than timing out, and that
@@ -77,10 +80,15 @@ class LoopbackServerNoiseTest {
             runCatching { send(port, "GET /callback?code=the-code&state=the-state HTTP/1.1") }
         }
 
-        assertEquals("the-code", waiting.await().getOrThrow().code)
+        val response = try {
+            waiting.await().getOrThrow()
+        } finally {
+            server.close()
+        }
+        assertEquals("the-code", response.code)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `an error redirect still ends the wait, because declining is an answer`() = runBlocking {
         val port = freePort()
         val server = LoopbackServer(port)
@@ -91,13 +99,16 @@ class LoopbackServerNoiseTest {
             send(port, "GET /callback?error=access_denied&error_description=No HTTP/1.1")
         }
 
-        val response = waiting.await()
-        server.close()
+        val response = try {
+            waiting.await()
+        } finally {
+            server.close()
+        }
 
         assertEquals("access_denied", response.error)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `a peer that connects and says nothing does not stall the sign-in`() = runBlocking {
         // The worst of the local-process attacks, and the one the byte cap does NOT stop: it
         // bounds how much a peer may say, not how long it may stay silent. Without a read
@@ -118,13 +129,16 @@ class LoopbackServerNoiseTest {
             runCatching { silent.close() }
         }
 
-        val response = waiting.await()
-        server.close()
+        val response = try {
+            waiting.await()
+        } finally {
+            server.close()
+        }
 
         assertEquals("survived", response.code)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `an empty code parameter is not an answer`() = runBlocking {
         // `?code=` parses to an empty string, which is non-null. Treating that as the redirect
         // would end the wait on a request carrying nothing, and the caller would then fail it
@@ -140,13 +154,16 @@ class LoopbackServerNoiseTest {
             send(port, "GET /callback?code=real&state=the-state HTTP/1.1")
         }
 
-        val response = waiting.await()
-        server.close()
+        val response = try {
+            waiting.await()
+        } finally {
+            server.close()
+        }
 
         assertEquals("real", response.code)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `a request line that never ends is bounded rather than unbounded`() = runBlocking {
         val port = freePort()
         val server = LoopbackServer(port)
@@ -171,12 +188,15 @@ class LoopbackServerNoiseTest {
             send(port, "GET /callback?code=survived&state=the-state HTTP/1.1")
         }
 
-        val response = waiting.await()
-        server.close()
+        val response = try {
+            waiting.await()
+        } finally {
+            server.close()
+        }
 
         assertTrue("the sign-in survived the flood", response.code == "survived")
     }
-    @Test
+    @Test(timeout = 30_000)
     fun `a peer that trickles one byte at a time cannot hold the sign-in open`() = runBlocking {
         // Each carriage return arrives inside the per-read timeout and adds nothing to the
         // line, so neither the read timeout nor the byte cap ever tripped: such a connection
@@ -207,10 +227,13 @@ class LoopbackServerNoiseTest {
             Thread.sleep(500)
             send(port, "GET /callback?code=survived&state=the-state HTTP/1.1")
         }
-        val response = waiting.await()
-        keepTrickling.set(false)
-        trickler.cancel()
-        server.close()
+        val response = try {
+            waiting.await()
+        } finally {
+            keepTrickling.set(false)
+            trickler.cancel()
+            server.close()
+        }
 
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertTrue("the sign-in survived the trickle", response.code == "survived")

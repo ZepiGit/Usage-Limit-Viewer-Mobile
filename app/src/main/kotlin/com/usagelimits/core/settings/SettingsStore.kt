@@ -198,16 +198,8 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
         it[Keys.NOTIFY_RESET_APPROACHING] = enabled
     }
 
-    suspend fun setResetApproachingMinutes(minutes: Int) = edit {
-        it[Keys.RESET_LEAD_MINUTES] = minutes.coerceIn(5, 24 * 60)
-    }
-
     suspend fun setNotifyOnResetCreditExpiring(enabled: Boolean) = edit {
         it[Keys.NOTIFY_CREDIT_EXPIRING] = enabled
-    }
-
-    suspend fun setResetCreditExpiryLeadMinutes(minutes: Int) = edit {
-        it[Keys.CREDIT_LEAD_MINUTES] = minutes.coerceIn(60, 7 * 24 * 60)
     }
 
     suspend fun setShowSubscriptionTier(show: Boolean) = edit { it[Keys.SHOW_TIER] = show }

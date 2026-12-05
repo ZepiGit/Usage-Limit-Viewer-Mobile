@@ -112,6 +112,10 @@ class NeverReadWidgetWordingTest {
                     others.forEach { assertTrue("Usage Bars does not write '$it', got $text", it !in text) }
                 }
                 inspect("MinimalUsageWidget", id, DpSize(180.dp, 110.dp)) { root ->
+                    if (id != retainedId) {
+                        val text = textViews(root).map { it.text.toString() }
+                        assertTrue("Account Rings writes '$note', got $text", note in text)
+                    }
                     val speech = ringImages(root).single().contentDescription.toString()
                     assertTrue("Account Rings speaks '$note': $speech", note in speech)
                     others.forEach { assertTrue("Account Rings does not speak '$it': $speech", it !in speech) }

@@ -17,7 +17,9 @@ import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.appwidget.runComposition
 import androidx.glance.layout.fillMaxWidth
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.sync.resetTestWorkManager
 import com.usagelimits.core.database.WidgetConfigEntity
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.WindowCategory
@@ -44,6 +46,7 @@ import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLooper
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -55,6 +58,16 @@ class WidgetRenderingTest {
     @Before fun initializeApplication() {
         val app = ApplicationProvider.getApplicationContext<UsageLimitsApp>()
         runBlocking { app.startupJob?.join() }
+    }
+
+    @org.junit.After fun drain() {
+        val app = ApplicationProvider.getApplicationContext<UsageLimitsApp>()
+        try {
+            WorkManager.getInstance(app).cancelAllWork().result.get()
+            ShadowLooper.idleMainLooper()
+        } finally {
+            resetTestWorkManager()
+        }
     }
 
     @Test fun `summary composes in a real Glance session`() = runTest {

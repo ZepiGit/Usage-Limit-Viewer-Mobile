@@ -314,6 +314,12 @@ final class ConfiguredWidgetPlanningTests: XCTestCase {
         XCTAssertEqual(capture(.unreadable).reloadDate(after: now), now.addingTimeInterval(15 * 60))
     }
 
+    // The retry every locked usage and credits tile asks for is the same 15 minutes the
+    // configured widgets use, from one public helper the widget target can call.
+    func testLockedRetryDateIsFifteenMinutesAhead() {
+        XCTAssertEqual(WidgetReloadPolicy.lockedRetryDate(now: now), now.addingTimeInterval(15 * 60))
+    }
+
     // A reset that has already passed never yields a reload date in the past, nor an immediate
     // one: the retry waits the 15 minutes that keep WidgetKit from throttling the widget.
     func testPassedResetRetriesFifteenMinutesAheadNeverInThePast() {

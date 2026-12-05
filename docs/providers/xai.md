@@ -1,6 +1,6 @@
 # Grok / xAI
 
-Add Grok in Accounts, open the supplied browser page and approve the displayed device code. Return to the app while it waits for approval. Denial and expiry end the attempt; a slow-down response increases subsequent polling intervals.
+In **Overview**, tap **Add account** and choose Grok, open the supplied browser page and approve the displayed device code. Return to the app while it waits for approval. Denial and expiry end the attempt; a slow-down response increases subsequent polling intervals.
 
 Authentication endpoints come from `https://auth.x.ai/.well-known/openid-configuration`. Device and token URLs must use HTTPS on `x.ai` or a subdomain. The saved token URL is checked again before renewal. Identity comes from the ID token, falling back to `GET https://api.x.ai/v1/me`.
 

@@ -96,7 +96,7 @@ class StalenessTest {
             resetCredits = emptyList(),
             resetCreditCount = 2,
         )
-        assertEquals(2, snapshot.spendableResetCredits)
+        assertEquals(2, snapshot.spendableResetCreditsAt(fetchedAt))
     }
 
     @Test
@@ -109,7 +109,7 @@ class StalenessTest {
             resetCredits = listOf(ResetCredit("a", null, null, "available")),
             resetCreditCount = null,
         )
-        assertEquals(1, snapshot.spendableResetCredits)
+        assertEquals(1, snapshot.spendableResetCreditsAt(fetchedAt))
     }
 
     @Test
@@ -176,7 +176,7 @@ class StalenessTest {
             applicableResetCreditCount = 0,
         )
         assertEquals(2, snapshot.heldResetCredits)
-        assertEquals(0, snapshot.spendableResetCredits)
+        assertEquals(0, snapshot.spendableResetCreditsAt(fetchedAt))
     }
 
     @Test
@@ -192,6 +192,6 @@ class StalenessTest {
             resetCreditCount = 2,
             applicableResetCreditCount = null,
         )
-        assertEquals(2, snapshot.spendableResetCredits)
+        assertEquals(2, snapshot.spendableResetCreditsAt(fetchedAt))
     }
 }

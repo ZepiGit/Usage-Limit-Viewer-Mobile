@@ -240,7 +240,6 @@ dependencies {
 
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.glance.appwidget)
-    implementation(libs.androidx.glance.material3)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.datastore.preferences)
 
@@ -256,7 +255,6 @@ dependencies {
     testImplementation(libs.androidx.test.espresso.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
-    testImplementation(libs.androidx.room.testing)
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.turbine)
     // Compose UI tests, run on the JVM under Robolectric. This environment has no KVM, so an

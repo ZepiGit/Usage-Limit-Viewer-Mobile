@@ -27,6 +27,30 @@ final class XaiBillingParserTests: XCTestCase {
         try XCTUnwrap(XCTUnwrap(windows.first { $0.id == id }).usedPercent)
     }
 
+    func testInvalidNestedResetUsesFlatFallbackFromParityVector() throws {
+        let data = try Data(contentsOf: SharedVectors.file("credit-and-xai-parser-parity.json"))
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vector = try XCTUnwrap(root["xaiInvalidNestedReset"] as? [String: Any])
+        let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: try XCTUnwrap(vector["now"] as? String)))
+        let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
+        let window = try XCTUnwrap(XaiBillingParser.parseCredits(payload, now: now).first)
+        XCTAssertEqual(window.usedPercent, try XCTUnwrap(expect["usedPercent"] as? Double))
+        XCTAssertEqual(window.periodSeconds, Int64(try XCTUnwrap(expect["periodSeconds"] as? Int)))
+        XCTAssertEqual(window.resetAt, ISO8601DateFormatter().date(from: try XCTUnwrap(expect["resetAt"] as? String)))
+    }
+
+    func testNullProductUsageUsesSnakeCaseAliasFromParityVector() throws {
+        let data = try Data(contentsOf: SharedVectors.file("credit-and-xai-parser-parity.json"))
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vector = try XCTUnwrap(root["xaiNullProductUsageAlias"] as? [String: Any])
+        let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
+        let expect = try XCTUnwrap(vector["expect"] as? [String: Any])
+        let window = try XCTUnwrap(XaiBillingParser.parseCredits(payload, now: now).first)
+        XCTAssertEqual(window.usedPercent, try XCTUnwrap(expect["usedPercent"] as? Double))
+        XCTAssertEqual(window.segments, [UsageSegment(label: "GrokBuild", usedPercent: 40)])
+    }
+
     func testProductSharesKeepOneTotalWindowAndSurviveMerge() throws {
         let windows = XaiBillingParser.parseCredits(payload("""
         {"config":{"creditUsagePercent":98,"usagePeriodType":"weekly","productUsage":[

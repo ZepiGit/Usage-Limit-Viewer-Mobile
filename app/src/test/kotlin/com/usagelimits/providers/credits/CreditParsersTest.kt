@@ -4,7 +4,10 @@ import com.usagelimits.core.model.CreditBalance
 import com.usagelimits.core.model.CreditSeverity
 import com.usagelimits.core.model.ProviderRegion
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.network.JsonSupport
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -160,6 +163,17 @@ class CreditParsersTest {
     }
 
     // MARK: DeepSeek
+
+    @Test fun `deepseek skips null balance rows from parity vector`() {
+        val root = SharedVectors.parse(
+            SharedVectors.file("credit-and-xai-parser-parity.json").readText(),
+            JsonElement.serializer(),
+        ).jsonObject
+        val payload = root.getValue("deepseekNullBalanceRow").jsonObject.getValue("payload").jsonObject
+        val balances = DeepSeekCreditParser.parse(payload)
+        assertEquals(listOf("USD"), balances.map { it.currency })
+        assertAmount("12.50", balances.single().amount)
+    }
 
     @Test fun `deepseek gives one balance per currency`() {
         val body = """

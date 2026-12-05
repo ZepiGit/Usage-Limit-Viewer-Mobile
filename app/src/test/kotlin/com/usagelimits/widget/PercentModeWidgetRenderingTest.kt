@@ -549,6 +549,26 @@ class PercentModeWidgetRenderingTest {
         }
     }
 
+    @Test fun `mini rings disclose accounts beyond the Glance row limit`() = runTest {
+        val ids = (1..12).map { seedNamedAccount("tall-mini-$it", "Tall Mini $it", fixtureWindows()) }
+        inEachMode { mode ->
+            inspect("MiniRingsWidget", ids, DpSize(62.dp, 420.dp)) { view ->
+                val text = textViews(view).map { it.text.toString() }
+                assertTrue("$mode: hidden rings are disclosed, got $text", "+2 more" in text)
+                assertEquals(10, ringImages(view).size)
+            }
+        }
+    }
+
+    @Test fun `an empty usage selection shows the no matching accounts message`() = runTest {
+        inEachMode { mode ->
+            inspect("CompactUsageWidget", listOf("removed-account"), DpSize(400.dp, 72.dp)) { view ->
+                val text = textViews(view).map { it.text.toString() }
+                assertTrue("$mode: missing account is reported, got $text", "No matching accounts" in text)
+            }
+        }
+    }
+
     @Test fun `an empty ring selection shows the no matching accounts message`() = runTest {
         seedFixtureAccount()
         inEachMode { mode ->

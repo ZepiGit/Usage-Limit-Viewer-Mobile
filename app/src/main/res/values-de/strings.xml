@@ -315,6 +315,7 @@
     <string name="add_connected">Verbunden</string>
     <string name="add_now_monitored">%1$s wird jetzt überwacht.</string>
     <string name="add_signin_failed">Anmeldung fehlgeschlagen</string>
+    <string name="add_key_rejected">Der Schlüssel wurde nicht akzeptiert. Prüfe, ob es die richtige Art von Schlüssel ist.</string>
     <string name="add_try_again">Erneut versuchen</string>
     <string name="add_use_api_key">API-Schlüssel verwenden</string>
     <string name="add_use_browser">Browser verwenden</string>

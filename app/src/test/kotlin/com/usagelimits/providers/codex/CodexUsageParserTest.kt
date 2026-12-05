@@ -567,41 +567,6 @@ class CodexUsageParserTest {
         assertNull(CodexUsageParser.availableCreditCount(JsonSupport.parseObject("{}")))
     }
 
-    @Test
-    fun `parseEmbeddedResetCredits reads the copy nested in the usage payload`() {
-        val payload = JsonSupport.parseObject(
-            """
-            {
-              "rate_limit": {
-                "primary_window": { "used_percent": 8.0, "limit_window_seconds": 18000 }
-              },
-              "rate_limit_reset_credits": {
-                "available_count": 1,
-                "credits": [
-                  { "id": "embedded-credit", "reset_type": "codex_rate_limits",
-                    "status": "available" },
-                  { "id": "embedded-spent",  "reset_type": "codex_rate_limits", "status": "spent" }
-                ]
-              }
-            }
-            """.trimIndent(),
-        )
-
-        val credits = CodexUsageParser.parseEmbeddedResetCredits(payload)
-        assertEquals(listOf("embedded-credit"), credits.map { it.id })
-    }
-
-    @Test
-    fun `parseEmbeddedResetCredits is empty when the usage payload carries no copy`() {
-        val payload = JsonSupport.parseObject(
-            """
-            { "rate_limit": { "primary_window": { "used_percent": 8.0 } } }
-            """.trimIndent(),
-        )
-
-        assertTrue(CodexUsageParser.parseEmbeddedResetCredits(payload).isEmpty())
-    }
-
     // endregion
 
     @Test

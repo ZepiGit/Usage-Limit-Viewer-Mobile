@@ -1,6 +1,7 @@
 package com.usagelimits.providers.xai
 
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSegment
 import com.usagelimits.core.model.UsageScope
@@ -9,6 +10,11 @@ import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.network.JsonSupport
 import com.usagelimits.core.network.ProviderException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,6 +28,33 @@ import java.time.Instant
  * credential material of any kind. Amounts are integer cents, as the endpoint reports them.
  */
 class XaiBillingParserTest {
+
+    @Test
+    fun `invalid nested reset uses flat fallback from parity vector`() {
+        val root = SharedVectors.parse(
+            SharedVectors.file("credit-and-xai-parser-parity.json").readText(),
+            JsonElement.serializer(),
+        ).jsonObject
+        val vector = root.getValue("xaiInvalidNestedReset").jsonObject
+        val payload = vector.getValue("payload").jsonObject
+        val expect = vector.getValue("expect").jsonObject
+        val window = XaiBillingParser.parseCredits(payload, Instant.parse(vector.getValue("now").jsonPrimitive.content).toEpochMilli()).single()
+        assertEquals(expect.getValue("usedPercent").jsonPrimitive.double, window.usedPercent!!, 1e-9)
+        assertEquals(expect.getValue("periodSeconds").jsonPrimitive.long, window.periodSeconds)
+        assertEquals(Instant.parse(expect.getValue("resetAt").jsonPrimitive.content).toEpochMilli(), window.resetAt)
+    }
+
+    @Test
+    fun `null product usage uses snake case alias from parity vector`() {
+        val root = SharedVectors.parse(
+            SharedVectors.file("credit-and-xai-parser-parity.json").readText(),
+            JsonElement.serializer(),
+        ).jsonObject
+        val vector = root.getValue("xaiNullProductUsageAlias").jsonObject
+        val window = XaiBillingParser.parseCredits(vector.getValue("payload").jsonObject, now).single()
+        assertEquals(vector.getValue("expect").jsonObject.getValue("usedPercent").jsonPrimitive.double, window.usedPercent!!, 1e-9)
+        assertEquals(listOf(UsageSegment("GrokBuild", 40.0)), window.segments)
+    }
 
     @Test
     fun `product shares keep one total window and sort descending`() {

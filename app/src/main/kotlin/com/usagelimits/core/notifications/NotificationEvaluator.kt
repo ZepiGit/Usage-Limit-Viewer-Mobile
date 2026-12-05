@@ -169,7 +169,13 @@ object NotificationEvaluator {
             // network blip end a low-quota episode and re-arm the warning for the next sync.
             if (snapshot == null || snapshot.status == SnapshotStatus.FAILED) {
                 newStates[id] = previous
-                if (!muted) standing += authFinding(usage, snapshot, settings, texts)
+                if (!muted) {
+                    standing += if (snapshot == null) {
+                        authFinding(usage, null, settings, texts)
+                    } else {
+                        standingFindings(usage, snapshot, settings, nowMs, texts)
+                    }
+                }
                 continue
             }
 

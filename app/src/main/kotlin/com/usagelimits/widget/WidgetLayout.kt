@@ -22,8 +22,6 @@ object WidgetLayout {
         return if (span.landscape) Grid(span.columns * 2, span.rows) else Grid(span.columns, span.rows * 2)
     }
 
-    fun miniCapacity(width: Float, height: Float): Int = miniGrid(width, height).capacity
-
     /**
      * Which content the compact widget lays out at a given width.
      *

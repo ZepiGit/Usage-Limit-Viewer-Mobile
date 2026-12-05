@@ -91,11 +91,7 @@ class CreditPresentationTest {
         assertTrue(plain(CreditFormat.string(dec("5"), "USD", de)).startsWith("5,00 "))
     }
 
-    @Test fun `summary joins balances and an uncapped key reads as spend`() {
-        val summary = CreditFormat.summary(
-            listOf(CreditBalance("CNY", BigDecimal(110)), CreditBalance("USD", BigDecimal(5))), Locale.US,
-        )
-        assertTrue(summary.endsWith(" · $5.00"))
+    @Test fun `an uncapped key reads as spend`() {
         val unlimited = CreditBalance("USD", dec("12.5"), label = "No limit", unlimited = true)
         assertEquals("$12.50 spent this month", CreditFormat.line(unlimited, Locale.US))
     }

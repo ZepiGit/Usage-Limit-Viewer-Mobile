@@ -78,17 +78,6 @@ object CodexUsageParser {
     }
 
     /**
-     * Extracts the reset-credit summary that rides along inside the usage payload.
-     *
-     * The dedicated reset-credits endpoint is authoritative, but this copy lets the app show
-     * a count even when that second call fails.
-     */
-    fun parseEmbeddedResetCredits(payload: JsonObject): List<ResetCredit> {
-        val credits = JsonSupport.obj(payload, "rate_limit_reset_credits", "rateLimitResetCredits")
-        return parseResetCredits(credits)
-    }
-
-    /**
      * Parses `/rate-limit-reset-credits`.
      *
      * Only credits that are both `status == "available"` and of type `codex_rate_limits` are

@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.WorkManager
+import com.usagelimits.R
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.di.AppContainer
@@ -13,11 +15,13 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.network.ProviderException
 import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.ProviderRegistry
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -64,11 +68,76 @@ class AddAccountPublicationTest {
         addAccount()
     }
 
-    private fun addAccount() = runBlocking {
+    @Test fun `a rejected pasted key asks the user to check the key`() = runBlocking {
+        val vm = viewModel(login = { throw ProviderException.Unauthorized() })
+        startKeyLogin(vm)
+        val failed = vm.state.first { it is AddAccountState.Failed } as AddAccountState.Failed
+        assertEquals(app.getString(R.string.add_key_rejected), failed.message)
+    }
+
+    @Test fun `submitting a key shows progress while the provider checks it`() = runBlocking {
+        val checking = CompletableDeferred<Unit>()
+        val finishCheck = CompletableDeferred<Unit>()
+        val vm = viewModel(login = {
+            checking.complete(Unit)
+            finishCheck.await()
+            throw ProviderException.Offline()
+        })
+        startKeyLogin(vm)
+        checking.await()
+        try {
+            assertEquals(AddAccountState.Starting(ProviderId.CLAUDE), vm.state.value)
+        } finally {
+            finishCheck.complete(Unit)
+            vm.state.first { it is AddAccountState.Failed }
+        }
+        Unit
+    }
+
+    @Test fun `a failed key write removes the new account row`() = runBlocking {
+        val container = failingSaveContainer()
+        val vm = AddAccountViewModel(container).also { viewModels.put("add", it) }
+        startKeyLogin(vm)
+        vm.state.first { it is AddAccountState.Failed }
+        assertTrue(container.repository.accounts().none { it.externalAccountId == "fixture" })
+    }
+
+    @Test fun `a failed replacement keeps an existing account even when its old key is missing`() = runBlocking {
+        val container = failingSaveContainer()
+        val existing = container.repository.upsertFromLogin(
+            ProviderId.CLAUDE, "fixture", null, null, null, emptyMap(),
+        )
+        val vm = AddAccountViewModel(container).also { viewModels.put("add", it) }
+        startKeyLogin(vm)
+        vm.state.first { it is AddAccountState.Failed }
+        assertEquals(existing.localId, container.repository.account(existing.localId)?.localId)
+    }
+
+    private fun failingSaveContainer() = container(
+        credentials = object : CredentialStore by MemoryCredentialStore() {
+            override suspend fun save(reference: String, credentials: OAuthCredentials) {
+                throw IllegalStateException("Key write failed")
+            }
+        },
+    )
+
+    private fun viewModel(login: suspend () -> OAuthCredentials) =
+        AddAccountViewModel(container(login = login)).also { viewModels.put("add", it) }
+
+    private suspend fun startKeyLogin(vm: AddAccountViewModel) {
+        vm.startLogin(app, ProviderId.CLAUDE)
+        vm.state.first { it is AddAccountState.AwaitingApiKey }
+        vm.submitApiKey("fixture")
+    }
+
+    private fun container(
+        credentials: CredentialStore = MemoryCredentialStore(),
+        login: suspend () -> OAuthCredentials = { OAuthCredentials("fixture", null, null, null) },
+    ): AppContainer {
         val provider = object : UsageProvider {
             override val providerId = ProviderId.CLAUDE
             override suspend fun beginLogin() = LoginChallenge.ApiKey("https://example.test", "Key")
-            override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?) = OAuthCredentials("fixture", null, null, null)
+            override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?) = login()
             override suspend fun refresh(credentials: OAuthCredentials) = credentials
             override suspend fun fetchProfile(credentials: OAuthCredentials) =
                 ProviderProfile("fixture", "test@example.com", null, "Pro")
@@ -77,8 +146,8 @@ class AddAccountPublicationTest {
                     usedPercent = 95.0, resetAt = System.currentTimeMillis() + 3_600_000,
                     periodSeconds = 604_800, exhausted = false)))
         }
-        val container = object : AppContainer(app) {
-            override val credentialStore = MemoryCredentialStore()
+        return object : AppContainer(app) {
+            override val credentialStore = credentials
             override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to provider))
             override val publication by lazy {
                 if (!failBoundary) super.publication
@@ -89,12 +158,11 @@ class AddAccountPublicationTest {
                 )
             }
         }
-        val vm = AddAccountViewModel(container)
-        viewModels.put("add", vm)
+    }
 
-        vm.startLogin(app, ProviderId.CLAUDE)
-        vm.state.first { it is AddAccountState.AwaitingApiKey }
-        vm.submitApiKey("fixture")
+    private fun addAccount() = runBlocking {
+        val vm = viewModel(login = { OAuthCredentials("fixture", null, null, null) })
+        startKeyLogin(vm)
         val finished = vm.state.first { it is AddAccountState.Success || it is AddAccountState.Failed }
 
         assertTrue("Login must finish before checking its publication: $finished", finished is AddAccountState.Success)

@@ -87,7 +87,13 @@ def run(*args, timeout=40, binary=False, deadline=None):
     # A deadline only ever shortens the timeout: nothing started under it runs past it.
     if deadline is not None:
         timeout = min(timeout, remaining(deadline, " ".join(map(str, args))))
-    result = subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    try:
+        result = subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    except subprocess.CalledProcessError as error:
+        for stream in (error.stdout, error.stderr):
+            if stream:
+                print(stream.decode(errors="replace") if isinstance(stream, bytes) else stream, file=sys.stderr, end="")
+        raise
     return result.stdout if binary else result.stdout.decode().strip()
 
 

@@ -1,6 +1,6 @@
 # MiniMax Token Plan
 
-Add MiniMax Token Plan in Accounts, choose the region that issued your key and paste a plan key. International is the default and uses `minimax.io`; China uses `minimaxi.com`. The app checks the key against the quota route before saving it in Android's encrypted credential store or iOS Keychain. A plan key is bound to its region, and there is no refresh grant.
+In **Overview**, tap **Add account** and choose MiniMax Token Plan, choose the region that issued your key and paste a plan key. International is the default and uses `minimax.io`; China uses `minimaxi.com`. The app checks the key against the quota route before saving it in Android's encrypted credential store or iOS Keychain. A plan key is bound to its region, and there is no refresh grant.
 
 Usage is `GET https://www.minimax.io/v1/token_plan/remains` or `https://www.minimaxi.com/v1/token_plan/remains` with `Authorization: Bearer <plan key>` and `Accept: application/json`, and nothing else.
 

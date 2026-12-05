@@ -1,6 +1,6 @@
 # Ollama Cloud
 
-Add Ollama Cloud in Accounts and paste an API key from `https://ollama.com/settings/keys`. There is no region choice. The app checks the key against the balance call before saving it in Android's encrypted credential store or iOS Keychain. Keys do not expire and have no refresh grant; replace a rejected key in the app.
+In **Overview**, tap **Add account** and choose Ollama Cloud. Then paste an API key from `https://ollama.com/settings/keys`. There is no region choice. The app checks the key against the balance call before saving it in Android's encrypted credential store or iOS Keychain. Keys do not expire and have no refresh grant; replace a rejected key in the app.
 
 Usage and the prepaid balance come from one documented call: `GET https://ollama.com/api/balance` with `Authorization: Bearer <key>` and no query parameters ([docs.ollama.com/api/balance](https://docs.ollama.com/api/balance)). The app adds only `Accept: application/json`. One key can therefore be added twice — as a usage account and as an [Ollama Cloud credit account](../credits.md) — and the two accounts read the same payload for different rows.
 

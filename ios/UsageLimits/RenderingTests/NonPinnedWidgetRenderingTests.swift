@@ -262,6 +262,28 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
         }
     }
 
+    func testCreditsListMarksTheStaleBalanceWithoutAFailedRefresh() throws {
+        let balance = CreditBalance(currency: "USD", amount: Decimal(318) / 100, total: 20)
+        let freshAt = now.addingTimeInterval(-60)
+        let staleAt = now.addingTimeInterval(-7200)
+        let fresh = GlanceCredit(id: "fresh", title: "OpenRouter", providerID: "openrouter", balances: [balance],
+            severity: .low, baseSeverity: .low, fetchedAt: freshAt, statusMessage: nil)
+        let stale = GlanceCredit(id: "stale", title: "DeepSeek", providerID: "deepseek", balances: [balance],
+            severity: .low, baseSeverity: .low, fetchedAt: staleAt, statusMessage: nil)
+        let failed = GlanceCredit(id: "failed", title: "Other balance", providerID: "deepseek", balances: [balance],
+            severity: .stale, baseSeverity: .low, fetchedAt: staleAt, statusMessage: "The provider could not be reached.")
+        let entry = CreditsEntry(date: now, credits: [fresh, stale, failed], staleAfter: staleAfter,
+            updatedAt: freshAt, state: .ready)
+        let image = try render(CreditsListView(entry: entry, limit: 3), size: CGSize(width: 338, height: 158))
+        let recognized = try words(image)
+        let staleRow = try XCTUnwrap(recognized.first { $0.text.contains("DeepSeek") })
+        let status = String(localized: "Stale")
+        let markers = recognized.filter { $0.text.localizedCaseInsensitiveContains(status) }
+        XCTAssertTrue(markers.contains { $0.bounds.minY < staleRow.bounds.maxY && $0.bounds.maxY > staleRow.bounds.minY },
+            "The old DeepSeek balance must be marked \(status) under the newer header time")
+        XCTAssertEqual(markers.count, 1, "The fresh row and failed refresh must not also show \(status)")
+    }
+
     func testSmallCreditCompactStatusesKeepTheTitleAndRetainedAmountAtAX5() throws {
         let environment = ProcessInfo.processInfo.environment
         let directory = try XCTUnwrap(environment["NON_PINNED_RENDERINGS"], "set TEST_RUNNER_NON_PINNED_RENDERINGS")

@@ -52,7 +52,8 @@ final class NotificationEvaluatorTests: XCTestCase {
         exhausted: Bool = false,
         resetAt: Date? = nil,
         credits: [ResetCredit] = [],
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        connectionStatus: ConnectionStatus? = nil
     ) -> AccountSummary {
         AccountSummary(
             accountId: id,
@@ -68,7 +69,8 @@ final class NotificationEvaluatorTests: XCTestCase {
                         periodSeconds: 18_000, resetAt: resetAt, exhausted: exhausted),
                 ],
                 resetCredits: credits,
-                errorMessage: errorMessage))
+                errorMessage: errorMessage,
+                connectionStatus: connectionStatus))
     }
 
     // MARK: - Low-quota tiers
@@ -483,6 +485,119 @@ final class NotificationEvaluatorTests: XCTestCase {
                 [account(remaining: nil, failed: true, errorMessage: "refresh token expired")],
                 settings, now),
             ["Account acct needs to be reconnected"])
+    }
+
+    /// The repository carries the reconnect an earlier rejection asked for through a failure that
+    /// says nothing about signing in, an offline read or a rate-limit pause, and the card keeps
+    /// offering it. The notice has to be stated all along, from the status as well as the
+    /// message, as on Android. Stated only while the stored message was the rejection's own, it
+    /// dropped out on the first offline sync: the ledger forgot it, and the next rejection posted
+    /// the same notice again though nothing had been renewed.
+    func testAnExpiredSignInStaysOneNoticeThroughAFailureWithAnotherMessage() {
+        let rejected = account(
+            remaining: nil, failed: true, errorMessage: NotificationEvaluator.signInExpiredMessage)
+        let offline = account(
+            remaining: nil, failed: true, errorMessage: "No network connection",
+            connectionStatus: .reconnectRequired)
+        let publisher = Publisher()
+
+        XCTAssertEqual(
+            publisher.sync([rejected], settings, now), ["Account acct needs to be reconnected"])
+        XCTAssertEqual(publisher.sync([offline], settings, now.addingTimeInterval(60)), [])
+        XCTAssertEqual(
+            publisher.sync([rejected], settings, now.addingTimeInterval(120)), [],
+            "the notice the user already has, not a second one")
+    }
+
+    /// The carried status is read only where the message would have been: not for a muted
+    /// account, not with the alert off, and not after a refused read (HTTP 403), which leaves the
+    /// status unknown and the message about something else.
+    func testACarriedReconnectStatusIsStatedOnlyWhereTheMessageWouldHaveBeen() {
+        let offline = account(
+            remaining: nil, failed: true, errorMessage: "No network connection",
+            connectionStatus: .reconnectRequired)
+        func standing(_ summary: AccountSummary, _ options: NotificationSettings) -> [String] {
+            NotificationEvaluator.evaluate(
+                accounts: [summary], settings: options, states: [:], now: now
+            ).standingFindings
+        }
+
+        XCTAssertEqual(
+            standing(offline, settings), ["Account acct needs to be reconnected"],
+            "precondition: the status alone asks for the reconnect")
+
+        var alertOff = settings
+        alertOff.notifyOnAuthExpired = false
+        XCTAssertTrue(standing(offline, alertOff).isEmpty)
+
+        var muted = settings
+        muted.mutedAccountIDs = ["acct"]
+        XCTAssertTrue(standing(offline, muted).isEmpty)
+
+        let refused = account(
+            remaining: nil, failed: true, errorMessage: "Access denied for this account",
+            connectionStatus: .unknown)
+        XCTAssertTrue(standing(refused, settings).isEmpty)
+    }
+
+    /// The repository keeps the last good credits under a failed read, so the account still holds
+    /// them. Leaving the notice out of that pass made the ledger forget it, and the next good
+    /// sync, with the same count, posted it as news: after every network blip, to a user who had
+    /// already swiped it away.
+    func testAFailedSyncBetweenTwoEqualReadingsDoesNotPostTheCreditsNoticeAgain() {
+        let credit = ResetCredit(
+            id: "c1", grantedAt: now.addingTimeInterval(-1_000),
+            expiresAt: nil, status: "available")
+        let publisher = Publisher()
+
+        XCTAssertEqual(
+            publisher.sync([account(remaining: 80, credits: [credit])], settings, now),
+            ["Account acct · 1 reset credit available"])
+        XCTAssertEqual(
+            publisher.sync(
+                [account(
+                    remaining: 80, failed: true, credits: [credit],
+                    errorMessage: "No network connection")],
+                settings, now.addingTimeInterval(60)),
+            [])
+        XCTAssertEqual(
+            publisher.sync(
+                [account(remaining: 80, fetchedAt: now.addingTimeInterval(120), credits: [credit])],
+                settings, now.addingTimeInterval(120)),
+            [], "the same credit after a failure that changed nothing")
+    }
+
+    /// A failed read states what it kept about credits and nothing more: the numbers it retains
+    /// are not a measurement, so no quota crossing, reset heads-up or credit deadline is read
+    /// from them. The credits notice follows the same switch and mute as after a good read.
+    func testAFailedSnapshotStatesItsRetainedCreditsButFiresNothing() {
+        let lapsing = ResetCredit(
+            id: "c1", grantedAt: now.addingTimeInterval(-1_000),
+            expiresAt: now.addingTimeInterval(1_200), status: "available")
+        var everything = settings
+        everything.notifyOnResetApproaching = true
+        let failed = account(
+            remaining: 5, failed: true, resetAt: now.addingTimeInterval(600), credits: [lapsing],
+            errorMessage: NotificationEvaluator.signInExpiredMessage)
+        func outcome(_ options: NotificationSettings) -> NotificationEvaluator.Outcome {
+            NotificationEvaluator.evaluate(
+                accounts: [failed], settings: options, states: [:], now: now)
+        }
+
+        let all = outcome(everything)
+        XCTAssertEqual(
+            all.standingFindings,
+            ["Account acct needs to be reconnected", "Account acct · 1 reset credit available"])
+        XCTAssertTrue(all.events.isEmpty, "\(all.events.map(\.key))")
+
+        var creditsOff = everything
+        creditsOff.notifyOnResetCreditAvailable = false
+        XCTAssertEqual(
+            outcome(creditsOff).standingFindings, ["Account acct needs to be reconnected"])
+
+        var muted = everything
+        muted.mutedAccountIDs = ["acct"]
+        XCTAssertTrue(outcome(muted).standingFindings.isEmpty)
     }
 
     func testNoFindingsAtAllWhenEverythingIsHealthy() {

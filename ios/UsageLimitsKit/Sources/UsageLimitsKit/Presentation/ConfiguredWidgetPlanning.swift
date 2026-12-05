@@ -98,7 +98,7 @@ public struct ConfiguredWidgetCapture: Sendable, Equatable {
     /// the unlock to publish. Every other outcome changes only when the app publishes, and each
     /// publication already reloads every timeline.
     public func reloadDate(after now: Date) -> Date {
-        if case .unreadable = source { return now.addingTimeInterval(WidgetReloadPolicy.promptRetryInterval) }
+        if case .unreadable = source { return WidgetReloadPolicy.lockedRetryDate(now: now) }
         return WidgetReloadPolicy.reloadDate(now: now, selected: selectedSnapshot(at: now))
     }
 }
@@ -120,6 +120,12 @@ public enum WidgetReloadPolicy {
     static let routineInterval: TimeInterval = 4 * 60 * 60
     static let promptRetryInterval: TimeInterval = 15 * 60
     static let postResetGrace: TimeInterval = 2 * 60
+
+    /// The retry for a tile whose snapshot cannot be opened before first unlock: only a reload
+    /// can replace "Locked", and the app may not run after the unlock to publish.
+    public static func lockedRetryDate(now: Date) -> Date {
+        now.addingTimeInterval(promptRetryInterval)
+    }
 
     /// The reload for a selection built at `now`, anchored at its lead account.
     ///
