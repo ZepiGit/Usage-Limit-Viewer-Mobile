@@ -47,13 +47,19 @@ open class AccountRingsWidget(private val mini: Boolean) : GlanceAppWidget() {
             val fontScale = LocalContext.current.resources.configuration.fontScale
             val accounts = view.snapshot.accounts
             val grid = if (mini) WidgetLayout.miniGrid(size.width.value, size.height.value, view.metrics) else null
-            val columns = grid?.columns ?: WidgetLayout.accountColumns(size.width.value, size.height.value, view.metrics, fontScale)
+            // Glance Rows and Columns accept at most ten direct children.
+            val columns = grid?.columns?.coerceAtMost(10)
+                ?: WidgetLayout.accountColumns(size.width.value, size.height.value, view.metrics, fontScale)
             val contentHeight = size.height.value - 8f
+            val miniRows = grid?.let { WidgetLayout.miniRows(it, accounts.size, contentHeight) } ?: 0
+            val showOverflow = grid != null && accounts.size > columns * miniRows.coerceAtMost(10) &&
+                (grid.columns > 10 || miniRows > 10)
+            val ringHeight = contentHeight - if (showOverflow) 20f * fontScale.coerceAtLeast(1f) else 0f
             val groups = if (grid == null) accounts.chunked(columns) else {
-                val rows = WidgetLayout.miniRows(grid, accounts.size, contentHeight)
+                val rows = WidgetLayout.miniRows(WidgetLayout.Grid(columns, grid.rows.coerceAtMost(10)), accounts.size, ringHeight)
                 accounts.take(columns * rows).chunked(columns)
             }
-            val rowHeight = if (mini) (contentHeight / groups.size.coerceAtLeast(1)).dp
+            val rowHeight = if (mini) (ringHeight / groups.size.coerceAtLeast(1)).dp
                 else maxOf(48f, 44f * fontScale + 8f).dp
             val ringSize = if (mini) (minOf((size.width.value - 8f) / columns, rowHeight.value) - 8f).coerceIn(16f, 52f).dp
                 else minOf(rowHeight - 8.dp, (size.width - 20.dp) / columns - (96f * fontScale.coerceAtLeast(1f)).dp).coerceAtLeast(40.dp)
@@ -67,7 +73,14 @@ open class AccountRingsWidget(private val mini: Boolean) : GlanceAppWidget() {
                     } else if (mini) {
                         // Fixed visible capacity avoids sharing a collection adapter between
                         // differently sized portrait and landscape RemoteViews.
-                        groups.forEach { group -> RingAccountRow(context, group, columns, rowHeight, ringSize, true) }
+                        Column(GlanceModifier.fillMaxWidth()) {
+                            groups.forEach { group -> RingAccountRow(context, group, columns, rowHeight, ringSize, true) }
+                        }
+                        if (showOverflow) {
+                            val more = accounts.size - groups.sumOf { it.size }
+                            Text(context.getString(R.string.widget_credits_more, more), maxLines = 1,
+                                style = widgetText(style.textSecondary, 11))
+                        }
                     } else LazyColumn(GlanceModifier.fillMaxSize()) {
                         items(groups, itemId = { it.first().accountId.hashCode().toLong() }) { group ->
                             RingAccountRow(context, group, columns, rowHeight, ringSize, false)
@@ -103,6 +116,9 @@ private fun RingAccountRow(context: Context, group: List<WidgetAccount>, columns
                         account.severity == Severity.EXHAUSTED && account.partialUpdate -> resources.getString(R.string.widget_ring_out_partial)
                         account.partialUpdate -> resources.getString(R.string.widget_ring_partial)
                         account.restrictions.isNotEmpty() -> resources.getString(R.string.widget_ring_limited, account.restrictions.joinToString())
+                        !account.measured -> resources.getString(
+                            if (account.severity == Severity.ERROR) R.string.widget_update_failed_no_data else R.string.widget_not_read_yet,
+                        )
                         ringLimit(account)?.remainingPercent == null -> resources.getString(R.string.widget_ring_quota_unknown)
                         else -> ringLimit(account)?.let { limit ->
                             limit.resetAt?.let { "${limit.labelText(resources)} · ${compactRingReset(context, it, LocalWidgetZone.current)}" }

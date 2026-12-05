@@ -518,6 +518,27 @@ class CreditsWidgetRenderingTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "en-rUS-mdpi")
+    fun `credit list does not date an old balance with a newer accounts timestamp`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<UsageLimitsApp>()
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            seed(app, 1)
+            val id = "old-balance"
+            app.container.creditRepository.upsert(
+                CreditAccount(id, CreditProviderId.FAL, "Older account", "credit:$id", createdAt = 1L),
+                CreditSnapshot(id, listOf(CreditBalance("USD", BigDecimal("5"))), fetchedAt = 1L),
+            )
+            val view = CreditsWidget().compose(app, size = DpSize(250.dp, 110.dp)).apply(app, FrameLayout(app))
+            assertTrue("both accounts are shown", texts(view, "Older account").isNotEmpty() &&
+                texts(view, "Account 0").isNotEmpty())
+            assertTrue("the old balance is labeled", texts(view, "Stale").isNotEmpty())
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun `composes empty and with accounts at every size`() = runTest {
         val app = ApplicationProvider.getApplicationContext<UsageLimitsApp>()
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))

@@ -236,7 +236,9 @@ class CompactUsageWidget : GlanceAppWidget() {
                         .background(style.background.color)
                         .padding(10.dp)
                         .clickable(androidx.glance.appwidget.action.actionStartActivity(ExternalRequest.openOverview(context)))
-                    val empty = snapshot.emptyText(context.resources)
+                    val empty = if (snapshot.accounts.isEmpty()) {
+                        snapshot.emptyText(context.resources) ?: context.getString(R.string.widget_no_matching_accounts)
+                    } else null
                     if (empty != null) {
                         Column(root) {
                             Text(empty, style = widgetText(style.textSecondary, 12))
