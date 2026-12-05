@@ -95,15 +95,6 @@ final class PercentDisplayTests: XCTestCase {
         XCTAssertEqual(0.27, UsageWindow.fillFraction(73.0, exhausted: false, mode: .used)!, accuracy: 1e-9)
     }
 
-    func testFillFractionForAWindowReadsTheStoredExhaustedFlag() {
-        // Exhausted with a positive remaining: the conflict case the provider itself reports.
-        let conflict = UsageWindow(
-            id: "w", label: "Weekly", category: .weekly, usedPercent: 85.0,
-            periodSeconds: nil, resetAt: nil, exhausted: true)
-        XCTAssertEqual(1.0, try XCTUnwrap(conflict.fillFraction(.used)))
-        XCTAssertEqual(0.15, try XCTUnwrap(conflict.fillFraction(.left)), accuracy: 1e-9)
-    }
-
     func testAppSettingsDecodesPercentDisplayLeniently() throws {
         // A stored choice reads back; an unknown name and a missing key read as .left without
         // failing the decode, which would reset every other preference.

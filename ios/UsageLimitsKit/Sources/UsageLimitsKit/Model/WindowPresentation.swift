@@ -115,9 +115,8 @@ public struct WindowPresentation: Equatable, Sendable {
 public extension UsageWindow {
     /// `WindowPresentation` for this whole window.
     ///
-    /// Reads the raw `severity`, not the stored `exhausted` flag the instance `percentToken` and
-    /// `fillFraction` keep: the two differ only for a zero remainder without the flag, where both
-    /// modes give the same token and fill, so the module and those wrappers never disagree.
+    /// Reads the raw `severity`, not the stored `exhausted` flag: the two differ only for a zero
+    /// remainder without the flag, where both modes give the same token and fill.
     func presentation(validity: ReadingValidity, mode: PercentDisplay) -> WindowPresentation {
         WindowPresentation(remaining: remainingPercent, severity: severity, validity: validity, mode: mode)
     }

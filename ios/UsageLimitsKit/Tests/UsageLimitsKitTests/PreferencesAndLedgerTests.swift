@@ -346,111 +346,97 @@ final class PreferencesAndLedgerTests: XCTestCase {
         NotificationEvaluator.Event(accountId: account, key: key, line: "line for \(key)")
     }
 
+    /// One account with one 5-hour window, `remaining` percent left, fetched at `fetchedAt`.
+    private func lowAccount(_ id: String, remaining: Double = 15, at fetchedAt: Date) -> AccountSummary {
+        AccountSummary(
+            accountId: id, label: "Account \(id)",
+            snapshot: UsageSnapshot(
+                accountID: id, fetchedAt: fetchedAt, status: .ok,
+                windows: [UsageWindow(
+                    id: "w", label: "5h limit", category: .fiveHour, usedPercent: 100 - remaining,
+                    periodSeconds: 18_000, resetAt: nil, exhausted: false)]))
+    }
+
     func testAnEventIsClaimedOnceAndOnlyOnce() async throws {
-        let ledger = NotificationLedger(directory: directory)
+        let clock = MovableClock(now)
+        let ledger = NotificationLedger(directory: directory, now: { clock.now })
 
-        let first = try await ledger.claim([event("a|0|low")], at: now)
-        let second = try await ledger.claim([event("a|0|low")], at: now.addingTimeInterval(1_800))
+        let first = try await ledger.evaluateAndClaim(
+            accounts: [lowAccount("a", at: clock.now)], settings: NotificationSettings(),
+            percentDisplay: .left)
+        clock.advance(by: 1_800)
+        let second = try await ledger.evaluateAndClaim(
+            accounts: [lowAccount("a", at: clock.now)], settings: NotificationSettings(),
+            percentDisplay: .left)
 
-        XCTAssertEqual(first.map(\.key), ["a|0|low"])
+        XCTAssertEqual(first.count, 1)
         XCTAssertTrue(second.isEmpty)
     }
 
-    func testAClaimSurvivesTheProcess() async throws {
-        // The whole reason this is a file. An account at 8% would otherwise be announced afresh
+    func testAClaimAndTheEvaluatorStateSurviveTheProcess() async throws {
+        // The whole reason this is a file. An account at 15% would otherwise be announced afresh
         // on every launch, and on every background refresh after one.
-        let ledger = NotificationLedger(directory: directory)
-        _ = try await ledger.claim([event("a|0|low")], at: now)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let claimed = try await ledger.evaluateAndClaim(
+            accounts: [lowAccount("a", at: now)], settings: NotificationSettings(),
+            percentDisplay: .left)
+        let key = try XCTUnwrap(claimed.first?.key)
 
-        let reopened = NotificationLedger(directory: directory)
-        let again = try await reopened.claim([event("a|0|low")], at: now)
+        let reopened = NotificationLedger(directory: directory, now: { [now] in now })
 
-        XCTAssertTrue(again.isEmpty)
+        let delivered = await reopened.hasDelivered(key)
+        let state = await reopened.states()["a"]
+        XCTAssertTrue(delivered)
+        XCTAssertEqual(state?.lowQuotaActive, true)
+        XCTAssertEqual(state?.lastProcessedFetchedAt, now)
     }
 
-    func testClaimingReturnsTheEventsSoTheCallerCanPostThem() async throws {
-        let ledger = NotificationLedger(directory: directory)
-
-        let claimed = try await ledger.claim(
-            [event("a|0|low"), event("a|0|critical")], at: now)
-
-        XCTAssertEqual(claimed.map(\.line), ["line for a|0|low", "line for a|0|critical"])
+    private func claiming(_ keys: [String], into memory: inout NotificationLedger.Stored, at time: Date) {
+        let events = keys.map { event($0) }
+        _ = NotificationLedger.advance(
+            &memory, with: NotificationEvaluator.Outcome(states: [], events: events, standing: []),
+            at: time)
     }
 
-    func testAMixOfNewAndAlreadyDeliveredKeepsOnlyTheNew() async throws {
-        let ledger = NotificationLedger(directory: directory)
-        _ = try await ledger.claim([event("a|0|low")], at: now)
-
-        let claimed = try await ledger.claim(
-            [event("a|0|low"), event("a|0|exhausted")], at: now)
-
-        XCTAssertEqual(claimed.map(\.key), ["a|0|exhausted"])
-    }
-
-    func testReClaimingDoesNotExtendAKeyRetention() async throws {
+    func testReClaimingDoesNotExtendAKeyRetention() {
         // Otherwise a still-true condition re-stated on every sync would keep its key alive for
         // ever, and the episode it belongs to could never age out.
-        let ledger = NotificationLedger(directory: directory)
-        _ = try await ledger.claim([event("a|0|low")], at: now)
+        var memory = NotificationLedger.Stored()
+        claiming(["a|0|low"], into: &memory, at: now)
 
         // Re-claimed just before it would age out...
-        _ = try await ledger.claim(
-            [event("a|0|low")],
-            at: now.addingTimeInterval(NotificationLedger.retention - 60))
+        claiming(["a|0|low"], into: &memory, at: now.addingTimeInterval(NotificationLedger.retention - 60))
         // ...and then a sync past the original claim's retention.
-        _ = try await ledger.claim(
-            [event("unrelated")],
-            at: now.addingTimeInterval(NotificationLedger.retention + 60))
+        claiming(["unrelated"], into: &memory, at: now.addingTimeInterval(NotificationLedger.retention + 60))
 
-        let expired = await ledger.hasDelivered("a|0|low")
-        XCTAssertFalse(expired)
+        XCTAssertNil(memory.delivered["a|0|low"])
     }
 
-    func testAKeyIsRememberedForLongerThanAnyRealEpisode() async throws {
+    func testAKeyIsRememberedForLongerThanAnyRealEpisode() {
         // A monthly window's exhaustion must not be re-announced because the record aged out
         // mid-month.
-        let ledger = NotificationLedger(directory: directory)
-        _ = try await ledger.claim([event("a|0|exhausted")], at: now)
+        var memory = NotificationLedger.Stored()
+        claiming(["a|0|exhausted"], into: &memory, at: now)
 
-        _ = try await ledger.claim(
-            [event("unrelated")], at: now.addingTimeInterval(31 * 24 * 60 * 60))
+        claiming(["unrelated"], into: &memory, at: now.addingTimeInterval(31 * 24 * 60 * 60))
 
-        let stillThere = await ledger.hasDelivered("a|0|exhausted")
-        XCTAssertTrue(stillThere)
-    }
-
-    func testEvaluatorStateSurvivesTheProcess() async throws {
-        // Without it every launch reads as a fresh dip: the episode counter advances, fresh keys
-        // are minted, and every threshold fires again.
-        let ledger = NotificationLedger(directory: directory)
-        try await ledger.save(states: [
-            NotificationEvaluator.AccountState(
-                accountId: "a", lowQuotaEpisode: 3, lowQuotaActive: true,
-                lastProcessedFetchedAt: now),
-        ])
-
-        let reopened = await NotificationLedger(directory: directory).states()
-
-        XCTAssertEqual(reopened["a"]?.lowQuotaEpisode, 3)
-        XCTAssertEqual(reopened["a"]?.lowQuotaActive, true)
-        XCTAssertEqual(reopened["a"]?.lastProcessedFetchedAt, now)
+        XCTAssertNotNil(memory.delivered["a|0|exhausted"])
     }
 
     func testForgettingAnAccountClearsItsKeysAndNotItsNeighbours() async throws {
         // A re-added account under the same id would otherwise inherit records saying every one
         // of its edges had already been announced, and go silent while genuinely low.
-        let ledger = NotificationLedger(directory: directory)
-        _ = try await ledger.claim(
-            [event("a|0|low", account: "a"), event("b|0|low", account: "b")], at: now)
-        try await ledger.save(states: [
-            NotificationEvaluator.AccountState(accountId: "a"),
-            NotificationEvaluator.AccountState(accountId: "b"),
-        ])
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let claimed = try await ledger.evaluateAndClaim(
+            accounts: [lowAccount("a", at: now), lowAccount("b", at: now)],
+            settings: NotificationSettings(), percentDisplay: .left)
+        let keyA = try XCTUnwrap(claimed.first { $0.accountId == "a" }?.key)
+        let keyB = try XCTUnwrap(claimed.first { $0.accountId == "b" }?.key)
 
         try await ledger.forget(accountID: "a")
 
-        let goneA = await ledger.hasDelivered("a|0|low")
-        let keptB = await ledger.hasDelivered("b|0|low")
+        let goneA = await ledger.hasDelivered(keyA)
+        let keptB = await ledger.hasDelivered(keyB)
         let states = await ledger.states()
         XCTAssertFalse(goneA)
         XCTAssertTrue(keptB)
@@ -465,8 +451,10 @@ final class PreferencesAndLedgerTests: XCTestCase {
             to: directory.appendingPathComponent("notifications.json"),
             atomically: true, encoding: .utf8)
 
-        let ledger = NotificationLedger(directory: directory)
-        let claimed = try await ledger.claim([event("a|0|low")], at: now)
+        let ledger = NotificationLedger(directory: directory, now: { [now] in now })
+        let claimed = try await ledger.evaluateAndClaim(
+            accounts: [lowAccount("a", at: now)], settings: NotificationSettings(),
+            percentDisplay: .left)
 
         XCTAssertEqual(claimed.count, 1)
     }

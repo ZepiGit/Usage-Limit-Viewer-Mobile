@@ -605,11 +605,6 @@ final class UsageStore: ObservableObject {
 
     // MARK: - Credits
 
-    /// The credit accounts as the widget draws them, aged at the store's clock.
-    var creditGlance: [GlanceCredit] {
-        GlanceModel.buildCredits(credits, now: now, staleAfter: settings.staleAfter)
-    }
-
     /// Proves the key, then stores it. Throws so the sheet can show why it was refused.
     func addCreditAccount(
         provider: CreditProviderID, key: String, label: String, region: ProviderRegion?,

@@ -109,44 +109,10 @@ public actor NotificationLedger {
         Dictionary(uniqueKeysWithValues: stored.states.map { ($0.accountId, $0) })
     }
 
-    public func save(states: [NotificationEvaluator.AccountState]) throws {
-        stored.states = states
-        try persist()
-    }
-
-    // MARK: - Delivered keys
-
-    /// Claims the events not yet delivered, and returns exactly those.
-    ///
-    /// One call rather than a check followed by a record, because the gap between them is where
-    /// a duplicate is born. Claiming is idempotent: a key already present keeps its original
-    /// timestamp, so re-claiming cannot extend its retention and quietly keep an ancient episode
-    /// alive.
-    ///
-    /// The events themselves come back, not the keys, because the caller is about to post them:
-    /// handing back keys would make it re-associate each one with its line.
-    public func claim(
-        _ events: [NotificationEvaluator.Event],
-        at time: Date
-    ) throws -> [NotificationEvaluator.Event] {
-        var newlyClaimed: [NotificationEvaluator.Event] = []
-        for event in events where stored.delivered[event.key] == nil {
-            stored.delivered[event.key] = Delivery(accountId: event.accountId, at: time)
-            newlyClaimed.append(event)
-        }
-        prune(before: time.addingTimeInterval(-Self.retention))
-
-        // Persisted even when nothing was claimed, because pruning may still have changed the
-        // file — and if it did not, an atomic rewrite of a few hundred bytes costs nothing worth
-        // branching on.
-        try persist()
-        return newlyClaimed
-    }
-
     /// One evaluation: state advanced, keys claimed, and both written — or none of it.
     ///
-    /// `save(states:)` followed by `claim(_:at:)` was two writes with the cache updated before
-    /// each. When the first write failed, the cached state had already advanced
+    /// Saving the states and claiming the keys used to be two writes with the cache updated
+    /// before each. When the first write failed, the cached state had already advanced
     /// `lastProcessedFetchedAt`, so the retry read the same snapshot as a replay and skipped
     /// its quota edges: the transition was consumed and its notification never returned, with
     /// no crash and nothing posted. Here the cache changes only after the file is safely on
@@ -282,10 +248,6 @@ public actor NotificationLedger {
     }
 
     // MARK: - Persistence
-
-    private func prune(before cutoff: Date) {
-        stored.delivered = stored.delivered.filter { $0.value.at >= cutoff }
-    }
 
     private func persist() throws { try write(stored) }
 
