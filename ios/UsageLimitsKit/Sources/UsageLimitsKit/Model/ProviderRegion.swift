@@ -37,18 +37,6 @@ public enum ProviderRegion: String, CaseIterable, Sendable, Codable {
         self == Self.defaultRegion(for: provider) ? externalID : "\(rawValue):\(externalID)"
     }
 
-    public func label(for provider: ProviderID) -> String {
-        switch (provider, self) {
-        case (.kimi, .cn): return "China (kimi.com)"
-        case (.kimi, .intl): return "International (kimi.ai)"
-        case (.zai, .cn): return "China (bigmodel.cn)"
-        case (.zai, .intl): return "International (z.ai)"
-        case (.minimax, .cn): return "China (minimaxi.com)"
-        case (.minimax, .intl): return "International (minimax.io)"
-        default: return rawValue
-        }
-    }
-
     /// The region a stored credential belongs to: the credential's own record first, because a
     /// refresh sees nothing else, then the account's attributes, then the provider default.
     static func stored(

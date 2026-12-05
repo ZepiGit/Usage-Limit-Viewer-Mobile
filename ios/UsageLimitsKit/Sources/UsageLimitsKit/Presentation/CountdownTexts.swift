@@ -40,9 +40,6 @@ public protocol CountdownTexts: Sendable {
 
     /// `duration` is already formatted, e.g. "37m".
     func updatedAgo(duration: String) -> String
-
-    /// `label` is the window's own label, which is data and is inserted untranslated.
-    func renews(label: String, duration: String) -> String
 }
 
 /// The wording the app shipped with, kept as the default so context-free callers are unchanged.
@@ -63,5 +60,4 @@ public struct EnglishCountdownTexts: CountdownTexts {
     public func latestUpdate(stamp: String) -> String { "Latest update \(stamp)" }
     public func updatedJustNow() -> String { "Updated just now" }
     public func updatedAgo(duration: String) -> String { "Updated \(duration) ago" }
-    public func renews(label: String, duration: String) -> String { "\(label) renews \(duration)" }
 }

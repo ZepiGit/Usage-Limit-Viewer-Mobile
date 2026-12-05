@@ -26,10 +26,9 @@ private struct GermanTestTexts: CountdownTexts {
     func asOf(stamp: String) -> String { "Stand \(stamp)" }
     func updatedJustNow() -> String { "Gerade aktualisiert" }
     func updatedAgo(duration: String) -> String { "Aktualisiert vor \(duration)" }
-    // Android has no twin for these three: wording follows the same glossary.
+    // Android has no twin for these two: wording follows the same glossary.
     func resetPending() -> String { "Reset · Aktualisierung ausstehend" }
     func latestUpdate(stamp: String) -> String { "Letzte Aktualisierung \(stamp)" }
-    func renews(label: String, duration: String) -> String { "\(label) erneuert sich in \(duration)" }
 }
 
 private struct GermanTestNotificationTexts: NotificationTexts {
@@ -190,10 +189,6 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(Countdown.updatedLine(secondsAgo: 59), "Updated just now")
         XCTAssertEqual(Countdown.updatedLine(secondsAgo: 60), "Updated 1m ago")
         XCTAssertEqual(Countdown.updatedLine(secondsAgo: 3 * 3_600), "Updated 3h ago")
-
-        XCTAssertEqual(
-            Countdown.renewsLine(label: "Weekly", until: now.addingTimeInterval(3 * 86_400), from: now),
-            "Weekly renews 3d")
     }
 
     func testEveryLineGoesThroughTheInjectedTexts() {
@@ -225,10 +220,6 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             Countdown.updatedLine(secondsAgo: 3 * 3_600 + 5 * 60, texts: german),
             "Aktualisiert vor 3 Std. 5 Min.")
-
-        XCTAssertEqual(
-            Countdown.renewsLine(label: "Weekly", until: now.addingTimeInterval(3 * 86_400 + 2 * 3_600), from: now, texts: german),
-            "Weekly erneuert sich in 3 T. 2 Std.")
     }
 
     // MARK: - Notification sentences

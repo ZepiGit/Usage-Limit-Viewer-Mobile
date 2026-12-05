@@ -11,7 +11,6 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
 import androidx.glance.appwidget.action.ActionCallback
@@ -131,15 +130,6 @@ object WidgetUpdater {
     ) {
         val transparent: Boolean get() = style.background.isTransparent
     }
-
-    /**
-     * Loads the data one widget instance should render, honouring its saved configuration.
-     *
-     * Falls back to the auto ("most critical") scope when a widget has no stored config yet —
-     * which is the case for one placed but never opened — so a fresh widget still shows
-     * something useful.
-     */
-    suspend fun load(context: Context, glanceId: GlanceId): WidgetView = observe(context, glanceId).first()
 
     /** Every credit account, worst first, rebuilt at [now] in [zone] on the same repaint input as [observe]. */
     fun observeCredits(

@@ -80,9 +80,6 @@ interface WidgetConfigDao {
     @Query("SELECT * FROM widget_configs WHERE appWidgetId = :appWidgetId")
     suspend fun get(appWidgetId: Int): WidgetConfigEntity?
 
-    @Query("SELECT * FROM widget_configs")
-    suspend fun getAll(): List<WidgetConfigEntity>
-
     @Upsert
     suspend fun upsert(config: WidgetConfigEntity)
 

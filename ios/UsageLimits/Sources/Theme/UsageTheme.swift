@@ -14,19 +14,13 @@ enum UsageColors {
     static let ground = Color(hex: 0x0F0F0E)
     /// Cards: a tone step above the ground, no border.
     static let surface = Color(hex: 0x1A1918)
-    /// A selected segment, a pressed row, a skeleton bar.
-    static let raised = Color(hex: 0x242322)
     /// Hairlines inside a card, and the track under a bar or ring.
     static let rule = Color(hex: 0x2E2D2B)
-    /// The 1pt border of an outlined control: brighter than `rule` because it is interactive.
-    static let control = Color(hex: 0x4A4844)
 
     static let ink = Color(hex: 0xF0EEE6)
     static let muted = Color(hex: 0xB4B2A9)
-    /// Stamps and meta on `ground` or `surface` only; on `raised` it falls under 4.5:1.
+    /// Stamps and meta on `ground` or `surface` only.
     static let faint = Color(hex: 0x8A887F)
-    /// The label on an `ink` fill.
-    static let onInk = Color(hex: 0x0F0F0E)
 
     /// Terracotta, the brand, as the quota hue.
     static let data = Color(hex: 0xD97757)
@@ -71,31 +65,6 @@ enum SeverityPalette {
         }
     }
 
-    static func figureColor(_ severity: Severity) -> Color {
-        switch figureTone(severity) {
-        case .ink: return UsageColors.ink
-        case .warning: return UsageColors.warning
-        case .negative: return UsageColors.negativeText
-        case .faint: return UsageColors.faint
-        }
-    }
-
-    /// Bar or arc ink for how a presentation paints its fill: the data hue, the stale grey for a
-    /// reading that is no longer to be trusted, and nil (the bare track) for one that draws no
-    /// fill at all.
-    ///
-    /// Which of the three applies is the Kit's decision (`WindowPresentation.fillState`), taken
-    /// from the reading's validity and its raw severity, so the palette holds colours only and a
-    /// stale or failed account whose cached reading still sat at 100 % cannot paint a
-    /// fresh-looking bar. Quota severity never recolours a bar: the figure and the dot say it.
-    static func fill(_ state: FillState) -> Color? {
-        switch state {
-        case .data: return UsageColors.data
-        case .stale: return UsageColors.staleMark
-        case .noFill: return nil
-        }
-    }
-
     static func label(_ severity: Severity) -> String {
         switch severity {
         case .healthy: return String(localized: "Healthy")
@@ -131,11 +100,6 @@ enum PercentText {
         token == PercentToken.unknown ? token : String(localized: "\(token)%")
     }
 
-    /// The caption a grid carries when its rings show no side word: "Left" or "Used".
-    static func caption(_ mode: PercentDisplay) -> String {
-        mode == .used ? String(localized: "Used") : String(localized: "Left")
-    }
-
     /// The visible caption is the short "left"/"used" so it fits beside the figure; speech says
     /// "remaining" instead (see `spoken`) because that sentence was already shipped in LEFT.
     static func sideWord(_ mode: PercentDisplay) -> String {
@@ -148,11 +112,10 @@ enum PercentText {
     }
 }
 
-/// Corner radii: two values and a sheet. Nothing between 12 and 24 any more.
+/// Corner radii: two values. Nothing between 12 and 24 any more.
 enum UsageRadius {
     static let card: CGFloat = 8
     static let control: CGFloat = 6
-    static let sheet: CGFloat = 12
 }
 
 extension Color {
@@ -282,20 +245,6 @@ struct DashedBox<Content: View>: View {
             .overlay(
                 RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous)
                     .stroke(colors.control, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-    }
-}
-
-/// A section title between groups of cards.
-struct SectionTitle: View {
-    @Environment(\.usageAppearance) private var appearance
-    private var colors: UsagePalette { appearance.colors }
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .usageFont(.section)
-            .foregroundStyle(colors.ink)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

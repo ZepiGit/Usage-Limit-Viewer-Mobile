@@ -25,7 +25,6 @@ struct LocalizedCountdownTexts: CountdownTexts {
     func latestUpdate(stamp: String) -> String { String(localized: "Latest update \(stamp)") }
     func updatedJustNow() -> String { String(localized: "Updated just now") }
     func updatedAgo(duration: String) -> String { String(localized: "Updated \(duration) ago") }
-    func renews(label: String, duration: String) -> String { String(localized: "\(label) renews \(duration)") }
 }
 
 /// The notification sentences from the catalog. The evaluator decides what is true; see
@@ -310,7 +309,7 @@ enum DisplayText {
         case (.zai, .intl): return String(localized: "International (z.ai)")
         case (.minimax, .cn): return String(localized: "China (minimaxi.com)")
         case (.minimax, .intl): return String(localized: "International (minimax.io)")
-        default: return region.label(for: provider)
+        default: return region.rawValue
         }
     }
 
