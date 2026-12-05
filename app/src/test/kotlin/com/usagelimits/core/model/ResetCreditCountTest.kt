@@ -32,7 +32,7 @@ class ResetCreditCountTest {
         val stored = snapshot(count = 2, applicable = 2)
 
         assertEquals(2, stored.heldResetCredits)
-        assertEquals(2, stored.spendableResetCredits)
+        assertEquals(2, stored.spendableResetCreditsAt(0L))
     }
 
     @Test
@@ -50,7 +50,7 @@ class ResetCreditCountTest {
         val stored = snapshot(count = 2, applicable = 0)
 
         assertEquals(2, stored.heldResetCredits)
-        assertEquals(0, stored.spendableResetCredits)
+        assertEquals(0, stored.spendableResetCreditsAt(0L))
     }
 
     @Test
