@@ -698,6 +698,20 @@ extension GlanceModelTests {
         XCTAssertNil(glance.summaryLineShort?.remainingPercent)
     }
 
+    func testSummaryLineRanksSeverityBeforeTheRawExhaustedFlag() {
+        // Android's WidgetDataBuilder.summaryLine ranks by severity urgency, then the remaining
+        // figure. The spent window has no flag but is exhausted by its zero remainder, so it
+        // must beat the flagged window that still reports 70 % left.
+        let data = withWindows([
+            UsageWindow(id: "spent", label: "Spent", category: .fiveHour, usedPercent: 100,
+                        periodSeconds: 18_000, resetAt: nil, exhausted: false),
+            UsageWindow(id: "flagged", label: "Flagged", category: .fiveHour, usedPercent: 30,
+                        periodSeconds: 18_000, resetAt: nil, exhausted: true)])
+        let glance = GlanceModel.build([data], now: now, scope: .allAccounts)
+        XCTAssertEqual(glance.summaryLineShort?.label, "Spent")
+        XCTAssertEqual(glance.summaryLineShort?.remainingPercent, 0)
+    }
+
     func testFirstFailedFetchDoesNotClaimAnUpdateTime() {
         let failed = AccountUsage(account: account("new", .claude),
             snapshot: UsageSnapshot(accountID: "new", fetchedAt: now, status: .failed,

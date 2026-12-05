@@ -112,8 +112,8 @@ public struct ConfiguredWidgetCapture: Sendable, Equatable {
 /// merely old:
 ///
 /// 1. two minutes after the next reset, the grace in which the app rewrites the cache;
-/// 2. 15 minutes ahead when that reset has already passed, a prompt retry that does not
-///    invite throttling;
+/// 2. 15 minutes ahead when that reset passed within the last 15 minutes, a prompt retry
+///    that does not invite throttling;
 /// 3. otherwise, and never later than, four hours ahead, which picks up whatever the app has
 ///    since written and stays comfortably inside the budget.
 public enum WidgetReloadPolicy {
@@ -132,11 +132,15 @@ public enum WidgetReloadPolicy {
     /// Selection keeps only future resets in `nextResetAt`, so a lead whose last reset passed
     /// after its reading would otherwise hand over none and wait the routine four hours while
     /// its tile says "Reset · refresh pending". Such a still-due reset earns the prompt retry.
+    /// Only a reset that passed within the last `promptRetryInterval` does: a reading that
+    /// cannot be refreshed (an expired sign-in) must not ask for a reload every 15 minutes for
+    /// days, so an older overdue reset falls through to the routine four hours.
     public static func reloadDate(now: Date, selected: GlanceSnapshot) -> Date {
         if let next = selected.nextResetAt { return reloadDate(now: now, nextResetAt: next) }
         let lead = selected.accounts.first
+        let retryWindowStart = now.addingTimeInterval(-promptRetryInterval)
         let overdue = lead?.candidates.filter { $0.resetDue(fetchedAt: lead?.fetchedAt, at: now) }
-            .compactMap(\.resetAt).max()
+            .compactMap(\.resetAt).filter { $0 > retryWindowStart }.max()
         return reloadDate(now: now, nextResetAt: overdue)
     }
 
