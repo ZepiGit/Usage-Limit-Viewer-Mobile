@@ -1,6 +1,5 @@
 package com.usagelimits.core.sync
 
-import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.NetworkType
@@ -348,10 +347,11 @@ class SyncWorkerSchedulingTest {
         }
         val container = context.container
         container.settingsStore.setSyncInterval(30)
-        val now = 1_800_000_000_000L
-        val deadline = now + 60_000L
+        // The worker reads the real clock, so the instants are placed around it: the last attempt
+        // an hour ago is due, and a pause that ends in half an hour is still running.
+        val now = System.currentTimeMillis()
+        val deadline = now + 30 * 60_000L
         val lastAttempt = now - 3_600_000L
-        SystemClock.setCurrentTimeMillis(now)
         container.repository.saveSnapshot(
             UsageSnapshot(fresh.localId, now, SnapshotStatus.OK, emptyList()),
         )
@@ -373,7 +373,9 @@ class SyncWorkerSchedulingTest {
         assertEquals("no provider reads while the only due account is paused", 0, reads.get())
 
         if (!credit) {
-            SystemClock.setCurrentTimeMillis(deadline)
+            // The same account with its pause over: the deadline is moved into the past.
+            val paused = container.repository.accounts().single { it.externalAccountId == "paused" }
+            container.repository.saveFailure(paused.localId, "Rate limited", lastAttempt, backgroundNotBefore = now - 1)
             SyncWorker.syncIfCacheAged(context)
             runWork(active(SyncWorker.ONE_SHOT_WORK_NAME).single())
             // The pass reads every account that is not paused, so the count is not the rule.
