@@ -25,7 +25,12 @@ final class ProviderClientTests: XCTestCase {
         private var replies: [(status: Int, body: String)]
         private(set) var requests: [URLRequest] = []
 
-        init(_ replies: [(status: Int, body: String)]) { self.replies = replies }
+        private let headers: [String: String]
+
+        init(_ replies: [(status: Int, body: String)], headers: [String: String] = [:]) {
+            self.replies = replies
+            self.headers = headers
+        }
 
         func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
             requests.append(request)
@@ -33,7 +38,8 @@ final class ProviderClientTests: XCTestCase {
                 replies.isEmpty ? (status: 200, body: "{}") : replies.removeFirst()
             let response = HTTPURLResponse(
                 url: request.url ?? URL(string: "https://example.invalid")!,
-                statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: [:])!
+                statusCode: reply.status, httpVersion: "HTTP/1.1",
+                headerFields: headers)!
             return (Data(reply.body.utf8), response)
         }
     }
@@ -102,6 +108,51 @@ final class ProviderClientTests: XCTestCase {
 
         XCTAssertEqual(result.windows.count, 1)
         XCTAssertEqual(result.resetCreditCount, 2)
+    }
+
+    func testFailedCodexCreditsReadWithoutUsableFallbackWarnsAndKeepsQuota() async throws {
+        for summary in ["", #", "rate_limit_reset_credits":{}"#] {
+            let usage = #"{"rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":18000}}\#(summary)}"#
+            let (http, _) = client([(200, usage), (403, "{}")])
+
+            let result = try await CodexClient(httpClient: http)
+                .fetchUsage(credentials: credentials, attributes: [:])
+
+            XCTAssertEqual(result.windows.map(\.usedPercent), [25])
+            XCTAssertNil(result.resetCreditCount)
+            XCTAssertEqual(result.status, .partial)
+            XCTAssertEqual(result.errorMessage, "Some usage data could not be read")
+            XCTAssertNil(result.rateLimit)
+        }
+    }
+
+    func testFailedCodexCreditsReadWithListedZeroDoesNotWarn() async throws {
+        let usage = #"{"rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":18000}},"rate_limit_reset_credits":{"credits":[]}}"#
+        let (http, _) = client([(200, usage), (403, "{}")])
+
+        let result = try await CodexClient(httpClient: http)
+            .fetchUsage(credentials: credentials, attributes: [:])
+
+        XCTAssertEqual(result.resetCreditCount, 0)
+        XCTAssertEqual(result.status, .ok)
+        XCTAssertNil(result.errorMessage)
+    }
+
+    func testCCodeKeepsLimitsWithoutRetryingThrottledPlan() async throws {
+        let transport = Transport([
+            (200, #"{"windows":{"five_hour":{"used":3.5,"limit":14}}}"#),
+            (429, "{}"),
+            (200, #"{"plan":"pro"}"#),
+        ], headers: ["Retry-After": "0"])
+        let http = UsageHTTPClient(transport: transport, maxRetries: 2)
+
+        let result = try await CCodeClient(httpClient: http)
+            .fetchUsage(credentials: credentials, attributes: [:])
+
+        let paths = await transport.requests.map { $0.url?.path }
+        XCTAssertEqual(paths, ["/v1/limits", "/v1/key"])
+        XCTAssertEqual(result.windows.map(\.usedPercent), [25])
+        XCTAssertNil(result.plan)
     }
 
     func testTheAccountHeaderIsSentOnlyWhenThereIsOne() async throws {
