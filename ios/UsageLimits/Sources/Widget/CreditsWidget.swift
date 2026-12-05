@@ -116,15 +116,22 @@ private struct CreditRow: View {
 
     var body: some View {
         let severity = credit.severity(at: now, staleAfter: staleAfter)
+        let showsStaleMarker = severity == .stale && credit.fetchedAt != nil && credit.statusMessage == nil
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // A healthy balance is the default and leaves the slot empty, so titles align.
                 Circle().fill(severity == .healthy ? Color.clear : SeverityPalette.accent(severity))
                     .frame(width: 6, height: 6)
                     .accessibilityLabel(SeverityPalette.label(severity))
+                    .accessibilityHidden(showsStaleMarker)
                 Text(verbatim: credit.title).usageFont(.bodyStrong)
                     .foregroundColor(ink.primary).lineLimit(1)
                 Spacer(minLength: 4)
+                if showsStaleMarker {
+                    Text(verbatim: SeverityPalette.label(.stale)).usageFont(.micro)
+                        .foregroundColor(ink.secondary).lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
                 Text(verbatim: credit.headlineText)
                     .usageFont(credit.balances.isEmpty ? .small : .rowMoney)
                     .foregroundColor(credit.balances.isEmpty ? ink.secondary : ink.primary)
