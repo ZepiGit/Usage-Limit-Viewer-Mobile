@@ -1,5 +1,6 @@
 package com.usagelimits.core.sync
 
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.NetworkType
@@ -11,9 +12,12 @@ import com.usagelimits.UsageLimitsApp
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.di.AppContainer
+import com.usagelimits.core.model.CreditAccount
+import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
+import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.sync.SyncWorker.Companion.PERIODIC_WORK_NAME as PERIODIC
 import com.usagelimits.core.sync.SyncWorker.Companion.SHORT_WORK_NAME as SHORT
@@ -328,6 +332,52 @@ class SyncWorkerSchedulingTest {
         assertEquals("widget refresh tap bypasses the cooldown", 2, reads.get())
         runWork(active(SHORT).single())
         assertEquals("manual success lets the repaired short chain read again", 3, reads.get())
+    }
+
+    @Test
+    fun `an aged usage account cannot trigger a widget pass while paused`() = checkWidgetCooldown(credit = false)
+
+    @Test
+    fun `an aged credit account cannot trigger a widget pass while paused`() = checkWidgetCooldown(credit = true)
+
+    private fun checkWidgetCooldown(credit: Boolean) = runBlocking {
+        val reads = AtomicInteger()
+        val fresh = installProvider {
+            reads.incrementAndGet()
+            UsageResult(emptyList())
+        }
+        val container = context.container
+        container.settingsStore.setSyncInterval(30)
+        val now = 1_800_000_000_000L
+        val deadline = now + 60_000L
+        val lastAttempt = now - 3_600_000L
+        SystemClock.setCurrentTimeMillis(now)
+        container.repository.saveSnapshot(
+            UsageSnapshot(fresh.localId, now, SnapshotStatus.OK, emptyList()),
+        )
+        if (credit) {
+            val paused = CreditAccount(
+                "paused", CreditProviderId.FAL, "Paused", "credit:paused",
+            )
+            container.creditRepository.upsert(paused)
+            container.creditRepository.record(paused.id, null, "Rate limited", lastAttempt, deadline)
+        } else {
+            val paused = container.repository.upsertFromLogin(
+                fresh.provider, "paused", null, null, "Plus", emptyMap(),
+            )
+            container.repository.saveFailure(paused.localId, "Rate limited", lastAttempt, backgroundNotBefore = deadline)
+        }
+
+        SyncWorker.syncIfCacheAged(context)
+        runWork(active(SyncWorker.ONE_SHOT_WORK_NAME).single())
+        assertEquals("no provider reads while the only due account is paused", 0, reads.get())
+
+        if (!credit) {
+            SystemClock.setCurrentTimeMillis(deadline)
+            SyncWorker.syncIfCacheAged(context)
+            runWork(active(SyncWorker.ONE_SHOT_WORK_NAME).single())
+            assertEquals("the due account can trigger a pass at expiry", 1, reads.get())
+        }
     }
 
     @Test

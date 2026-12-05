@@ -94,10 +94,13 @@ class SyncWorker(
         if (inputData.getBoolean(KEY_ONLY_IF_AGED, false)) {
             val accounts = container.repository.accountUsageOnce()
             val interval = container.settingsStore.settings.first().syncIntervalMinutes
-            val credits = container.creditRepository.entriesOnce()
-            if (!cacheNeedsSync(accounts, interval, now) && !creditCacheNeedsSync(credits, interval, now)) {
-                return emptyList()
+            val usageDue = cacheNeedsSync(accounts, interval, now) { accountId ->
+                container.repository.backgroundNotBefore(accountId)
             }
+            val creditDue = !usageDue && creditCacheNeedsSync(container.creditRepository.entriesOnce(), interval, now) { accountId ->
+                container.creditRepository.backgroundNotBefore(accountId)
+            }
+            if (!usageDue && !creditDue) return emptyList()
         }
 
         val manual = inputData.getBoolean(KEY_MANUAL, false)
@@ -171,25 +174,36 @@ class SyncWorker(
          * A fresh account cannot hide an older or missing one. Attempts bound retry frequency
          * after a failure while fetchedAt continues to describe the age of the cached values.
          */
-        fun cacheNeedsSync(accounts: List<AccountUsage>, syncIntervalMinutes: Int, nowMs: Long): Boolean {
+        internal inline fun cacheNeedsSync(
+            accounts: List<AccountUsage>,
+            syncIntervalMinutes: Int,
+            nowMs: Long,
+            backgroundNotBefore: (String) -> Long? = { null },
+        ): Boolean {
             val intervalMs = syncIntervalMinutes.coerceAtLeast(AppSettings.MIN_SYNC_INTERVAL_MINUTES) * 60_000L
             return accounts.any { usage ->
-                val snapshot = usage.snapshot ?: return@any true
-                val due = nowMs - snapshot.lastAttemptAt >= intervalMs
-                val resetSinceAttempt = snapshot.windows.any { window ->
-                    val resetAt = window.resetAt
-                    resetAt != null && resetAt <= nowMs && snapshot.lastAttemptAt < resetAt
-                }
-                due || resetSinceAttempt
+                val snapshot = usage.snapshot
+                val due = snapshot == null || nowMs - snapshot.lastAttemptAt >= intervalMs ||
+                    snapshot.windows.any { window ->
+                        val resetAt = window.resetAt
+                        resetAt != null && resetAt <= nowMs && snapshot.lastAttemptAt < resetAt
+                    }
+                due && !RateLimitCooldown.shouldSkip(true, { nowMs }) { backgroundNotBefore(usage.account.localId) }
             }
         }
 
         /** [cacheNeedsSync] for credit accounts: never read, or last attempted an interval ago. */
-        fun creditCacheNeedsSync(entries: List<CreditEntry>, syncIntervalMinutes: Int, nowMs: Long): Boolean {
+        internal inline fun creditCacheNeedsSync(
+            entries: List<CreditEntry>,
+            syncIntervalMinutes: Int,
+            nowMs: Long,
+            backgroundNotBefore: (String) -> Long? = { null },
+        ): Boolean {
             val intervalMs = syncIntervalMinutes.coerceAtLeast(AppSettings.MIN_SYNC_INTERVAL_MINUTES) * 60_000L
             return entries.any { entry ->
-                val snapshot = entry.snapshot ?: return@any true
-                nowMs - snapshot.lastAttemptAt >= intervalMs
+                val snapshot = entry.snapshot
+                val due = snapshot == null || nowMs - snapshot.lastAttemptAt >= intervalMs
+                due && !RateLimitCooldown.shouldSkip(true, { nowMs }) { backgroundNotBefore(entry.account.id) }
             }
         }
 
