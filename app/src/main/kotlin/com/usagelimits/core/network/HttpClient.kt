@@ -123,6 +123,7 @@ class HttpClient(
         throw ProviderException.Unexpected("request failed")
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     private suspend fun executeOnce(
         url: String,
         method: String,
@@ -168,10 +169,20 @@ class HttpClient(
             client
         }
 
+        val okCall = call.newCall(builder.build())
+        // Cancel the OkHttp call as soon as the coroutine starts cancelling, so a blocked read ends.
+        val cancellation = coroutineContext.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+            if (cause != null) okCall.cancel()
+        }
         try {
-            call.newCall(builder.build()).execute().use { response ->
+            ensureActive()
+            okCall.execute().use { response ->
                 requireSecure(response.request.url.toString())
-                val text = response.body?.string().orEmpty()
+                // At most MAX_BODY_BYTES are held: a larger reply is not a real provider answer.
+                // peekBody keeps the charset handling `string()` had.
+                val capped = response.peekBody(MAX_BODY_BYTES + 1)
+                if (capped.contentLength() > MAX_BODY_BYTES) throw ProviderException.Unexpected("response too large")
+                val text = capped.string()
                 when {
                     response.isSuccessful -> HttpResponse(response.code, text)
                     devicePoll && response.code in setOf(400, 403) -> HttpResponse(response.code, text)
@@ -185,6 +196,8 @@ class HttpClient(
                 describeTransportFailure(url, e), e,
                 requestNotSent = e === connectionFailure && isTransientConnectionFailure(e),
             )
+        } finally {
+            cancellation.dispose()
         }
     }
 
@@ -343,6 +356,7 @@ class HttpClient(
         private const val MAX_BACKOFF_MS = 8_000L
         private const val MAX_RETRY_AFTER_SECONDS = 86_400L
         private const val BUFFER_BYTES = 64 * 1024
+        private const val MAX_BODY_BYTES = 8L * 1024 * 1024
 
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
         val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded".toMediaType()

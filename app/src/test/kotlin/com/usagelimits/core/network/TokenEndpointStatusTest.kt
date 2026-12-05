@@ -95,3 +95,39 @@ class TokenEndpointStatusTest {
         )
     }
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HttpClientBodyCapTest {
+    private fun clientReturning(bytes: Int): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("stubbed")
+                    .body("x".repeat(bytes).toResponseBody(null))
+                    .build()
+            }
+            .build()
+
+    @Test
+    fun `a reply far larger than any provider answer is refused`() = runTest {
+        val http = HttpClient(clientReturning(9 * 1024 * 1024))
+
+        assertThrows(ProviderException.Unexpected::class.java) {
+            kotlinx.coroutines.runBlocking {
+                http.request(url = "https://example.com/usage", method = "GET", retries = 0)
+            }
+        }
+    }
+
+    @Test
+    fun `a normal reply is returned whole`() = runTest {
+        val http = HttpClient(clientReturning(1024))
+
+        val response = http.request(url = "https://example.com/usage", method = "GET", retries = 0)
+
+        assertTrue(response.body.length == 1024)
+    }
+}
