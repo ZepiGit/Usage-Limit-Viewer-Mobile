@@ -288,10 +288,6 @@ object CreditFormat {
         return if (balance.unlimited) spentThisMonth(text) else text
     }
 
-    /** Every balance of an account on one line: "¥110.00 · $5.00". */
-    fun summary(balances: List<CreditBalance>, locale: Locale = Locale.getDefault()): String =
-        balances.joinToString(" · ") { string(it.amount, it.currency, locale) }
-
     private fun plain(amount: BigDecimal, code: String, locale: Locale): String {
         val currency = runCatching { Currency.getInstance(code) }.getOrNull()
             ?: return NumberFormat.getNumberInstance(locale).apply {

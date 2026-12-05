@@ -40,7 +40,7 @@ The four themes and fonts affect the app, not placed widgets ([ADR 0005](adr/000
 
 ## Your data
 
-- **Keys and tokens stay locked away**, in the Android Keystore or the iOS Keychain. They are never written to the usage database and never logged.
+- **Keys and tokens stay locked away.** Android stores them in private preferences encrypted with an Android Keystore key; iOS stores them in Keychain. They are never written to the usage database and never logged.
 - **Widgets only see numbers.** They read the cached usage, never your credentials.
 
 Several services don't officially publish the usage pages the app reads, so an update on their side can break a card until the app catches up. Details: [security model](security.md).

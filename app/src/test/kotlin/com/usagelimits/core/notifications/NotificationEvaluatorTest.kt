@@ -672,6 +672,39 @@ class NotificationEvaluatorTest {
     }
 
     @Test
+    fun `a failed sync keeps the standing credit without advancing alerts`() {
+        val minute = 60_000L
+        val options = settings.copy(
+            notifyOnResetApproaching = true,
+            resetApproachingMinutes = 30,
+            resetCreditExpiryLeadMinutes = 30,
+        )
+        val credit = ResetCredit("c1", now - 1000, expiresAt = now + 60 * minute, status = "available")
+        val good = usage(remaining = 5.0, resetAt = now + 60 * minute, credits = listOf(credit))
+        val first = run(listOf(good), emptyMap(), options)
+        val creditLine = "Account acct · 1 reset credit available"
+        val reconnectLine = "Account acct needs to be reconnected"
+        assertEquals(listOf(creditLine), first.standingFindings)
+
+        val attemptAt = now + 40 * minute
+        val failed = good.copy(snapshot = good.snapshot!!.copy(
+            status = SnapshotStatus.FAILED,
+            lastAttemptAt = attemptAt,
+            errorMessage = "refresh token expired",
+        ))
+        val states = first.stateMap()
+        val second = run(listOf(failed), states, options, attemptAt)
+        assertEquals(listOf(reconnectLine, creditLine), second.standingFindings)
+        assertTrue(second.events.isEmpty())
+        assertEquals(first.states, second.states)
+
+        val creditsOff = options.copy(notifyOnResetCreditAvailable = false)
+        assertEquals(listOf(reconnectLine), run(listOf(failed), states, creditsOff, attemptAt).standingFindings)
+        val muted = options.copy(mutedAccountIds = setOf("acct"))
+        assertTrue(run(listOf(failed), states, muted, attemptAt).standingFindings.isEmpty())
+    }
+
+    @Test
     fun `an expired sign-in is reported even though the snapshot failed`() {
         val failed = AccountUsage(
             account = account(),

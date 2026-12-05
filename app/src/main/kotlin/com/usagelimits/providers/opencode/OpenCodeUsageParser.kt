@@ -10,8 +10,8 @@ import kotlinx.serialization.json.JsonObject
  * Reads OpenCode Go's `GET /zen/go/v1/usage`.
  *
  * `usage.rolling` is the five-hour window, `weekly` the week and `monthly` the month; each has
- * `status`, `percent` (integer, USED) and `resetsAt` (ISO-8601). Only status `ok` is trusted —
- * any other status, or a missing or out-of-range percent, leaves that window unknown rather
+ * `status`, `percent` (integer, USED) and `resetsAt` (ISO-8601). Status `ok` and
+ * `rate-limited` are trusted; any other status, or a missing or out-of-range percent, leaves that window unknown rather
  * than guessing. The month is nominally 30 days; the real period follows the subscription date.
  */
 object OpenCodeUsageParser {
@@ -28,8 +28,9 @@ object OpenCodeUsageParser {
         val usage = JsonSupport.obj(payload, "usage")
         return windows.mapNotNull { spec ->
             val entry = JsonSupport.obj(usage, spec.key) ?: return@mapNotNull null
-            val ok = JsonSupport.string(entry, "status")?.lowercase() == "ok"
-            val percent = if (ok) JsonSupport.double(entry, "percent")?.takeIf { it in 0.0..100.0 } else null
+            val status = JsonSupport.string(entry, "status")?.lowercase()
+            val readable = status == "ok" || status == "rate-limited"
+            val percent = if (readable) JsonSupport.double(entry, "percent")?.takeIf { it in 0.0..100.0 } else null
             UsageWindow(
                 id = "opencode-${spec.key}",
                 label = spec.label,

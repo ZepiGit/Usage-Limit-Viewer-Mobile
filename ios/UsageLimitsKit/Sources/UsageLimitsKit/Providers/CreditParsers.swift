@@ -188,9 +188,9 @@ public enum DeepSeekCreditParser {
     /// balances read as empty whatever the grant figures say.
     public static func parse(_ payload: [String: Any]) throws -> [CreditBalance] {
         let available = JSONSupport.bool(payload, "is_available") ?? true
-        let infos = (JSONSupport.field(payload, ["balance_infos"]) as? [[String: Any]]) ?? []
-        let balances: [CreditBalance] = infos.compactMap { info in
-            guard let amount = CreditJSON.decimal(info, "total_balance") else { return nil }
+        let balances: [CreditBalance] = JSONSupport.array(payload, "balance_infos").compactMap { element in
+            guard let info = element as? [String: Any],
+                  let amount = CreditJSON.decimal(info, "total_balance") else { return nil }
             let currency = CreditJSON.currency(JSONSupport.string(info, "currency"), default: "")
             guard !currency.isEmpty else { return nil }
             return available

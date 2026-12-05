@@ -273,6 +273,11 @@ class CreditsWidget : GlanceAppWidget() {
                 }
             }
             Spacer(GlanceModifier.width(8.dp))
+            if (row.severity == Severity.STALE && row.fetchedAt != null && !refreshFailed(row)) {
+                Text(androidx.glance.LocalContext.current.getString(R.string.widget_status_stale), maxLines = 1,
+                    style = widgetText(style.textSecondary, 11))
+                Spacer(GlanceModifier.width(8.dp))
+            }
             Text(
                 amountText(row, texts), maxLines = 1,
                 style = widgetText(style.textPrimary, 14, FontWeight.Bold, mono = true),

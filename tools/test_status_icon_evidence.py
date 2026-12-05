@@ -1170,5 +1170,46 @@ Subject: Process ProcessRecord{557c576 1056:com.android.systemui/u0a124} failed 
         self.assertFalse(systemui_anr("not xml", anr, window.replace("com.android.systemui", "com.android.launcher3")))
 
 
+class CaptureEntryPointTests(unittest.TestCase):
+    def test_physical_target_never_enters_preflight_or_diagnostics(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import status_icon_evidence as subject
+
+        log = StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("sys.argv", ["status_icon_evidence.py", "--preflight", "--evidence", directory]), \
+                patch.object(Evidence, "adb", return_value="") as adb, \
+                patch.object(Evidence, "preflight"), redirect_stderr(log):
+            with self.assertRaises(SystemExit):
+                subject.main()
+            self.assertIn("not an emulator", log.getvalue())
+            adb.assert_called_once_with("shell", "getprop", "ro.kernel.qemu")
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_corrupt_png_still_produces_failure_manifest_and_remaining_diagnostics(self):
+        import status_icon_evidence as subject
+
+        # PNG signature and length, but an incomplete chunk header.
+        def adb(*args, **kwargs):
+            if args == ("shell", "getprop", "ro.kernel.qemu"):
+                return "1"
+            if args == ("exec-out", "screencap", "-p"):
+                return b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0d"
+            if args[:2] == ("exec-out", "cat"):
+                return "<hierarchy/>"
+            return "diagnostic output"
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("sys.argv", ["status_icon_evidence.py", "--preflight", "--evidence", directory]), \
+                patch.object(Evidence, "adb", side_effect=adb), \
+                patch.object(Evidence, "preflight", lambda self, **kwargs: self.screen("preflight-home")):
+            self.assertEqual(subject.main(), 1)
+            path = Path(directory)
+            self.assertEqual(json.loads((path / "capture-manifest.json").read_text())["result"], "failed")
+            self.assertIn("png", json.loads((path / "failure-collection-errors.json").read_text()))
+            self.assertEqual((path / "failure.xml").read_text(), "<hierarchy/>\n")
+
+
 if __name__ == "__main__":
     unittest.main()

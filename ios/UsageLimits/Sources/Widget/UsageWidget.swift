@@ -85,9 +85,18 @@ struct UsageProvider: TimelineProvider {
         completion(
             Timeline(
                 entries: entries,
-                policy: .after(WidgetReloadPolicy.reloadDate(now: now, selected: snapshot))
+                policy: .after(Self.reloadDate(for: load, now: now, selected: snapshot))
             )
         )
+    }
+
+    /// An unreadable snapshot (before first unlock) asks again promptly: the app may not run
+    /// after the unlock, so only a reload can replace the "Locked" tile.
+    private static func reloadDate(
+        for load: GlanceSnapshotCodec.Load, now: Date, selected: GlanceSnapshot
+    ) -> Date {
+        if case .unreadable = load { return WidgetReloadPolicy.lockedRetryDate(now: now) }
+        return WidgetReloadPolicy.reloadDate(now: now, selected: selected)
     }
 
     // MARK: Snapshot shaping

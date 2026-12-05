@@ -98,9 +98,9 @@ class WidgetSelectionContractTest {
         // At 1.5x font size only the text budget scales: 20 + 2 * (48 + 144) = 404dp.
         assertEquals(1, WidgetLayout.accountColumns(403.9f, 280f, fontScale = 1.5f))
         assertEquals(2, WidgetLayout.accountColumns(404f, 280f, fontScale = 1.5f))
-        assertEquals(2, WidgetLayout.miniCapacity(64f, 64f))
-        assertEquals(4, WidgetLayout.miniCapacity(64f, 128f))
-        assertEquals(8, WidgetLayout.miniCapacity(128f, 128f))
+        assertEquals(2, WidgetLayout.miniGrid(64f, 64f).capacity)
+        assertEquals(4, WidgetLayout.miniGrid(64f, 128f).capacity)
+        assertEquals(8, WidgetLayout.miniGrid(128f, 128f).capacity)
     }
 
     @Test fun `legacy auth errors are recognized narrowly`() {

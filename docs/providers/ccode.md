@@ -1,6 +1,6 @@
 # CCode
 
-Add CCode in Accounts and paste a key from [API keys](https://app.ccode.si/keys) in your CCode account. There is no region choice. The app checks the key against the limits endpoint before saving it in Android's encrypted credential store or iOS Keychain. Keys have no refresh grant. If a key has expired or been revoked, CCode returns 401 and the app asks you to reconnect with a new key.
+In **Overview**, tap **Add account** and choose CCode. Then paste a key from [API keys](https://app.ccode.si/keys) in your CCode account. There is no region choice. The app checks the key against the limits endpoint before saving it in Android's encrypted credential store or iOS Keychain. Keys have no refresh grant. If a key has expired or been revoked, CCode returns 401 and the app asks you to reconnect with a new key.
 
 CCode's [API documentation](https://ccode.si/docs/api) says the Free plan works only in the CCode app. Keys for other apps require a paid plan (Starter or Pro). Usage Limits Mobile does not identify itself as the CCode app. If CCode refuses the key with `403 plan_required`, the app shows “Access denied for this account” without asking you to sign in again. The key screen explains the paid-plan requirement before you paste.
 

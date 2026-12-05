@@ -329,6 +329,7 @@
     <string name="add_connected">Connected</string>
     <string name="add_now_monitored">%1$s is now being monitored.</string>
     <string name="add_signin_failed">Sign-in failed</string>
+    <string name="add_key_rejected">The key was not accepted. Check that it is the right kind of key.</string>
     <string name="add_try_again">Try again</string>
     <string name="add_use_api_key">Use an API key</string>
     <string name="add_use_browser">Use the browser</string>

@@ -151,9 +151,6 @@ class UsageRepository(
 
     fun retryAccountRead() { readRetries.update { it + 1 } }
 
-    fun observeAccounts(): Flow<List<ProviderAccount>> =
-        accountDao.observeAll().map { list -> list.mapNotNull { it.toDomain() } }
-
     suspend fun accounts(): List<ProviderAccount> = accountDao.getAll().mapNotNull { it.toDomain() }
 
     suspend fun account(localId: String): ProviderAccount? = accountDao.getById(localId)?.toDomain()

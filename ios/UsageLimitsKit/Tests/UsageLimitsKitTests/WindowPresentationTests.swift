@@ -275,7 +275,7 @@ final class WindowPresentationTests: XCTestCase {
 
     func testExhaustedFollowsTheRawSeverityNotTheStoredFlag() {
         // Used up to 100 with no flag: `Severity.from` still calls it exhausted, and the module
-        // reads that, where the instance `percentToken` and `fillFraction` read the flag.
+        // reads that, not the stored flag.
         let spent = window(usedPercent: 100.0, exhausted: false)
         XCTAssertFalse(spent.exhausted)
         let p = spent.presentation(validity: .current, mode: .used)

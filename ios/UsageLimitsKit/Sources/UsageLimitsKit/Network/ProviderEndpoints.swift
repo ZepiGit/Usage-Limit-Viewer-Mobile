@@ -180,7 +180,6 @@ public enum ProviderEndpoints {
         public static let scope = "openid profile email offline_access grok-cli:access api:access"
         public static let deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 
-        public static let billingCreditsURL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
         public static let billingURL = "https://cli-chat-proxy.grok.com/v1/billing"
         public static let meURL = "https://api.x.ai/v1/me"
 

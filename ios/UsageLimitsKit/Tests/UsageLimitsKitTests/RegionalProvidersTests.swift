@@ -250,6 +250,30 @@ final class RegionalProvidersTests: XCTestCase {
         XCTAssertTrue(windows.allSatisfy { $0.usedPercent == nil && !$0.exhausted })
     }
 
+    func testOpenCodeStatusVectors() throws {
+        let data = try Data(contentsOf: SharedVectors.file("opencode-status.json"))
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vectors = try XCTUnwrap(root["vectors"] as? [[String: Any]])
+        XCTAssertFalse(vectors.isEmpty)
+        for vector in vectors {
+            let name = try XCTUnwrap(vector["name"] as? String)
+            let body = try XCTUnwrap(vector["payload"] as? [String: Any])
+            let expected = try XCTUnwrap(vector["expected"] as? [[String: Any]])
+            let windows = OpenCodeUsageParser.parse(body)
+            XCTAssertEqual(windows.count, expected.count, name)
+            for (index, expectedWindow) in expected.enumerated() {
+                let window = windows[index]
+                XCTAssertEqual(window.id, try XCTUnwrap(expectedWindow["id"] as? String), name)
+                if let expectedUsed = expectedWindow["usedPercent"] as? NSNumber {
+                    XCTAssertEqual(window.usedPercent ?? -1, expectedUsed.doubleValue, accuracy: 1e-9, name)
+                } else {
+                    XCTAssertNil(window.usedPercent, name)
+                }
+                XCTAssertEqual(window.exhausted, try XCTUnwrap(expectedWindow["exhausted"] as? Bool), name)
+            }
+        }
+    }
+
     func testOpenCodeClientSendsBearerKey() async throws {
         let (http, transport) = client([(200, Self.opencode)])
         let result = try await OpenCodeClient(httpClient: http)

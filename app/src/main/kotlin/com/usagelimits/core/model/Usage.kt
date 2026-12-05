@@ -159,13 +159,6 @@ data class UsageSnapshot(
         }
     }
 
-    /**
-     * How many credits can be spent; gates redemption.
-     * Uses the held count when the provider reports no separate applicable count.
-     */
-    val spendableResetCredits: Int
-        get() = spendableResetCreditsAt(System.currentTimeMillis())
-
     /** The account headline at [nowMs], judged against this snapshot's own [fetchedAt]. */
     fun headlineAt(nowMs: Long): UsageWindow? = windows.headlineAt(fetchedAt, nowMs)
 

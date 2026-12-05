@@ -357,6 +357,7 @@ jobs:
 
       # Run simulators sequentially to avoid launchd conflicts; retry once on a fresh iPad.
       - name: Run adaptive UI checks on an iPad
+        id: ipad
         working-directory: ios/UsageLimits
         run: |
           set -euo pipefail
@@ -366,7 +367,8 @@ jobs:
           xcrun simctl shutdown all || true
           for attempt in 1 2; do
             if [ "$attempt" -eq 2 ]; then
-              echo "::warning::first iPad attempt hit a simulator failure; retrying on a fresh device" >&2
+              echo 'retried=true' >> "$GITHUB_OUTPUT"
+              echo '::warning::first iPad test attempt failed; retrying on a fresh device' >&2
               xcrun simctl shutdown all || true
               xcrun simctl delete "$udid" || true
               devicetype=$(xcrun simctl list devicetypes | grep 'iPad-Pro' | tail -1 | sed 's/.*(//' | sed 's/)//')
@@ -391,7 +393,7 @@ jobs:
           exit 1
 
       - name: Upload the test results
-        if: failure()
+        if: ${{ failure() || steps.ipad.outputs.retried == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-ui-test-results

@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -484,7 +485,13 @@ class Evidence:
         if os.environ.get("ANDROID_SERIAL"):
             command += ["-s", os.environ["ANDROID_SERIAL"]]
         command += ["shell", shlex.join(args[1:])] if args[0] == "shell" else list(args)
-        result = subprocess.run(command, check=True, capture_output=True, timeout=timeout)
+        try:
+            result = subprocess.run(command, check=True, capture_output=True, timeout=timeout)
+        except subprocess.CalledProcessError as error:
+            for stream in (error.stdout, error.stderr):
+                if stream:
+                    print(stream.decode(errors="replace") if isinstance(stream, bytes) else stream, file=sys.stderr, end="")
+            raise
         return result.stdout if binary else result.stdout.decode(errors="replace").strip()
 
     def save(self, name, value):
@@ -560,7 +567,7 @@ class Evidence:
         for suffix, capture in (("png", self.screen), ("xml", self.xml)):
             try:
                 capture(name)
-            except (subprocess.SubprocessError, OSError, AssertionError, ET.ParseError) as error:
+            except Exception as error:
                 errors[suffix] = str(error)
         self.save(name + "-collection-errors.json", json.dumps(errors, indent=2))
 
@@ -1143,6 +1150,8 @@ def main():
     if not args.preflight and args.apk is None:
         parser.error("--apk is required except with --preflight")
     evidence = Evidence(args.evidence)
+    if evidence.adb("shell", "getprop", "ro.kernel.qemu") != "1":
+        parser.error("Refusing a physical device: the adb target is not an emulator")
     status = 1
     try:
         evidence.preflight(collect_visibility=args.preflight)
@@ -1150,7 +1159,7 @@ def main():
             evidence.scenario(args.apk)
         evidence.report["result"] = "passed"
         status = 0
-    except (AssertionError, RuntimeError, OSError, subprocess.SubprocessError, ET.ParseError, ValueError, KeyError) as error:
+    except Exception as error:
         evidence.report.update(result="failed", error=str(error))
         evidence.ready_deadline = None
         evidence.diagnostics("failure")

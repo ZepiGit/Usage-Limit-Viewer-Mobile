@@ -639,7 +639,8 @@ struct ProviderMark: View {
         "ProviderIconClaudecode", "ProviderIconClaudecodeText", "ProviderIconGemini", "ProviderIconGeminiText",
         "ProviderIconAntigravity", "ProviderIconAntigravityText", "ProviderIconDevin", "ProviderIconMeta",
         "ProviderIconZai", "ProviderIconZaiText", "ProviderIconOpencode", "ProviderIconOpencodeText",
-        "ProviderIconOllama", "ProviderIconMinimax", "ProviderIconCcode"
+        "ProviderIconOllama", "ProviderIconMinimax", "ProviderIconCcode", "ProviderIconKimiColor",
+        "CreditIconXai", "CreditIconMoonshot", "CreditIconVercel", "CreditIconTokenrouter", "CreditIconOllama"
     ]
 
     var body: some View {

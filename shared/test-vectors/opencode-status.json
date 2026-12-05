@@ -1,0 +1,78 @@
+{
+  "description": "OpenCode usage accepts status ok and rate-limited, case-insensitively, with a used percentage from 0 through 100. Every other status and every out-of-range percentage stays unknown. Expected values are worked out by hand.",
+  "vectors": [
+    {
+      "name": "rate-limited-at-limit",
+      "payload": {
+        "usage": {
+          "weekly": {
+            "status": "rate-limited",
+            "percent": 100,
+            "resetsAt": "2026-09-06T06:27:46Z"
+          }
+        }
+      },
+      "expected": [
+        {
+          "id": "opencode-weekly",
+          "usedPercent": 100,
+          "exhausted": true
+        }
+      ]
+    },
+    {
+      "name": "rate-limited-readable",
+      "payload": {
+        "usage": {
+          "rolling": {
+            "status": "rate-limited",
+            "percent": 42
+          }
+        }
+      },
+      "expected": [
+        {
+          "id": "opencode-rolling",
+          "usedPercent": 42,
+          "exhausted": false
+        }
+      ]
+    },
+    {
+      "name": "unsupported-status",
+      "payload": {
+        "usage": {
+          "monthly": {
+            "status": "degraded",
+            "percent": 100
+          }
+        }
+      },
+      "expected": [
+        {
+          "id": "opencode-monthly",
+          "usedPercent": null,
+          "exhausted": false
+        }
+      ]
+    },
+    {
+      "name": "rate-limited-out-of-range",
+      "payload": {
+        "usage": {
+          "monthly": {
+            "status": "rate-limited",
+            "percent": 120
+          }
+        }
+      },
+      "expected": [
+        {
+          "id": "opencode-monthly",
+          "usedPercent": null,
+          "exhausted": false
+        }
+      ]
+    }
+  ]
+}

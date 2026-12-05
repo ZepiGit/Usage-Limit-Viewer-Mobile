@@ -37,7 +37,6 @@ import javax.net.ssl.SSLPeerUnverifiedException
 data class HttpResponse(
     val statusCode: Int,
     val body: String,
-    val headers: Map<String, String>,
 )
 
 /**
@@ -173,10 +172,9 @@ class HttpClient(
             call.newCall(builder.build()).execute().use { response ->
                 requireSecure(response.request.url.toString())
                 val text = response.body?.string().orEmpty()
-                val headerMap = response.headers.names().associateWith { response.headers[it].orEmpty() }
                 when {
-                    response.isSuccessful -> HttpResponse(response.code, text, headerMap)
-                    devicePoll && response.code in setOf(400, 403) -> HttpResponse(response.code, text, headerMap)
+                    response.isSuccessful -> HttpResponse(response.code, text)
+                    devicePoll && response.code in setOf(400, 403) -> HttpResponse(response.code, text)
                     response.code == 400 && badRequestMeansExpired ->
                         throw ProviderException.Unauthorized()
                     else -> throw statusFailure(response)

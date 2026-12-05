@@ -1,6 +1,6 @@
 # Z.ai GLM Coding Plan
 
-Add Z.ai in Accounts, choose the region that issued your key and paste a Coding Plan API key. International uses `https://api.z.ai`; China uses `https://open.bigmodel.cn`. The services have separate accounts and keys.
+In **Overview**, tap **Add account** and choose Z.ai, choose the region that issued your key and paste a Coding Plan API key. International uses `https://api.z.ai`; China uses `https://open.bigmodel.cn`. The services have separate accounts and keys.
 
 The app checks the key before saving it in Android's encrypted credential store or iOS Keychain. There is no refresh grant. Usage is `GET <host>/api/monitor/usage/quota/limit` with bearer authorization and `Accept: application/json`. A body reporting `code: 401` rejects the key even if HTTP status is 200.
 

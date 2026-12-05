@@ -57,7 +57,7 @@ class UsageViewModelStorageFailureTest {
     private val preferences = MutableStateFlow<Preferences>(emptyPreferences())
     private var accountListReadFails = false
     private var accountReadFails = false
-    private var pinWriteFails = false
+    private var settingsWriteFails = false
     private var deleteFails = false
     private var presentationChanges = 0
     private lateinit var container: AppContainer
@@ -67,7 +67,7 @@ class UsageViewModelStorageFailureTest {
         override val data = preferences
 
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
-            if (pinWriteFails) throw IOException("fixture settings write failure")
+            if (settingsWriteFails) throw IOException("fixture settings write failure")
             val updated = transform(preferences.value)
             preferences.value = updated
             return updated
@@ -164,9 +164,33 @@ class UsageViewModelStorageFailureTest {
         assertNotNull(container.repository.account(account.localId))
     }
 
+    @Test fun `a failed alert preference write reports that changes were not saved`() = runBlocking {
+        val previous = container.settingsStore.settings.first().notifyBelow20Percent
+        settingsWriteFails = true
+
+        vm.setNotifyBelow20(!previous)
+
+        assertEquals(app.getString(R.string.message_changes_save_failed), message())
+        assertEquals(previous, container.settingsStore.settings.first().notifyBelow20Percent)
+    }
+
+    @Test fun `a failed pin write reports the failure and clears the pending pin`() = runBlocking {
+        val account = container.repository.upsertFromLogin(ProviderId.CODEX, "pin", null, null, null, emptyMap())
+        settingsWriteFails = true
+
+        vm.setPinned(account.localId, true)
+
+        val failed = withTimeoutOrNull(5_000) {
+            vm.state.first { it.message != null && it.pendingPins.isEmpty() }
+        }
+        assertEquals(app.getString(R.string.message_changes_save_failed), failed?.message)
+        assertFalse(account.localId in container.settingsStore.settings.first().pinnedAccountIds)
+        assertEquals(0, presentationChanges)
+    }
+
     @Test fun `a removed account whose pin cleanup fails reports removal and repaints`() = runBlocking {
         val account = container.repository.upsertFromLogin(ProviderId.CODEX, "removed", null, null, null, emptyMap())
-        pinWriteFails = true
+        settingsWriteFails = true
 
         vm.removeAccount(account.localId)
 
