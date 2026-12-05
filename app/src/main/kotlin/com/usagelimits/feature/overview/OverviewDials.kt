@@ -180,7 +180,8 @@ internal fun OverviewDialTile(
         else -> null
     }
     val message = storedStatusMessage(snapshot, hasWindows = window != null)
-    val spokenFigure = "$figure ${stringResource(percentSpokenClauseRes(mode))}"
+    // A window with no figure speaks its Unknown label below; "dash remaining" would claim a quantity.
+    val spokenFigure = if (presentation.hasFigure) "$figure ${stringResource(percentSpokenClauseRes(mode))}" else null
     val spokenHeadline = label?.let {
         stringResource(R.string.overview_headline_spoken, listOfNotNull(window.group, it).joinToString(", "))
     }

@@ -66,6 +66,8 @@ fun AddCreditScreen(
     modifier: Modifier = Modifier,
 ) {
     var selected by remember { mutableStateOf<CreditProviderId?>(null) }
+    // The provider the last add was tried for. A failure belongs to it, not to the form that is open now.
+    var attempted by remember { mutableStateOf<CreditProviderId?>(null) }
     val uriHandler = LocalUriHandler.current
     val busy = state is AddCreditState.Validating
 
@@ -115,7 +117,14 @@ fun AddCreditScreen(
         }
 
         selected?.let { provider ->
-            KeyForm(provider = provider, state = state, onSubmit = onSubmit)
+            KeyForm(
+                provider = provider,
+                state = if (state is AddCreditState.Failed && attempted != provider) AddCreditState.Idle else state,
+                onSubmit = { id, key, label, region, teamId, threshold ->
+                    attempted = id
+                    onSubmit(id, key, label, region, teamId, threshold)
+                },
+            )
         }
 
         TextAction(stringResource(R.string.action_cancel), onCancel, color = UsageColors.Muted)

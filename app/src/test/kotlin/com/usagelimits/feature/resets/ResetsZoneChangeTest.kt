@@ -1,11 +1,13 @@
 package com.usagelimits.feature.resets
 
 import androidx.activity.ComponentActivity
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.test.platform.app.InstrumentationRegistry
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
@@ -71,8 +73,24 @@ class ResetsZoneChangeTest {
 
     private fun shown(text: String): Boolean = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
+    private fun clockSetting(value: String) {
+        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        Settings.System.putString(resolver, Settings.System.TIME_12_24, value)
+    }
+
+    @Test
+    fun `a 12-hour phone clock shows the reset time with a day period`() {
+        clockSetting("12")
+        compose.setContent { UsageLimitsTheme { ResetsScreen(state = state, nowMs = now, zone = ZoneId.of("UTC")) } }
+        compose.waitForIdle()
+        assertEquals("no zero-padded 24-hour time", false, shown("01:30"))
+        val twelveHour = compose.onAllNodesWithText("1:30", substring = true).fetchSemanticsNodes().isNotEmpty()
+        assertEquals("1:30 with AM", true, twelveHour)
+    }
+
     @Test
     fun `a zone change moves the reset time and its day while the screen stays`() {
+        clockSetting("24")
         var zone by mutableStateOf(ZoneId.of("UTC"))
         compose.setContent { UsageLimitsTheme { ResetsScreen(state = state, nowMs = now, zone = zone) } }
         compose.waitForIdle()

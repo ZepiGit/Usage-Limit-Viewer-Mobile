@@ -536,6 +536,19 @@ class ScreenRenderTest {
     }
 
     @Test
+    fun `a dial with no figure is not spoken as a dash remaining`() {
+        render {
+            OverviewScreen(
+                state = UsageUiState(accounts = listOf(usage(usedPercent = null)),
+                    settings = AppSettings(overviewLayout = OverviewLayout.DIALS)),
+                nowMs = now, onRefresh = {}, onAccountClick = {}, onAddAccount = {}, onPercentDisplayChange = {},
+            )
+        }
+        compose.onNode(hasContentDescription("OpenAI Codex", substring = true) and hasClickAction())
+            .assert(hasContentDescription("remaining", substring = true).not() and hasContentDescription("Unknown", substring = true))
+    }
+
+    @Test
     @Config(qualifiers = "en-rGB-w393dp-h1600dp")
     fun `List and Dials preserve stored reading messages with their reset stamps`() {
         val layout = mutableStateOf(OverviewLayout.LIST)

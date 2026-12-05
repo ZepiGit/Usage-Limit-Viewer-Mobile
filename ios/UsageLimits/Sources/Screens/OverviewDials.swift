@@ -220,8 +220,10 @@ private struct OverviewDialTile: View {
     }
 
     private func spoken(_ presentation: WindowPresentation, row: GlanceRow?, validity: ReadingValidity) -> String {
-        var parts = [PercentText.spoken(PercentText.figure(presentation), mode)]
-        if !presentation.hasFigure { parts.append(String(localized: "Unknown")) }
+        // A window with no figure is spoken as Unknown alone, not as "dash remaining".
+        var parts = presentation.hasFigure
+            ? [PercentText.spoken(PercentText.figure(presentation), mode)]
+            : [String(localized: "Unknown")]
         if let row {
             let label = DisplayText.windowLabel(row.label, category: row.category, scope: row.scope)
             parts.append(String(localized: "Headline: \(label)"))
