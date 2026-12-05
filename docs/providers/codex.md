@@ -1,6 +1,6 @@
 # OpenAI Codex
 
-In Accounts, add Codex and sign in to ChatGPT in the browser. The default flow uses PKCE and returns to `http://localhost:1455/auth/callback`. If the port is occupied, the app switches to a device code. You can also choose **Use a device code** while waiting or after a failed browser attempt.
+In **Overview**, tap **Add account** and choose Codex. Then sign in to ChatGPT in the browser. The default flow uses PKCE and returns to `http://localhost:1455/auth/callback`. If the port is occupied, the app switches to a device code. You can also choose **Use a device code** while waiting or after a failed browser attempt.
 
 For device sign-in, approve the displayed code at `https://auth.openai.com/codex/device` and return to the app. The attempt expires after 15 minutes. Cancel before starting over. Identity and plan come from the returned ID token, including the ChatGPT account ID used for usage requests.
 

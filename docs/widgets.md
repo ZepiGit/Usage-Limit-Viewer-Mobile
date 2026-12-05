@@ -71,7 +71,7 @@ Prepaid balances, worst status first: up to one, three or six accounts depending
 
 **iOS.** Add Usage Limits from the Home Screen gallery. Configurable widgets need iOS 17; edit a custom layout's accounts and order in app Settings.
 
-Widgets keep their own look when the app's theme or fonts change. A widget tap on an account opens its detail; a tap elsewhere opens Overview. Pin up to three usage accounts to the status bar or Lock Screen: see [Notifications](notifications.md).
+Widgets keep their own look when the app's theme or fonts change. Account links open that account’s details. The iOS Home Screen Usage Ring opens Overview. Pin up to three usage accounts to the status bar or Lock Screen: see [Notifications](notifications.md).
 
 ## Percentages: left or used
 

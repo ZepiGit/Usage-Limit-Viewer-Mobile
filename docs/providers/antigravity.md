@@ -1,6 +1,6 @@
 # Antigravity
 
-Add Antigravity in Accounts and sign in with Google in the browser. Authorization uses PKCE with `access_type=offline` and `prompt=consent`, returning to `http://localhost:51121/oauth-callback`. Token exchange and renewal use `https://oauth2.googleapis.com/token`; Google userinfo supplies account identity. The existing refresh token is retained when renewal omits a replacement.
+In **Overview**, tap **Add account** and choose Antigravity. Then sign in with Google in the browser. Authorization uses PKCE with `access_type=offline` and `prompt=consent`, returning to `http://localhost:51121/oauth-callback`. Token exchange and renewal use `https://oauth2.googleapis.com/token`; Google userinfo supplies account identity. The existing refresh token is retained when renewal omits a replacement.
 
 The app resolves the account's project through `v1internal:loadCodeAssist` with `ideType: ANTIGRAVITY` metadata, storing its project ID and reported tier. Quota requests use `POST v1internal:retrieveUserQuotaSummary` with `{"project":"<project id>"}` on these hosts:
 

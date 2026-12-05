@@ -68,7 +68,7 @@ The notifications use their own channel, **Status bar icons**, separate from usa
 - **Circular:** the first pinned account, drawn like one rectangular cell, on the accessory background.
 - **Inline:** the first pinned account only. The widget hands iOS its glyph as the line's one image and its figure with the side as the text, "42% left", or a word for a state without a number ("Exhausted", "Error", "Sign-in expired", "Unknown"). An outdated figure adds "· Stale", because the inline line cannot be underlined. Apple allows one line of text and at most one image there; use the rectangular form to see all three accounts. Whether a real Lock Screen shows the glyph and the whole text has not been checked yet.
 
-Each cell's accessibility label is the account's title (provider, plus plan where known), the full figure with its side ("42% remaining") or the state, and "Stale" for an outdated reading. Two accounts with the same provider and plan get the same title.
+Each cell's accessibility label includes the provider and plan (where known), the full figure with its side ("42% remaining") or the state, and "Stale" for an outdated reading. When multiple pins share a provider, the label distinguishes them by account label (or masked email if no account label is available). If that identifier is missing or shared, the accessibility label includes an account number.
 
 If the widget cannot read the app's data before the first unlock after a restart, it shows "Locked" (the circular form a lock symbol) and asks iOS to try again in 15 minutes.
 

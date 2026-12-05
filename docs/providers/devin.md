@@ -1,6 +1,6 @@
 # Devin
 
-Add Devin in Accounts and sign in through the browser. Authorization opens `https://app.devin.ai/auth/cli/continue` with PKCE, state and a loopback redirect chosen before opening the page: an ephemeral port on Android, the fixed port 19876 on iOS. Code exchange uses JSON at `https://api.devin.ai/auth/cli/token`; identity comes from `GET https://api.devin.ai/v3/self`.
+In **Overview**, tap **Add account** and choose Devin. Then sign in through the browser. Authorization opens `https://app.devin.ai/auth/cli/continue` with PKCE, state and a loopback redirect chosen before opening the page: an ephemeral port on Android, the fixed port 19876 on iOS. Code exchange uses JSON at `https://api.devin.ai/auth/cli/token`; identity comes from `GET https://api.devin.ai/v3/self`.
 
 The resulting bearer session token has no refresh grant. It stays in encrypted credential storage; reconnect when the session expires.
 
