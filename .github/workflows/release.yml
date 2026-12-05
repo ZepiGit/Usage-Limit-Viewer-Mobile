@@ -411,12 +411,11 @@ jobs:
           fi
           if latest_tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> latest-release.err)"; then
             latest="${latest_tag#v}"
-            latest_apk="$(mktemp --suffix=.apk)"
-            gh release download "$latest_tag" --repo "$GH_REPO" --pattern 'UsageLimits-*.apk' --output "$latest_apk" --clobber
-            build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-            latest_code="$("$build_tools/aapt" dump badging "$latest_apk" | sed -nE "s/^package:.* versionCode='([0-9]+)'.*/\1/p")"
+            # Tags are compared by name below; two tags can still carry codes in the other order.
+            # Every release publishes its code in RELEASE-METADATA.txt, so no APK or SDK is needed.
+            latest_code="$(gh release download "$latest_tag" --repo "$GH_REPO" --pattern RELEASE-METADATA.txt --output - | sed -n 's/^versionCode=//p')"
             if [[ ! "$latest_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( RELEASE_VERSION_CODE <= latest_code )); then
-              echo "::error::Release versionCode $RELEASE_VERSION_CODE must be greater than latest APK versionCode $latest_code." >&2
+              echo "::error::Release versionCode $RELEASE_VERSION_CODE must be greater than the latest published versionCode ($latest_code, $latest_tag)." >&2
               exit 1
             fi
             if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$latest" = "$RELEASE_VERSION" ] ||
