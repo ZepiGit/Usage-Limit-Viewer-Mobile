@@ -1,0 +1,23 @@
+{
+  "description": "Synthetic Devin JSON status responses. An ISO reset must be after the Unix epoch to count as a reset. Only a valid reset can imply an exhausted window when the remaining percentage is omitted.",
+  "vectors": [
+    {
+      "name": "an ISO reset at the epoch does not imply a spent daily window",
+      "payload": {"userStatus": {"planStatus": {"dailyQuotaResetAt": "1970-01-01T00:00:00Z", "weeklyQuotaRemainingPercent": 40}}},
+      "windows": [{"id": "devin-weekly", "usedPercent": 60, "resetAt": null}]
+    },
+    {
+      "name": "a pre-epoch reset also leaves the daily window absent",
+      "payload": {"userStatus": {"planStatus": {"dailyQuotaResetAt": "1969-12-31T23:59:59Z", "weeklyQuotaRemainingPercent": 40}}},
+      "windows": [{"id": "devin-weekly", "usedPercent": 60, "resetAt": null}]
+    },
+    {
+      "name": "a valid ISO reset still implies a spent daily window",
+      "payload": {"userStatus": {"planStatus": {"dailyQuotaResetAt": "2026-09-20T08:00:00Z", "weeklyQuotaRemainingPercent": 40}}},
+      "windows": [
+        {"id": "devin-daily", "usedPercent": 100, "resetAt": 1789891200000},
+        {"id": "devin-weekly", "usedPercent": 60, "resetAt": null}
+      ]
+    }
+  ]
+}

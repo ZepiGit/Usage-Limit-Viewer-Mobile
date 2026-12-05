@@ -175,7 +175,10 @@ public enum JSONSupport {
     /// Disambiguates epoch seconds from epoch millis by magnitude.
     public static func date(epoch value: Int64?) -> Date? {
         guard let value, value > 0 else { return nil }
-        let seconds = value < secondsUpperBound ? Double(value) : Double(value) / 1000.0
-        return Date(timeIntervalSince1970: seconds)
+        if value < secondsUpperBound {
+            return Date(timeIntervalSince1970: Double(value))
+        }
+        guard value < secondsUpperBound * 1000 else { return nil }
+        return Date(timeIntervalSince1970: Double(value) / 1000.0)
     }
 }

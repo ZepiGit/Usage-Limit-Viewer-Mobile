@@ -3,6 +3,23 @@ import XCTest
 @testable import UsageLimitsKit
 
 final class MetaDevinUsageParserTests: XCTestCase {
+    func testSharedDevinISOResetVectorsMatchAndroid() throws {
+        let data = try Data(contentsOf: SharedVectors.file("devin-iso-reset.json"))
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        for vector in vectors {
+            let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
+            let expected = try XCTUnwrap(vector["windows"] as? [[String: Any]])
+            let actual = DevinUsageParser.windows(from: DevinUsageParser.parse(payload))
+            XCTAssertEqual(actual.map(\.id), expected.map { $0["id"] as! String }, vector["name"] as? String)
+            for (window, row) in zip(actual, expected) {
+                XCTAssertEqual(window.usedPercent, row["usedPercent"] as? Double, vector["name"] as? String)
+                let resetMillis = window.resetAt.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
+                XCTAssertEqual(resetMillis, row["resetAt"] as? Int64, vector["name"] as? String)
+            }
+        }
+    }
+
     func testMetaParsesCPAMCSubscriptionWindows() {
         let payload: [String: Any] = [
             "user_email": "muse@example.test",

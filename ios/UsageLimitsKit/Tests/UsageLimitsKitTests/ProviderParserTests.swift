@@ -402,6 +402,17 @@ final class ClaudeUsageParserTests: XCTestCase {
                 #"{"organization":{"rate_limit_tier":"default_claude_pro"}}"#)),
             "Pro")
     }
+
+    func testSharedInvalidUsageVectorsWarnOnlyOnObjectsThatParseAsWindows() throws {
+        let data = try Data(contentsOf: SharedVectors.file("claude-invalid-usage.json"))
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        for vector in vectors {
+            let body = try XCTUnwrap(vector["payload"] as? [String: Any])
+            let expected = try XCTUnwrap(vector["expectedInvalid"] as? Bool)
+            XCTAssertEqual(ClaudeUsageParser.hasInvalidUsage(body), expected, vector["name"] as? String)
+        }
+    }
 }
 
 final class AntigravityQuotaParserTests: XCTestCase {

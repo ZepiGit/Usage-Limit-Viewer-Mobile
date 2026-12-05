@@ -1,5 +1,7 @@
 package com.usagelimits.core.time
 
+import com.usagelimits.core.model.SharedVectors
+import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -12,6 +14,22 @@ import java.time.Instant
  * branch cannot hide behind another.
  */
 class InstantsTest {
+
+    @Serializable
+    private data class EpochVector(val name: String, val epoch: Long, val expectedMillis: Long?)
+
+    @Serializable
+    private data class EpochFile(val description: String, val vectors: List<EpochVector>)
+
+    @Test
+    fun `shared epoch vectors keep timestamp units in parity`() {
+        val vectors = SharedVectors.parse(
+            SharedVectors.file("numeric-epoch-timestamps.json").readText(), EpochFile.serializer(),
+        ).vectors
+        for (vector in vectors) {
+            assertEquals(vector.name, vector.expectedMillis, Instants.fromEpochNumber(vector.epoch))
+        }
+    }
 
     private val reference = Instant.parse("2026-09-09T17:30:00Z")
     private val referenceMillis = reference.toEpochMilli()

@@ -10,6 +10,18 @@ final class JSONSupportParityTests: XCTestCase {
         try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
     }
 
+    func testSharedNumericEpochVectorsMatchTheAndroidUnitBoundary() throws {
+        let data = try Data(contentsOf: SharedVectors.file("numeric-epoch-timestamps.json"))
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        for vector in vectors {
+            let epoch = try XCTUnwrap(vector["epoch"] as? NSNumber).int64Value
+            let expected = (vector["expectedMillis"] as? NSNumber)?.int64Value
+            let actual = JSONSupport.date(epoch: epoch).map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
+            XCTAssertEqual(actual, expected, vector["name"] as? String)
+        }
+    }
+
     func testABooleanIsNotANumber() {
         // `"percent": true` read as 1 % used on Swift and as no percentage on Android.
         XCTAssertNil(JSONSupport.double(decode(#"{"p": true}"#), "p"))
