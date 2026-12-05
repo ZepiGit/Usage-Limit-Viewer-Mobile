@@ -3325,5 +3325,23 @@ class PngTest(unittest.TestCase):
         self.assertEqual(crop[2][0], crop[2][3])
 
 
+class CommandFailureTests(unittest.TestCase):
+    def test_failed_install_prints_both_adb_streams(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        command = ("adb", "install", "-r", "release.apk")
+        failure = subprocess.CalledProcessError(
+            1, command, output=b"Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n", stderr=b"adb: install failed\n",
+        )
+        log = StringIO()
+        with patch.object(runtime_smoke.subprocess, "run", side_effect=failure), redirect_stderr(log):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                runtime_smoke.run(*command)
+        self.assertEqual(raised.exception.returncode, 1)
+        self.assertIn("INSTALL_FAILED_UPDATE_INCOMPATIBLE", log.getvalue())
+        self.assertIn("adb: install failed", log.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

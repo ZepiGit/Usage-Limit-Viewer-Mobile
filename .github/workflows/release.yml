@@ -56,7 +56,11 @@ jobs:
             exit 1
           fi
           echo "source_version=$source_version" >> "$GITHUB_OUTPUT"
-          version_code="$(sed -n 's/^app\.versionCode=//p' gradle.properties | tr -d '[:space:]')"
+          if [ "$(grep -c '^app\.versionCode=' gradle.properties)" -ne 1 ]; then
+            echo 'gradle.properties must set exactly one app.versionCode.' >&2
+            exit 1
+          fi
+          version_code="$(sed -nE 's/^app\.versionCode=[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' gradle.properties)"
           if [[ ! "$version_code" =~ ^[1-9][0-9]{0,9}$ ]]; then
             echo 'gradle.properties must set a numeric app.versionCode.' >&2
             exit 1
@@ -407,6 +411,14 @@ jobs:
           fi
           if latest_tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> latest-release.err)"; then
             latest="${latest_tag#v}"
+            latest_apk="$(mktemp --suffix=.apk)"
+            gh release download "$latest_tag" --repo "$GH_REPO" --pattern 'UsageLimits-*.apk' --output "$latest_apk" --clobber
+            build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+            latest_code="$("$build_tools/aapt" dump badging "$latest_apk" | sed -nE "s/^package:.* versionCode='([0-9]+)'.*/\1/p")"
+            if [[ ! "$latest_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( RELEASE_VERSION_CODE <= latest_code )); then
+              echo "::error::Release versionCode $RELEASE_VERSION_CODE must be greater than latest APK versionCode $latest_code." >&2
+              exit 1
+            fi
             if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$latest" = "$RELEASE_VERSION" ] ||
                [ "$(printf '%s\n' "$latest" "$RELEASE_VERSION" | LC_ALL=C sort -V | tail -n 1)" != "$RELEASE_VERSION" ]; then
               echo "::error::Tag version $RELEASE_VERSION must be newer than the latest published release ($latest_tag)." >&2
