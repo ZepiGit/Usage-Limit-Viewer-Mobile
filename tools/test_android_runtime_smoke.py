@@ -3343,5 +3343,58 @@ class CommandFailureTests(unittest.TestCase):
         self.assertIn("adb: install failed", log.getvalue())
 
 
+class DiagnosticsTest(unittest.TestCase):
+    def test_a_non_utf8_logcat_byte_does_not_stop_the_remaining_diagnostics(self):
+        with TemporaryDirectory() as directory:
+            smoke = Smoke(Path(directory), "test-device")
+            answer = subprocess.CompletedProcess(["adb"], 0, stdout=b"log line cut at \xff")
+            with patch.object(runtime_smoke.subprocess, "run", return_value=answer):
+                self.assertTrue(smoke.diagnostics())
+            self.assertIn("�", (Path(directory) / "system-log.txt").read_text())
+            self.assertTrue((Path(directory) / "widget-providers.txt").exists())
+
+
+class ReceiverCommandTest(unittest.TestCase):
+    TOKEN = "0123456789abcdef"
+
+    def clock(self):
+        clock = SimpleNamespace(now=1000.0)
+        clock.monotonic = lambda: clock.now
+        clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+        return clock
+
+    def test_it_broadcasts_the_token_and_returns_the_state_that_carries_it(self):
+        calls = []
+        states = iter([{"token": "stale"}, {"token": self.TOKEN, "success": True}])
+
+        def adb(*args, **kwargs):
+            calls.append((args, kwargs))
+            if args[:2] == ("shell", "am"):
+                return "Broadcast completed"
+            return json.dumps(next(states))
+
+        with patch.object(runtime_smoke.uuid, "uuid4", return_value=SimpleNamespace(hex=self.TOKEN)), \
+                patch.object(runtime_smoke, "time", self.clock()):
+            token, state = runtime_smoke.receiver_command(adb, "seed")
+        self.assertEqual(self.TOKEN, token)
+        self.assertEqual({"token": self.TOKEN, "success": True}, state)
+        broadcast = calls[0][0]
+        self.assertEqual(self.TOKEN, broadcast[broadcast.index("token") + 1])
+        self.assertEqual(3, len(calls), "broadcast, the stale completion, then the matching one")
+        self.assertEqual(8, calls[1][1]["timeout"])
+
+    def test_no_matching_completion_fails_after_the_bounded_wait(self):
+        clock = self.clock()
+
+        def adb(*args, **kwargs):
+            return "Broadcast completed" if args[:2] == ("shell", "am") else json.dumps({"token": "stale"})
+
+        with patch.object(runtime_smoke.uuid, "uuid4", return_value=SimpleNamespace(hex=self.TOKEN)), \
+                patch.object(runtime_smoke, "time", clock):
+            with self.assertRaisesRegex(AssertionError, "No matching receiver completion token for seed-credits"):
+                runtime_smoke.receiver_command(adb, "seed-credits")
+        self.assertEqual(1090.0, clock.now, "one 90-second bound, not one minute per caller")
+
+
 if __name__ == "__main__":
     unittest.main()

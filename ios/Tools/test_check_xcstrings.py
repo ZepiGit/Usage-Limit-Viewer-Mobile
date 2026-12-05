@@ -85,7 +85,7 @@ WIDGET_KEYS = [
 
 
 class CheckXcstringsTests(unittest.TestCase):
-    def run_check(self, strings_catalog, swift=SWIFT, extra=None, exclude_widget=False):
+    def run_check(self, strings_catalog, swift=SWIFT, exclude_widget=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Widget").mkdir()
@@ -96,7 +96,6 @@ class CheckXcstringsTests(unittest.TestCase):
             argv = ["--catalog", str(root / "Catalog.xcstrings"), str(root)]
             if exclude_widget:
                 argv += ["--exclude", str(root / "Widget")]
-            argv += extra or []
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 status = check.main(argv)
@@ -161,13 +160,6 @@ class CheckXcstringsTests(unittest.TestCase):
         status, out = self.run_check(stale)
         self.assertEqual(status, 1)
         self.assertIn("unused key 'Stale'", out)
-
-    def test_unused_keys_can_be_downgraded_to_warnings(self):
-        stale = json.loads(json.dumps(GOOD))
-        stale["strings"]["Stale"] = {"localizations": {"de": unit("Veraltet")}}
-        status, out = self.run_check(stale, extra=["--warn-unused"])
-        self.assertEqual(status, 0, out)
-        self.assertIn("WARN", out)
 
     def test_a_missing_german_value_is_reported(self):
         broken = json.loads(json.dumps(GOOD))
@@ -243,11 +235,6 @@ class CheckXcstringsTests(unittest.TestCase):
                 status = check.main(["--catalog", str(root / "Catalog.xcstrings"), str(root)])
             self.assertEqual(status, 1)
             self.assertIn("Only the widget uses this", out.getvalue())
-
-    def test_extra_call_names_are_checked(self):
-        status, out = self.run_check(GOOD, swift=SWIFT + '\nMyRow("Extra")', extra=["--call", "MyRow"])
-        self.assertEqual(status, 1)
-        self.assertIn("missing key 'Extra'", out)
 
     def test_an_escaped_quote_and_nested_interpolation_are_read(self):
         parts, end = check.parse_literal('"say \\"hi\\" \\(f("x")) now"', 0)

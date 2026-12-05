@@ -24,8 +24,7 @@ Menu(...), of the modifiers .navigationTitle,
 .accessibilityAction(named:), of String(localized: ...) and of LocalizedStringKey(...), when it is
 a string literal. `Text(verbatim: ...)` is not looked at: it is the way to say "this is data".
 A helper of the project that takes a String and passes it to Text(...) shows it as written, so
-its callers write String(localized: ...) and the helper is not listed. More names can be added
-with --call, for a helper whose parameter is a LocalizedStringKey. A literal followed by `+` is an error, because concatenating
+its callers write String(localized: ...) and the helper is not listed. A literal followed by `+` is an error, because concatenating
 literals produces a plain String, which SwiftUI shows without looking it up.
 
 The widget extension speaks through WidgetKit and AppIntents, whose text parameters are
@@ -216,10 +215,9 @@ def key_of(parts):
     return "".join(text.replace("%", "%%") if kind == "t" else "%@" for kind, text in parts)
 
 
-def call_patterns(extra):
+def call_patterns():
     """The patterns whose match ends at the opening quote of the one literal that is a key."""
-    names = CONSTRUCTORS + list(extra)
-    patterns = [re.compile(r"(?<![\w.])(?:%s)\(\s*(?=\")" % "|".join(map(re.escape, names)))]
+    patterns = [re.compile(r"(?<![\w.])(?:%s)\(\s*(?=\")" % "|".join(map(re.escape, CONSTRUCTORS)))]
     patterns.append(re.compile(r"(?<![\w.])String\(\s*localized:\s*(?=\")"))
     patterns.append(re.compile(r"\.(?:%s)\(\s*(?=\")" % "|".join(MODIFIERS)))
     patterns.append(re.compile(r"\.accessibilityAction\(\s*named:\s*(?=\")"))
@@ -416,7 +414,7 @@ def run(args):
         return 1
     folded = check_catalog(catalog, errors, warnings)
 
-    patterns = call_patterns(args.call)
+    patterns = call_patterns()
     used = {}
     files = list(swift_files(args.sources, args.exclude))
     literals = 0
@@ -430,8 +428,7 @@ def run(args):
             errors.append(f"[d] missing key {key!r} (first use {places[0]}, {len(places)} use(s))")
     unused = sorted(key for key in folded if key not in used)
     for key in unused:
-        message = f"[d] unused key {folded[key][0]!r}"
-        (warnings if args.warn_unused else errors).append(message)
+        errors.append(f"[d] unused key {folded[key][0]!r}")
 
     for message in warnings:
         print(f"WARN  {message}")
@@ -453,11 +450,6 @@ def main(argv=None):
     parser.add_argument("sources", nargs="+", help="Swift files or directories to scan")
     parser.add_argument("--exclude", action="append", default=[], metavar="PATH",
                         help="a file or directory to skip (repeatable)")
-    parser.add_argument("--call", action="append", default=[], metavar="NAME",
-                        help="another Name(...) whose first literal is a key (repeatable)")
-    parser.add_argument("--warn-unused", action="store_true",
-                        help="report unused keys as warnings, for a catalog shared with sources "
-                             "that are not scanned in this run")
     return run(parser.parse_args(argv))
 
 

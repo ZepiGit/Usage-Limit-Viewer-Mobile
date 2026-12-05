@@ -58,12 +58,21 @@ class StatusIconContacts {
             }
             if (!hasScenarioFrames) continue;
 
-            List<String> names = List.of("03-enabled-shade.png", "14-same-provider-shade.png", "05-reranked-shade.png", "03-enabled-lockscreen.png", "14-same-provider-lockscreen.png");
+            List<String> names = new java.util.ArrayList<>(List.of("03-enabled-shade.png", "14-same-provider-shade.png", "05-reranked-shade.png", "03-enabled-lockscreen.png", "14-same-provider-lockscreen.png"));
+            List<String> missing = new java.util.ArrayList<>();
+            for (var iterator = names.iterator(); iterator.hasNext();) {
+                String name = iterator.next();
+                if (!Files.isRegularFile(directory.resolve(name))) {
+                    missing.add(name);
+                    iterator.remove();
+                }
+            }
+            if (!missing.isEmpty()) System.err.println(directory + ": missing scenario frame(s): " + String.join(", ", missing));
+            if (names.isEmpty()) continue;
             BufferedImage[] frames = new BufferedImage[names.size()];
             int frameWidth = 360, frameHeight = 0;
             for (int index = 0; index < names.size(); index++) {
                 Path path = directory.resolve(names.get(index));
-                if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Missing scenario frame: " + path);
                 frames[index] = ImageIO.read(path.toFile());
                 if (frames[index] == null) throw new IllegalArgumentException("Not an image: " + path);
                 frameHeight = Math.max(frameHeight, Math.max(1, (int) Math.round(frames[index].getHeight() * (double) frameWidth / frames[index].getWidth())));
