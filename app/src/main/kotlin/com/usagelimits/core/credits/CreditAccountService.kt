@@ -76,12 +76,18 @@ class CreditAccountService(
         val reference = existing?.credentialReference ?: CreditAccount.referenceFor(id)
         val existed = existing != null
         val now = nowMs()
+        val storedThreshold = existing?.attributes?.get(CreditAccount.LOW_THRESHOLD_KEY)
+        val mergedAttributes = if (lowThreshold == null && storedThreshold != null) {
+            attributes + (CreditAccount.LOW_THRESHOLD_KEY to storedThreshold)
+        } else {
+            attributes
+        }
         val account = CreditAccount(
             id = id,
             provider = provider,
-            label = label?.trim()?.takeIf { it.isNotEmpty() } ?: provider.displayName,
+            label = label?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.label ?: provider.displayName,
             credentialReference = reference,
-            attributes = attributes,
+            attributes = mergedAttributes,
             createdAt = now,
         )
         // The key and the account commit together or not at all, whatever the caller does: a Back

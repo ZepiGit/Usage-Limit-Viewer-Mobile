@@ -470,6 +470,9 @@ public actor UsageLimitsContainer {
         }
         let id = existing?.id ?? computed
         let reference = existing?.credentialReference ?? "credit:\(id)"
+        if lowThreshold == nil, let storedThreshold = existing?.attributes[CreditAccount.lowThresholdKey] {
+            attributes[CreditAccount.lowThresholdKey] = storedThreshold
+        }
         // The last point before anything is written: an add the user cancelled while the key was
         // being checked must not leave the key or the account behind.
         try Task.checkCancellation()
@@ -478,7 +481,7 @@ public actor UsageLimitsContainer {
             reference: reference)
         let account = CreditAccount(
             id: id, provider: provider,
-            label: label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? provider.displayName,
+            label: label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? existing?.label ?? provider.displayName,
             credentialReference: reference, attributes: attributes, createdAt: existing?.createdAt ?? now())
         do {
             try await creditRepository.upsert(

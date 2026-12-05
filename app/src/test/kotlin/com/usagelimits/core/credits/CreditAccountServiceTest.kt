@@ -6,6 +6,7 @@ import com.usagelimits.core.model.CreditBalance
 import com.usagelimits.core.model.CreditSnapshot
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderRegion
+import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.providers.credits.CreditError
 import com.usagelimits.providers.credits.CreditRegistry
 import com.usagelimits.providers.RecordedRequest
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
+import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -28,6 +30,23 @@ import java.math.BigDecimal
 
 /** Adding proves the key first, keeps it in the credential store only, and removing deletes it. */
 class CreditAccountServiceTest {
+
+    @Serializable
+    private data class ReaddVectorFile(val description: String, val schema: String, val cases: List<ReaddVector>)
+
+    @Serializable
+    private data class ReaddVector(
+        val name: String,
+        val provider: String,
+        val key: String,
+        val teamId: String,
+        val initialLabel: String,
+        val initialThreshold: String,
+        val readdLabel: String,
+        val readdThreshold: String?,
+        val expectedLabel: String,
+        val expectedThreshold: String,
+    )
 
     private val now = 1_757_000_000_000L
     private val dao = FakeCreditDao()
@@ -108,6 +127,28 @@ class CreditAccountServiceTest {
         // A different key is a different account.
         val other = service(200 to body).add(CreditProviderId.MOONSHOT, "mk2")
         assertTrue(other.id != first.id)
+    }
+
+    @Test fun `readding a key keeps blank fields and replaces typed fields`() = runBlocking {
+        val vectors = SharedVectors.parse(
+            SharedVectors.file("credit-account-readd.json").readText(),
+            ReaddVectorFile.serializer(),
+        ).cases
+        for (vector in vectors) {
+            val provider = CreditProviderId.entries.single { it.id == vector.provider }
+            val first = service(200 to """{"total":{"val":"-1000"}}""").add(
+                provider, vector.key, label = vector.initialLabel, teamId = vector.teamId,
+                lowThreshold = BigDecimal(vector.initialThreshold),
+            )
+            val second = service(200 to """{"total":{"val":"-1000"}}""").add(
+                provider, vector.key, label = vector.readdLabel, teamId = vector.teamId,
+                lowThreshold = vector.readdThreshold?.let(::BigDecimal),
+            )
+            assertEquals(vector.name, first.id, second.id)
+            val stored = repository.account(second.id)!!
+            assertEquals(vector.name, vector.expectedLabel, stored.label)
+            assertEquals(vector.name, vector.expectedThreshold, stored.attributes[CreditAccount.LOW_THRESHOLD_KEY])
+        }
     }
 
     @Test fun `one organisation key added for two teams is two accounts and both survive`() = runBlocking {
