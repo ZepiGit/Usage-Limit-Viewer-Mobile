@@ -913,7 +913,7 @@ class Smoke:
                 continue
             name = f"{phase}-widget-{index}"
             self.find_placed_widget(name, item["label"])
-            marker = "Stale" if item["label"] == "Usage Summary" else "No matching accounts"
+            marker = "No matching accounts"
             host = None
             for attempt in range(12):
                 root = self.widget_capture(f"{name}-content-{attempt}")
