@@ -17,6 +17,23 @@ object WidgetLayout {
         return minOf(populatedRows, (contentHeightDp / 20f).toInt()).coerceAtLeast(1)
     }
 
+    /** What a Mini Rings host draws: rings per row, accounts shown, and whether a "+N more" line follows. */
+    data class MiniPlan(val columns: Int, val shown: Int, val overflowLine: Boolean)
+
+    /**
+     * Glance Rows and Columns accept at most ten direct children, so a larger grid is clamped.
+     * Rings that only the clamp hides are disclosed in a "+N more" line, which takes
+     * [overflowLineDp] from the rings. A host that is simply too small for its accounts gets no line.
+     */
+    internal fun miniPlan(grid: Grid, accountCount: Int, contentHeightDp: Float, overflowLineDp: Float): MiniPlan {
+        val clamped = Grid(grid.columns.coerceAtMost(10), grid.rows.coerceAtMost(10))
+        fun shown(layout: Grid, heightDp: Float) =
+            minOf(accountCount, layout.columns * miniRows(layout, accountCount, heightDp))
+        val overflowLine = shown(clamped, contentHeightDp) < shown(grid, contentHeightDp)
+        val ringHeight = if (overflowLine) contentHeightDp - overflowLineDp else contentHeightDp
+        return MiniPlan(clamped.columns, shown(clamped, ringHeight), overflowLine)
+    }
+
     fun miniGrid(width: Float, height: Float, metrics: WidgetMetrics = WidgetMetrics()): Grid {
         val span = metrics.span(width, height)
         return if (span.landscape) Grid(span.columns * 2, span.rows) else Grid(span.columns, span.rows * 2)

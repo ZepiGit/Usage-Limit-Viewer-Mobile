@@ -16,6 +16,15 @@ class WidgetMetricsTest {
         assertEquals(1, WidgetLayout.miniRows(landscape, 4, 50f))
     }
 
+    @Test fun `mini rings add the more line only for rings the ten-child limit hides`() {
+        // Twelve columns clamp to ten, and the second row holds the other two: nothing is hidden.
+        assertEquals(WidgetLayout.MiniPlan(10, 12, false), WidgetLayout.miniPlan(WidgetLayout.Grid(12, 2), 12, 116f, 20f))
+        // With one row the clamp hides two rings, and the line says so.
+        assertEquals(WidgetLayout.MiniPlan(10, 10, true), WidgetLayout.miniPlan(WidgetLayout.Grid(12, 1), 12, 50f, 20f))
+        // A host too small for its accounts shows what its cells hold, without a line.
+        assertEquals(WidgetLayout.MiniPlan(2, 4, false), WidgetLayout.miniPlan(WidgetLayout.Grid(2, 2), 9, 116f, 20f))
+    }
+
     @Test fun `a mini host shorter than one row still shows one ring row`() {
         val grid = WidgetLayout.miniGrid(62f, 19f, pixel)
         assertEquals(1, WidgetLayout.miniRows(grid, 2, 11f))
