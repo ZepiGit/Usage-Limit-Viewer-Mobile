@@ -1,6 +1,6 @@
 # Notifications
 
-Pinned usage and alerts in [Usage Limits Mobile](../README.md) 0.5.3. [Back to the README](../README.md)
+Pinned usage and alerts in [Usage Limits Mobile](../README.md) 0.5.4. [Back to the README](../README.md)
 
 ## Pinned usage
 

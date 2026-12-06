@@ -1,6 +1,6 @@
 # Devices
 
-What [Usage Limits Mobile](../README.md) 0.5.3 runs on, and how the layout and widgets adapt. Facts below come from the app’s Gradle and Xcode settings and the [widget catalog](widgets.md) (`minSdk = 26`, `compileSdk`/`targetSdk = 37`, `versionName` 0.5.3).
+What [Usage Limits Mobile](../README.md) 0.5.4 runs on, and how the layout and widgets adapt. Facts below come from the app’s Gradle and Xcode settings and the [widget catalog](widgets.md) (`minSdk = 26`, `compileSdk`/`targetSdk = 37`, `versionName` 0.5.4).
 
 [Back to the README](../README.md)
 
