@@ -1,6 +1,6 @@
 # Widgets
 
-Widgets in [Usage Limits Mobile](../README.md) 0.5.3 show the app's cached readings. They never hold credentials or contact providers. Add accounts in the app first, then pick what to display. Phones, tablets and widget families: [Devices](DEVICES.md).
+Widgets in [Usage Limits Mobile](../README.md) 0.5.4 show the app's cached readings. They never hold credentials or contact providers. Add accounts in the app first, then pick what to display. Phones, tablets and widget families: [Devices](DEVICES.md).
 
 ## Catalog
 

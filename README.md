@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.3"><img src="https://img.shields.io/github/v/release/ZepiGit/Usage-Limit-Viewer-Mobile?label=GitHub%20Releases&style=for-the-badge" height="28" alt="Download v0.5.3 from GitHub Releases"></a>
+  <a href="https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.4"><img src="https://img.shields.io/github/v/release/ZepiGit/Usage-Limit-Viewer-Mobile?label=GitHub%20Releases&style=for-the-badge" height="28" alt="Download v0.5.4 from GitHub Releases"></a>
   &nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ZepiGit/Usage-Limit-Viewer-Mobile?style=for-the-badge" height="28" alt="MIT license"></a>
 </p>
@@ -104,7 +104,7 @@ The app talks straight to each service. There is no server, no proxy and no trac
 </h2>
 
 
-Get the signed Android APK of [0.5.3](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.3) from GitHub Releases or from the Orion Store:&nbsp;<a href="https://rookieenough.github.io/Orion-Data/app/?id=usage-limit-viewer-mobile"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" height="44" alt="Get it on Orion Store" valign="middle"></a>
+Get the signed Android APK of [0.5.4](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.4) from GitHub Releases or from the Orion Store:&nbsp;<a href="https://rookieenough.github.io/Orion-Data/app/?id=usage-limit-viewer-mobile"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" height="44" alt="Get it on Orion Store" valign="middle"></a>
 
 **Android** (SDK Platform 37, JDK 21), from the repository root:
 
@@ -120,7 +120,7 @@ swift test --package-path ios/UsageLimitsKit   # run the shared logic tests
 cd ios/UsageLimits && xcodegen generate         # create the Xcode project
 ```
 
-Open the generated project in Xcode to sign and run it. 0.5.3 also ships an unsigned iOS archive; this repository has no App Store listing.
+Open the generated project in Xcode to sign and run it. 0.5.4 also ships an unsigned iOS archive; this repository has no App Store listing.
 
 A [click-through demo](https://raw.githack.com/ZepiGit/Usage-Limit-Viewer-Mobile/e63f204ab5e8e7b4ea86983734903620715d57ed/docs/demo/index.html) shows the screens in a browser. Build notes and the rest of the reference are in [Details](docs/DETAILS.md). Found a problem? Open an [issue](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/issues/new/choose).
 

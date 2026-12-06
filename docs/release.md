@@ -193,7 +193,7 @@ The owner supplies privacy policy, legal and store copy, signing-key custody and
 Choose an unused version and merge the reviewed preparation commit that sets the source version name and raises `app.versionCode`. Build the candidate without publishing: run the release workflow manually on `main` with that version and download `release-assets-<version>` from the run; its `RELEASE-METADATA.txt` names the commit. Complete the checklist with that APK, then tag that commit and push the tag:
 
 ```sh
-RELEASE_VERSION=0.5.3
+RELEASE_VERSION=0.5.4
 RELEASE_TAG="v$RELEASE_VERSION"
 RELEASE_COMMIT=<commit from RELEASE-METADATA.txt>
 gh api user --jq .login
