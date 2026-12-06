@@ -7,6 +7,7 @@ final class MetaDevinUsageParserTests: XCTestCase {
         let data = try Data(contentsOf: SharedVectors.file("devin-iso-reset.json"))
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        XCTAssertFalse(vectors.isEmpty)
         for vector in vectors {
             let payload = try XCTUnwrap(vector["payload"] as? [String: Any])
             let expected = try XCTUnwrap(vector["windows"] as? [[String: Any]])

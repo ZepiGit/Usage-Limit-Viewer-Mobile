@@ -4,6 +4,7 @@ import com.usagelimits.core.model.SharedVectors
 import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -26,6 +27,7 @@ class InstantsTest {
         val vectors = SharedVectors.parse(
             SharedVectors.file("numeric-epoch-timestamps.json").readText(), EpochFile.serializer(),
         ).vectors
+        assertTrue("the shared file has cases", vectors.isNotEmpty())
         for (vector in vectors) {
             assertEquals(vector.name, vector.expectedMillis, Instants.fromEpochNumber(vector.epoch))
         }

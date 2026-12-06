@@ -38,11 +38,12 @@ class WidgetDeletedCleanupTest {
                 .setComponent(ComponentName(app, CreditsWidgetReceiver::class.java))
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 41),
         )
-        // The delete is a suspend call that finishes off the main thread; idle until it has landed.
-        repeat(1_000) {
+        // The delete is a suspend call that finishes off the main thread; idle until it has
+        // landed. The bound only ends a run in which it never does, and the assertion fails it.
+        var attempts = 0
+        do {
             ShadowLooper.idleMainLooper()
-            if (runBlocking { dao.get(41) } == null) return@repeat
-        }
+        } while (runBlocking { dao.get(41) } != null && ++attempts < 1_000)
 
         assertNull("the removed widget's row is gone", runBlocking { dao.get(41) })
         assertNotNull("the other widget keeps its row", runBlocking { dao.get(42) })

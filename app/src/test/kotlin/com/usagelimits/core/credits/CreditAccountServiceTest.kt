@@ -134,6 +134,7 @@ class CreditAccountServiceTest {
             SharedVectors.file("credit-account-readd.json").readText(),
             ReaddVectorFile.serializer(),
         ).cases
+        assertTrue("the shared file has cases", vectors.isNotEmpty())
         for (vector in vectors) {
             val provider = CreditProviderId.entries.single { it.id == vector.provider }
             val first = service(200 to """{"total":{"val":"-1000"}}""").add(

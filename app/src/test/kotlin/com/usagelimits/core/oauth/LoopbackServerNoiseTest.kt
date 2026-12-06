@@ -223,11 +223,11 @@ class LoopbackServerNoiseTest {
         }
 
         val started = System.nanoTime()
-        withContext(Dispatchers.IO) {
-            Thread.sleep(500)
-            send(port, "GET /callback?code=survived&state=the-state HTTP/1.1")
-        }
         val response = try {
+            withContext(Dispatchers.IO) {
+                Thread.sleep(500)
+                send(port, "GET /callback?code=survived&state=the-state HTTP/1.1")
+            }
             waiting.await()
         } finally {
             keepTrickling.set(false)
