@@ -3324,6 +3324,17 @@
         }
       }
     },
+    "The balances stored on this device could not be read. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die auf diesem Gerät gespeicherten Guthaben konnten nicht gelesen werden. Versuche es erneut."
+          }
+        }
+      }
+    },
     "The account does not name a provider." : {
       "extractionState" : "manual",
       "localizations" : {

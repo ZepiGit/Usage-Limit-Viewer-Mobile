@@ -403,7 +403,7 @@ struct AddCreditSheet: View {
             } catch is CancellationError {
                 // The sheet was closed.
             } catch {
-                failure = error.localizedDescription
+                failure = DisplayText.creditFailure(error)
             }
         }
     }

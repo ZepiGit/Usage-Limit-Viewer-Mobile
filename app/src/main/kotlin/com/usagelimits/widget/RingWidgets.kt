@@ -47,18 +47,14 @@ open class AccountRingsWidget(private val mini: Boolean) : GlanceAppWidget() {
             val fontScale = LocalContext.current.resources.configuration.fontScale
             val accounts = view.snapshot.accounts
             val grid = if (mini) WidgetLayout.miniGrid(size.width.value, size.height.value, view.metrics) else null
-            // Glance Rows and Columns accept at most ten direct children.
-            val columns = grid?.columns?.coerceAtMost(10)
-                ?: WidgetLayout.accountColumns(size.width.value, size.height.value, view.metrics, fontScale)
             val contentHeight = size.height.value - 8f
-            val miniRows = grid?.let { WidgetLayout.miniRows(it, accounts.size, contentHeight) } ?: 0
-            val showOverflow = grid != null && accounts.size > columns * miniRows.coerceAtMost(10) &&
-                (grid.columns > 10 || miniRows > 10)
-            val ringHeight = contentHeight - if (showOverflow) 20f * fontScale.coerceAtLeast(1f) else 0f
-            val groups = if (grid == null) accounts.chunked(columns) else {
-                val rows = WidgetLayout.miniRows(WidgetLayout.Grid(columns, grid.rows.coerceAtMost(10)), accounts.size, ringHeight)
-                accounts.take(columns * rows).chunked(columns)
-            }
+            val overflowLine = 20f * fontScale.coerceAtLeast(1f)
+            val plan = grid?.let { WidgetLayout.miniPlan(it, accounts.size, contentHeight, overflowLine) }
+            val columns = plan?.columns
+                ?: WidgetLayout.accountColumns(size.width.value, size.height.value, view.metrics, fontScale)
+            val showOverflow = plan?.overflowLine == true
+            val ringHeight = contentHeight - if (showOverflow) overflowLine else 0f
+            val groups = (if (plan == null) accounts else accounts.take(plan.shown)).chunked(columns)
             val rowHeight = if (mini) (ringHeight / groups.size.coerceAtLeast(1)).dp
                 else maxOf(48f, 44f * fontScale + 8f).dp
             val ringSize = if (mini) (minOf((size.width.value - 8f) / columns, rowHeight.value) - 8f).coerceIn(16f, 52f).dp

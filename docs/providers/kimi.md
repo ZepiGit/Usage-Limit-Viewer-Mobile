@@ -1,6 +1,6 @@
 # Kimi Code
 
-In **Overview**, tap **Add account** and choose Kimi Code, select the issuing region, then use device-code sign-in or paste a key from your Kimi Code console. These credentials are separate from Moonshot Open Platform keys used for [credit balances](../credits.md).
+In **Overview**, tap **Add account** and choose Kimi, select the issuing region, then use device-code sign-in or paste a key from your Kimi Code console. These credentials are separate from Moonshot Open Platform keys used for [credit balances](../credits.md).
 
 China is the default region: authorization uses `https://auth.kimi.com`, usage comes from `https://api.kimi.com/coding/v1/usages`, and the console is `https://www.kimi.com/code/console`.
 

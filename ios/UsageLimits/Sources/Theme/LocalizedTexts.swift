@@ -135,6 +135,14 @@ enum DisplayText {
         StoredMessage.display(message) { known in word(for: known) }
     }
 
+    /// What a failed credit add, edit or removal says. Foundation has no sentence for an
+    /// unreadable credit register and would show the Swift type name instead.
+    static func creditFailure(_ error: Error) -> String {
+        error is AccountStoreError
+            ? String(localized: "The balances stored on this device could not be read. Try again.")
+            : error.localizedDescription
+    }
+
     /// One of the kit's own sentences in the current language.
     private static func word(for known: StoredMessage) -> String {
         switch known {

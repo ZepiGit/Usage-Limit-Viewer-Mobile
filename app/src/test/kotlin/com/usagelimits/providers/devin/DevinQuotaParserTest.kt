@@ -142,6 +142,7 @@ class DevinQuotaParserTest {
         val vectors = SharedVectors.parse(
             SharedVectors.file("devin-iso-reset.json").readText(), IsoResetFile.serializer(),
         ).vectors
+        assertTrue("the shared file has cases", vectors.isNotEmpty())
         for (vector in vectors) {
             val actual = DevinQuotaParser.parse(vector.payload)
             assertEquals(vector.name, vector.windows.map { it.id }, actual.map { it.id })

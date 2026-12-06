@@ -14,6 +14,7 @@ final class JSONSupportParityTests: XCTestCase {
         let data = try Data(contentsOf: SharedVectors.file("numeric-epoch-timestamps.json"))
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        XCTAssertFalse(vectors.isEmpty)
         for vector in vectors {
             let epoch = try XCTUnwrap(vector["epoch"] as? NSNumber).int64Value
             let expected = (vector["expectedMillis"] as? NSNumber)?.int64Value

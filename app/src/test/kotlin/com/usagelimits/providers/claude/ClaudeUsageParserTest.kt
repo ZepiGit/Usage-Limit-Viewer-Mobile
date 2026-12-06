@@ -793,6 +793,7 @@ class ClaudeUsageParserTest {
         val vectors = SharedVectors.parse(
             SharedVectors.file("claude-invalid-usage.json").readText(), InvalidUsageFile.serializer(),
         ).vectors
+        assertTrue("the shared file has cases", vectors.isNotEmpty())
         for (vector in vectors) {
             assertEquals(vector.name, vector.expectedInvalid, ClaudeUsageParser.hasInvalidUsage(vector.payload))
         }

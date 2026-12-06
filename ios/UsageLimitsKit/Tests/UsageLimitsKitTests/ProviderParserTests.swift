@@ -407,6 +407,7 @@ final class ClaudeUsageParserTests: XCTestCase {
         let data = try Data(contentsOf: SharedVectors.file("claude-invalid-usage.json"))
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let vectors = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+        XCTAssertFalse(vectors.isEmpty)
         for vector in vectors {
             let body = try XCTUnwrap(vector["payload"] as? [String: Any])
             let expected = try XCTUnwrap(vector["expectedInvalid"] as? Bool)

@@ -902,7 +902,10 @@ final class CreditsTests: XCTestCase {
     func testReaddingACreditKeyUsesStoredValuesForBlankFieldsAndTypedValuesOtherwise() async throws {
         let vectors = try SharedVectors.parse(
             ReaddVectorFile.self, from: Data(contentsOf: SharedVectors.file("credit-account-readd.json"))).cases
+        XCTAssertFalse(vectors.isEmpty)
         for vector in vectors {
+            // The fake host below answers as xAI; a case for another provider needs its own.
+            XCTAssertEqual(vector.provider, CreditProviderID.xai.rawValue, vector.name)
             let (subject, _, _) = container([
                 ("api.x.ai", [(200, #"{"total":{"val":"-1000"}}"#)]),
             ], clock: { [now] in now })

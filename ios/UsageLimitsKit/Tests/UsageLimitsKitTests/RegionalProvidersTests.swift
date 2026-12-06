@@ -260,7 +260,11 @@ final class RegionalProvidersTests: XCTestCase {
             let body = try XCTUnwrap(vector["payload"] as? [String: Any])
             let expected = try XCTUnwrap(vector["expected"] as? [[String: Any]])
             let windows = OpenCodeUsageParser.parse(body)
-            XCTAssertEqual(windows.count, expected.count, name)
+            // Reading past a shorter result would trap the whole test process.
+            guard windows.count == expected.count else {
+                XCTFail("\(name): \(windows.count) windows, expected \(expected.count)")
+                continue
+            }
             for (index, expectedWindow) in expected.enumerated() {
                 let window = windows[index]
                 XCTAssertEqual(window.id, try XCTUnwrap(expectedWindow["id"] as? String), name)

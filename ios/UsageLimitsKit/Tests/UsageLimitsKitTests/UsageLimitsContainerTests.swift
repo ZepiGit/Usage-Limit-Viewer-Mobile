@@ -285,6 +285,22 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertEqual(GlanceSnapshotCodec.loadCredits(fromDirectory: directory), .empty)
     }
 
+    func testACorruptCreditRegisterAndACorruptSnapshotStillPublishUsage() async throws {
+        // With no readable balances anywhere there is nothing to keep, and skipping the
+        // publication would leave every tile on the corrupt file for good.
+        let (_, credentials) = container([])
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(CreditRepository.fileName))
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(GlanceSnapshotCodec.fileName))
+        let restarted = UsageLimitsContainer(
+            directory: directory, credentials: credentials, transport: Transport([]), now: { [now] in now })
+
+        try await restarted.add(account())
+
+        let published = GlanceSnapshotCodec.read(fromDirectory: directory)
+        XCTAssertEqual(published.accounts.map(\.id), ["a"])
+        XCTAssertTrue(published.credits.isEmpty)
+    }
+
     func testARegisterThatRecoversBeforeTheCheckedReadPublishesItsAccounts() async throws {
         // The plain read failed and answered no accounts; the register became readable before
         // the publish checked it. Publishing the earlier empty list showed "No accounts yet" at
