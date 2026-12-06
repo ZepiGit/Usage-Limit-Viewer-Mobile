@@ -765,8 +765,9 @@ public actor UsageLimitsContainer {
         } else {
             switch GlanceSnapshotCodec.loadCredits(fromDirectory: containerDirectory) {
             case .loaded(let previous): credits = previous.credits
-            case .empty, .missing: credits = []
-            case .unreadable, .corrupt: return
+            // A corrupt file has no balances to keep, and only this write can replace it.
+            case .empty, .missing, .corrupt: credits = []
+            case .unreadable: return
             }
         }
         publish(current, credits: credits, settings: settings, at: time)
