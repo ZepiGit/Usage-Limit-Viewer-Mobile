@@ -108,7 +108,11 @@ fun AddCreditScreen(
                     name = provider.displayName, subtitle = stringResource(creditKeyHintRes(provider)),
                     selected = provider == selected, enabled = !busy,
                     provider = provider, onOpen = { uriHandler.openUri(provider.consoleUrl) },
-                ) { selected = provider }
+                ) {
+                    selected = provider
+                    // Picking a provider opens a fresh form; an earlier failure is not about it.
+                    attempted = null
+                }
             }
             CreditProviderId.notPossible.forEach { unavailable ->
                 RuleDivider(Modifier.padding(horizontal = 16.dp))
