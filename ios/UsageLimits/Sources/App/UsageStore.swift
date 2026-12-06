@@ -631,7 +631,7 @@ final class UsageStore: ObservableObject {
             try await container.updateCreditAccount(id: id, label: label, lowThreshold: lowThreshold)
             await reloadCredits(from: container)
         } catch {
-            lastError = error.localizedDescription
+            lastError = DisplayText.creditFailure(error)
         }
     }
 
@@ -642,7 +642,7 @@ final class UsageStore: ObservableObject {
             await reloadCredits(from: container)
         } catch {
             // The row stays: the key is deleted first, so a failure leaves it retryable.
-            lastError = error.localizedDescription
+            lastError = DisplayText.creditFailure(error)
         }
     }
 
