@@ -96,10 +96,15 @@ public enum LoopbackRedirect {
                 // does not match hands any local process a way to break it.
                 return .ignored
             case .providerError(let code, _):
-                // The provider's own code, and never its description: that description is
-                // attacker-influenced text arriving over plain http on a port anything local can
-                // reach, and this string is rendered.
-                return .rejected("The provider refused the sign-in (\(code)).")
+                // Both query fields can contain arbitrary data. Only fixed protocol codes reach the page.
+                let reason: String
+                switch code {
+                case "access_denied", "invalid_scope", "insufficient_scope", "invalid_request",
+                     "unauthorized_client", "unsupported_response_type", "server_error", "temporarily_unavailable":
+                    reason = code
+                default: reason = "unknown_error"
+                }
+                return .rejected("The provider refused the sign-in (\(reason)).")
             case .missingCode:
                 return .rejected("The sign-in came back without an authorisation code.")
             }

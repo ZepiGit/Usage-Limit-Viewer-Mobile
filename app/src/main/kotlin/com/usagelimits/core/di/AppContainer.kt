@@ -3,6 +3,8 @@ package com.usagelimits.core.di
 import android.content.Context
 import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.KeystoreCredentialStore
+import com.usagelimits.core.backup.AndroidBackup
+import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.RoomTransactionRunner
 import com.usagelimits.core.database.UsageRepository
@@ -89,7 +91,7 @@ open class AppContainer(context: Context) {
     }
 
     open val statusIconPublisher: StatusIconPublisher by lazy {
-        StatusIconPublisher(appContext, settingsStore, repository::accountUsageOnce)
+        StatusIconPublisher(appContext, settingsStore, repository::accountUsageOnce, readCredits = creditRepository::entriesOnce)
     }
 
     /** Every switch and pin change of the status icons goes through here, in turn. */
@@ -98,10 +100,21 @@ open class AppContainer(context: Context) {
             readPinned = { settingsStore.settings.first().pinnedAccountIds },
             writePinned = settingsStore::setPinnedAccounts,
             writeEnabled = settingsStore::setStatusIconsEnabled,
-            usageAccountIds = { repository.accounts().map { it.localId } },
+            availablePinIds = {
+                buildSet {
+                    repository.accounts().mapTo(this) { it.localId }
+                    creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
+                }
+            },
+            writeLockScreenVisibility = settingsStore::setShowCreditPinsOnLockScreen,
+            forgetAccount = settingsStore::forgetAccount,
             // The property, not a captured value, so a container that replaces it is used.
             publish = { publication.presentationChanged() },
         )
+    }
+
+    internal val backup by lazy {
+        AndroidBackup(appContext, database, settingsStore, publication, repository, creditRepository)
     }
 
     open val publication: Publication by lazy {

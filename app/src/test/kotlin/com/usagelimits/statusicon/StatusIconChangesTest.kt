@@ -1,10 +1,17 @@
 package com.usagelimits.statusicon
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.model.CreditAccount
+import com.usagelimits.core.model.CreditBalance
+import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.model.CreditProviderId
+import com.usagelimits.core.model.CreditSnapshot
 import com.usagelimits.core.model.ProviderAccount
+import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
@@ -56,6 +63,12 @@ class StatusIconChangesTest {
     )
 
     private var accounts = listOf(usage("A"), usage("B"), usage("C"), usage("D"))
+    private var credits = listOf(
+        CreditEntry(
+            CreditAccount("A", CreditProviderId.DEEPSEEK, "Studio", "private-reference"),
+            CreditSnapshot("A", listOf(CreditBalance("USD", "1.25".toBigDecimal())), now),
+        ),
+    )
     private var settings = AppSettings()
 
     /** Completed when a held publication reaches its gate; the next one is held while [holdNext]. */
@@ -78,6 +91,7 @@ class StatusIconChangesTest {
         val publisher = StatusIconPublisher(
             app, SettingsStore(app),
             readAccounts = { accounts },
+            readCredits = { credits },
             readSettings = { settings },
             now = { clock },
             nextTick = { delay(1); clock += 1 },
@@ -91,7 +105,11 @@ class StatusIconChangesTest {
             readPinned = { settings.pinnedAccountIds },
             writePinned = { settings = settings.copy(pinnedAccountIds = it) },
             writeEnabled = { settings = settings.copy(statusIconsEnabled = it) },
-            usageAccountIds = { accounts.map { it.account.localId } },
+            availablePinIds = {
+                accounts.map { it.account.localId }.toSet() + credits.map { creditPinId(it.id) }
+            },
+            writeLockScreenVisibility = { settings = settings.copy(showCreditPinsOnLockScreen = it) },
+            forgetAccount = { settings = settings.copy(pinnedAccountIds = settings.pinnedAccountIds - it) },
             publish = {
                 // The repaint and boundary steps that come before the status step, held here.
                 if (holdNext) {
@@ -123,6 +141,52 @@ class StatusIconChangesTest {
         advanceUntilIdle()
         gate.complete(Unit)
         advanceUntilIdle()
+    }
+
+    @Test fun `a credit and a usage account with the same raw id share the cap but not their pins`() = runTest {
+        val changes = changes()
+        changes.setEnabled(true)
+        assertTrue(changes.setPinned("credit:A", true))
+        assertTrue(changes.setPinned("A", true))
+        assertTrue(changes.setPinned("B", true))
+        assertFalse(changes.setPinned("C", true))
+        assertEquals(setOf("credit:A", "A", "B"), showing())
+
+        credits = emptyList()
+        changes.release("credit:A")
+        assertEquals(listOf("A", "B"), settings.pinnedAccountIds)
+        assertEquals(setOf("A", "B"), showing())
+        assertFalse(changes.setPinned("credit:A", true))
+        assertTrue(changes.setPinned("C", true))
+        assertEquals(setOf("A", "B", "C"), showing())
+    }
+
+    @Test fun `both credit records hide the balance until lock screen opt in and hide it again on opt out`() = runTest {
+        val changes = changes()
+        changes.setEnabled(true)
+        changes.setPinned("credit:A", true)
+        changes.setPinned("A", true)
+        fun assertCreditVisibility(expected: Int) {
+            val records = manager.activeNotifications.filter { it.notification.channelId == StatusIconPublisher.CHANNEL_ID }
+            val (credit, usage) = records.partition { shadowOf(it.notification.contentIntent).savedIntent.getStringExtra("accountId") == "credit:A" }
+            assertEquals(2, credit.size)
+            assertEquals(2, usage.size)
+            for (record in credit) {
+                val row = record.notification
+                assertEquals(expected, row.visibility)
+                assertTrue(row.flags and Notification.FLAG_ONGOING_EVENT != 0)
+                assertEquals("DeepSeek · Studio", row.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+                assertTrue(row.extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("1.25"))
+            }
+            assertTrue(usage.all { it.notification.visibility == Notification.VISIBILITY_PRIVATE })
+        }
+        assertCreditVisibility(Notification.VISIBILITY_SECRET)
+        changes.setShowCreditPinsOnLockScreen(true)
+        assertCreditVisibility(Notification.VISIBILITY_PRIVATE)
+        changes.setShowCreditPinsOnLockScreen(false)
+        assertCreditVisibility(Notification.VISIBILITY_SECRET)
+        changes.setPinned("credit:A", false)
+        assertEquals(setOf("A"), showing())
     }
 
     @Test fun `switching off and quickly on again shows a dismissed icon again`() = runTest(timeout = 30.seconds) {

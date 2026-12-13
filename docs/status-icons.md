@@ -1,8 +1,8 @@
 # Status icons
 
-A status icon keeps one account in view while you use other apps: the provider glyph and a short form of the figure of the account's headline, the one usage window that speaks for the account at that moment. You pin up to three usage accounts. On Android each one becomes a notification whose icon sits in the status bar. iOS lets no app put anything into its status bar, so the Pinned accounts Lock Screen widget stands in: its rectangular and circular forms show the same icons, and the inline form a glyph with readable text.
+On Android, pin up to three accounts in total, in any mix of usage and prepaid credit accounts. Each gets a status-bar notification. Usage icons show the provider glyph and the headline figure in Left or Used mode. Credit icons show the provider mark without an amount; pull down the shade for the balance. Status icons are off by default.
 
-The figure follows the app's display mode, Left or Used. Status icons are off until you turn them on. Credit balances cannot be pinned, because they have no percentage.
+iOS does not allow app icons in the status bar. Its **Pinned accounts** Lock Screen widget shows up to three usage accounts. The separate **Credits** widget shows one selected credit account.
 
 Why it is built this way is recorded in [ADR 0003](adr/0003-status-icons-and-lock-screen-substitute.md).
 
@@ -10,7 +10,7 @@ Why it is built this way is recorded in [ADR 0003](adr/0003-status-icons-and-loc
 
 1. Open Settings and find **Status bar icons**.
 2. Turn on **Show status bar icons**. If notifications are not allowed, the app asks for permission on Android 13 and later while Android still offers its dialog; otherwise, and on Android 12 and earlier, where notifications are on by default but can be switched off for the app, it opens Android's notification settings for the app. Until notifications are allowed, the section says "Status bar icons cannot be shown until notifications are allowed." The **Notifications** card in Settings offers the same way back later. If you switched off only the **Status bar icons** notification category, alerts still arrive and the section says "Status bar icons cannot be shown while their notification category is turned off.", with **Open category settings** to switch it on again. If the app's Settings screen showed the block and then sees them allowed again, for example when you come back to it from Android's settings, every pinned account's icon appears at once, also one you had swiped away: allowing them again counts like turning the feature on. Otherwise the icons come back with the next sync, even if you opened the app in between; without a network connection that can take a while.
-3. Under **Pinned accounts**, pin up to three accounts. With three pinned, the section reads "3 of 3 pinned" and the other accounts cannot be pinned until you unpin one.
+3. Under **Pinned accounts**, choose up to three accounts. To add a fourth, unpin one first. Leave **Show pinned balances on the lock screen** off unless you want others to see credit amounts and account names.
 
 Turning the switch on or off, pinning and unpinning make the app post or remove the icons without waiting for a sync. After that the icons follow every refresh, by hand or in the background. When a reading turns stale or a reset time passes without a refresh, the app schedules a repaint for that moment; Android may run it later. Removing an account also releases its pin.
 
@@ -25,9 +25,11 @@ Turning the switch on or off, pinning and unpinning make the app post or remove 
 1. In the app, open Settings → **Pinned accounts**, turn on **Show pinned accounts** and pin up to three accounts.
 2. Touch and hold the Lock Screen and tap Customize. For the inline form, tap the date above the clock and choose Pinned accounts. For the rectangular or circular form, tap the widget area below the clock and add Pinned accounts there.
 
-The widget has no settings of its own; pins and order come from the app. With the feature off or nothing pinned, the rectangular form shows "Pin an account in Settings", the circular form a pin with "Pin in Settings", and the inline form "Pin in Settings".
+For a balance, choose **Settings → Lock Screen credits → Credit account**, then add **Credits** to the Lock Screen. This selection is independent of the three usage pins. See [Widgets](widgets.md#setup).
 
-## What the icon shows
+The Pinned accounts widget has no settings of its own; pins and order come from the app. With the feature off or nothing pinned, the rectangular form shows "Pin an account in Settings", the circular form a pin with "Pin in Settings", and the inline form "Pin in Settings".
+
+## What a usage icon shows
 
 The app decides in this order; the first that applies wins:
 
@@ -49,6 +51,10 @@ If a provider rate-limits the app, automatic refresh for that account pauses for
 ## Android notification rows
 
 Pulling down the shade shows one row per account whose notification is showing. Tapping a row opens that account's detail screen.
+
+**Credit rows** show the provider and account name, with the most critical balance first. If a refresh fails, the row can show the last known amount. An underline marks stale data, a crossed circle means exhausted, “!” means refresh failed and a dash means no usable balance.
+
+**Usage rows:**
 
 - **Title:** the figure with its side, such as "42% left", or the state in words: "Exhausted", "No percentage reported", "Refresh failed", "Reconnect required". When the icon is underlined, the title adds ", may be out of date". Written figures keep the full value, such as "<1% left".
 - **Text below:** the window and its next reset, such as "5h limit · Resets 6:36 AM"; only the window when no reset is known, "Reset due" once it has passed, and no text when the account has no headline.
@@ -92,11 +98,13 @@ This holds when a publication runs to its end. Around a crash or a permission ch
 
 - **Android does not promise that the icons are visible.** The status bar's width, cut-outs, other apps' icons, your notification settings and manufacturer versions of Android can each hide icons or fold them into an overflow dot. The Settings section says so: "Android decides how many icons fit. Notification settings control their visibility."
 - **Why default importance.** From Android 16 r4 on, AOSP hides the status-bar icons of silent, low-importance notifications by default. On the Android 17 emulator that setting stayed on and still did not hide these icons, because their channel has default importance.
-- **Lock screen.** The app sets no lock-screen visibility of its own, so Android decides whether the rows appear there and how much they show; the emulators already differed (see the table below). To keep them off the lock screen, turn off lock-screen display for the Status bar icons category where your Android version offers it; otherwise use the system setting, which applies to every app.
+- **Lock screen.** The app marks usage rows private and asks Android to hide credit rows entirely by default. Turning on **Show pinned balances on the lock screen** marks credit rows private, so Android can still hide sensitive content. Android’s notification settings still control what appears. To keep them off the lock screen, turn off lock-screen display for the Status bar icons category where your Android version offers it; otherwise use the system setting, which applies to every app.
 - **Order.** The app asks Android to show the icons in the stored account order, but Android ranks them. The stored order is the arrangement from before the app stopped offering a reorder, or the order the accounts were added in, with new accounts last. Overview's automatic order, which follows the readings, does not change the order the app asks for ([ADR 0004](adr/0004-automatic-overview-order-and-stored-order.md)). No UI can reorder existing accounts; changing which accounts are pinned leaves the stored ordering rule intact. On the tested emulators the icons followed the app's order at first post and after a repository reorder (historical, see below). On the Android 11 emulator a newly pinned account came first until the next sync. In the frame after a changed reading, the Android 11 shade also listed that account first; the following frames listed the stored order again (see below). If the app detects that the clock jumped back, or the clock does not move on within a short wait, it posts the remaining icons of that publication without the order.
 - **iOS updates on WidgetKit's schedule.** The widget plans its changes ahead for the moments a reading turns stale or a reset passes, but iOS decides when it redraws, so the Lock Screen can lag the app.
 
 ## What has been checked, and where
+
+These historical checks cover usage pins, not credit pins or their lock-screen privacy settings.
 
 Android, historical: CI emulators with synthetic accounts, [run 44216665612](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/actions/runs/44216665612) on `facd42e022ae6c53581a2a2ceaf53d0778e62551`, method in [Status icon device evidence](status-icon-evidence.md):
 

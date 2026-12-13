@@ -2,6 +2,10 @@ package com.usagelimits.statusicon
 
 import android.content.res.Resources
 import com.usagelimits.R
+import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.model.CreditFormat
+import com.usagelimits.core.model.CreditPin
+import com.usagelimits.core.model.CreditPinStatus
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.StatusIcon
 import com.usagelimits.core.model.StatusIconContent
@@ -10,6 +14,8 @@ import com.usagelimits.core.model.WindowPresentation
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.ui.percentSideWordRes
 import com.usagelimits.ui.text.ResourceCountdownTexts
+import com.usagelimits.ui.text.creditBalanceLabelRes
+import com.usagelimits.ui.theme.SeverityPalette
 import com.usagelimits.ui.text.percentFigure
 import com.usagelimits.ui.text.windowLabelRes
 
@@ -64,6 +70,44 @@ class ResourceStatusIconTexts(private val resources: Resources) : StatusIconText
                 resources.getString(percentSideWordRes(presentation.side)),
             )
         }
+
+    internal class CreditReading(val title: String, val details: String?, val icon: StatusIcon)
+
+    /** The worst balance leads, just as on the credit card. Never publish provider error payloads. */
+    internal fun creditReading(entry: CreditEntry, nowMs: Long, staleAfterMs: Long): CreditReading {
+        val pin = CreditPin(entry, nowMs, staleAfterMs)
+        val balance = pin.balance
+        val locale = resources.configuration.locales[0]
+        val amount = balance?.let {
+            CreditFormat.line(it, locale) { spent -> resources.getString(R.string.credit_spent_this_month, spent) }
+        }
+        if (pin.status == CreditPinStatus.FAILED) {
+            return CreditReading(
+                refreshFailed(),
+                amount?.let { resources.getString(R.string.androidpins_last_known, it) },
+                StatusIcon(StatusIconContent.Error, outdated = false),
+            )
+        }
+        if (balance == null || amount == null) {
+            val title = if (entry.snapshot?.balances.isNullOrEmpty()) R.string.credit_no_balance else R.string.credit_balance_unavailable
+            return CreditReading(resources.getString(title), null, StatusIcon(StatusIconContent.Unknown, outdated = false))
+        }
+        val reset = pin.resetAt
+        val outdated = pin.status == CreditPinStatus.STALE
+        val headline = if (balance.unlimited) resources.getString(R.string.credit_balance_no_limit) else amount
+        val title = when {
+            outdated -> resources.getString(R.string.widget_credits_out_of_date, headline)
+            pin.status == CreditPinStatus.UNLIMITED -> headline
+            else -> resources.getString(R.string.androidpins_balance_status, headline, resources.getString(SeverityPalette.labelRes(pin.severity)))
+        }
+        val details = when {
+            balance.unlimited -> amount
+            reset != null -> Countdown.absoluteResetLabel(reset, nowMs, locale = locale, texts = countdown)
+            else -> balance.label?.let(::creditBalanceLabelRes)?.let(resources::getString)
+        }
+        val content = if (pin.status == CreditPinStatus.EXHAUSTED) StatusIconContent.Exhausted else StatusIconContent.None
+        return CreditReading(title, details, StatusIcon(content, outdated))
+    }
 
     override fun subText(provider: ProviderId, accountLabel: String?): String =
         if (accountLabel == null) provider.displayName else "${provider.displayName} · $accountLabel"

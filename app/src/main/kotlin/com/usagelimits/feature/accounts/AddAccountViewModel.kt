@@ -11,10 +11,11 @@ import com.usagelimits.R
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ProviderRegion
+import com.usagelimits.core.model.SignInGuidance
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.oauth.SignInKeepAliveService
 import com.usagelimits.core.sync.userMessage
-import com.usagelimits.ui.text.storedMessageText
+import com.usagelimits.ui.text.safeStatusText
 import com.usagelimits.providers.DeviceCodeLoginCapable
 import com.usagelimits.providers.LoginChallenge
 import com.usagelimits.providers.KeyLoginCapable
@@ -81,6 +82,7 @@ sealed interface AddAccountState {
         val deviceCodeAlternative: Boolean = false,
         /** True when the failed attempt was the device flow, so "try again" repeats that. */
         val viaDeviceCode: Boolean = false,
+        val viaKey: Boolean = false,
     ) : AddAccountState
 }
 
@@ -109,7 +111,8 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
     /** Records the picked region and carries on with the login it was asked for. */
     fun chooseRegion(context: Context, providerId: ProviderId, region: ProviderRegion) {
         chosenRegion = providerId to region
-        startLogin(context, providerId)
+        val failed = _state.value as? AddAccountState.Failed
+        startLogin(context, providerId, withKey = failed?.viaKey == true && failed.provider == providerId)
     }
 
     fun availableProviders(): List<ProviderId> =
@@ -263,21 +266,21 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                 chosenRegion = null
                 _state.value = AddAccountState.Success(providerId, account.label)
             } catch (e: ProviderException) {
-                val message = if (keyLogin && (e is ProviderException.Unauthorized || e is ProviderException.Forbidden)) {
-                    context.getString(R.string.add_key_rejected)
-                } else {
-                    storedMessageText(context.resources, e.userMessage())
-                }
+                val message = SignInGuidance.login(providerId, e, keyLogin)?.text(context.resources, providerId.displayName)
+                    ?: safeStatusText(context.resources, e.userMessage())
+                    ?: context.getString(R.string.auth_unknown, providerId.displayName)
                 _state.value = AddAccountState.Failed(
-                    providerId, message, keyAlternative, deviceCodeAlternative, withDeviceCode,
+                    providerId, message, keyAlternative, deviceCodeAlternative, withDeviceCode, keyLogin,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.value = AddAccountState.Failed(
-                    providerId, context.getString(R.string.add_signin_failed), keyAlternative, deviceCodeAlternative, withDeviceCode,
+                    providerId, context.getString(R.string.auth_unknown, providerId.displayName),
+                    keyAlternative, deviceCodeAlternative, withDeviceCode, keyLogin,
                 )
             } finally {
+                pendingApiKey = null
                 val lease = keepAlive
                 if (lease != null) SignInKeepAliveService.stop(context.applicationContext, lease)
                 else SignInKeepAliveService.signingIn = false

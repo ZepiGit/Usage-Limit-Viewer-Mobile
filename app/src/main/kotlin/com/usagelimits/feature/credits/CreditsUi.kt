@@ -32,7 +32,10 @@ import com.usagelimits.core.model.CreditNumbers
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.CreditSeverity
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.time.Countdown
+import com.usagelimits.feature.settings.CreditSyncStatus
+import com.usagelimits.feature.settings.creditStatusMessage
 import com.usagelimits.ui.AppIcons
 import com.usagelimits.ui.components.ErrorBlock
 import com.usagelimits.ui.components.StatusMark
@@ -42,7 +45,6 @@ import com.usagelimits.ui.text.creditBalanceLabelRes
 import com.usagelimits.ui.text.creditBalanceSpentAmounts
 import com.usagelimits.ui.text.creditBalanceUsedAmount
 import com.usagelimits.ui.text.rememberCountdownTexts
-import com.usagelimits.ui.text.storedMessageText
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageType
 import java.math.BigDecimal
@@ -93,11 +95,12 @@ fun CreditCard(
     /** Retry beside a failed read; null hides it. */
     onRetry: (() -> Unit)? = null,
     compact: Boolean = false,
+    syncIntervalMinutes: Int = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
 ) {
     val account = entry.account
-    val snapshot = entry.snapshot
+    val error = creditStatusMessage(entry, nowMs)
     val freshness = if (compact) null else account.provider.displayName + " · " +
-        Countdown.freshnessLabel(snapshot?.takeIf { it.balances.isNotEmpty() }?.fetchedAt, nowMs, rememberCountdownTexts())
+        Countdown.freshnessLabel(entry.lastSuccessfulSync, nowMs, rememberCountdownTexts())
     val largeText = LocalDensity.current.fontScale >= 1.4f
     val severity = CreditSeverity.of(entry, nowMs, staleAfterMs)
     val balances = CreditSeverity.worstFirst(entry)
@@ -121,8 +124,8 @@ fun CreditCard(
         if (largeText && freshness != null) CreditFreshness(freshness)
         Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
         if (balances.isEmpty()) {
-            if (snapshot?.error != null) {
-                ErrorBlock(storedMessageText(snapshot.error), onRetry = onRetry)
+            if (error != null) {
+                ErrorBlock(error, onRetry = onRetry)
             } else {
                 Text(text = stringResource(R.string.credit_no_balance), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
             }
@@ -130,13 +133,17 @@ fun CreditCard(
             Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
                 balances.forEach { balance -> BalanceRow(balance, severity, compact, nowMs) }
             }
-            if (snapshot?.error != null) {
+            if (error != null) {
                 ErrorBlock(
-                    message = stringResource(R.string.credit_showing_last_known, storedMessageText(snapshot.error)),
+                    message = stringResource(R.string.credit_showing_last_known, error),
                     modifier = Modifier.padding(top = 12.dp),
                     onRetry = onRetry,
                 )
             }
+        }
+        if (!compact) {
+            Spacer(Modifier.height(8.dp))
+            CreditSyncStatus(entry, nowMs, syncIntervalMinutes)
         }
     }
 }

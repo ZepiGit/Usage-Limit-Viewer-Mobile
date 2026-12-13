@@ -2,6 +2,7 @@ import SwiftUI
 import UsageLimitsKit
 
 struct OverviewDials: View {
+    @EnvironmentObject private var store: UsageStore
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -14,6 +15,7 @@ struct OverviewDials: View {
     let mode: PercentDisplay
     let calendar: Calendar
     var preview = false
+    var usageByID: [String: AccountUsage] = [:]
     var openAccount: ((String) -> Void)? = nil
     var addAccount: (() -> Void)? = nil
 
@@ -51,7 +53,8 @@ struct OverviewDials: View {
         ForEach(entries) { entry in
             OverviewDialTile(entry: entry, now: now, staleAfter: staleAfter,
                 mode: mode, calendar: calendar, preview: preview,
-                identity: identities[entry.id] ?? .providerOnly, openAccount: openAccount)
+                identity: identities[entry.id] ?? .providerOnly,
+                syncStatus: usageByID[entry.id].map { SyncStatus(usage: $0, store: store) }, openAccount: openAccount)
         }
         if !preview, let addAccount {
             Button(action: addAccount) {
@@ -83,6 +86,7 @@ private struct OverviewDialTile: View {
     let calendar: Calendar
     let preview: Bool
     let identity: SameProviderIdentity
+    let syncStatus: SyncStatus?
     let openAccount: ((String) -> Void)?
 
     private var identityLabel: String? {
@@ -163,6 +167,7 @@ private struct OverviewDialTile: View {
                         .usageFont(.small).foregroundStyle(colors.faint)
                 }
             }
+            if let syncStatus { syncStatus }
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -245,9 +250,11 @@ private struct OverviewDialTile: View {
             parts.append(String(localized: "Sign-in expired · showing last known data"))
             parts.append(String(localized: "Reconnect"))
         }
-        if let message = account.statusMessage, !expired || message != NotificationEvaluator.signInExpiredMessage {
-            parts.append(DisplayText.stored(message))
+        if !expired || account.statusMessage != NotificationEvaluator.signInExpiredMessage,
+           let message = usageStatusMessage(account, paused: syncStatus?.paused == true) {
+            parts.append(message)
         }
+        if let syncStatus { parts.append(syncStatus.text) }
         return parts.joined(separator: ", ")
     }
 }

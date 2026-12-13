@@ -217,7 +217,7 @@ extension View {
     public func monospacedDigit() -> Self { self }
     public func textSelection(_ value: TextSelectability) -> Self { self }
     public func monospaced(_ enabled: Bool = true) -> Self { self }
-    public func redacted(reason: Any) -> Self { self }
+    public func redacted(reason: RedactionReasons) -> Self { self }
     public func id<T: Hashable>(_ value: T) -> Self { self }
     public func tag<T: Hashable>(_ value: T) -> Self { self }
     public func labelsHidden() -> Self { self }

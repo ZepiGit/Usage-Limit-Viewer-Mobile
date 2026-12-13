@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.sp
 import com.usagelimits.R
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.FillState
-import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
@@ -64,6 +63,7 @@ import com.usagelimits.core.model.presentation
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.model.ClaudeCodeMood
 import com.usagelimits.core.model.claudeCodeMoodAt
+import com.usagelimits.feature.settings.usageSyncStatus
 import com.usagelimits.ui.FigureSlot
 import com.usagelimits.ui.ProviderLogo
 import com.usagelimits.ui.components.FadingFigure
@@ -126,7 +126,7 @@ internal fun LazyListScope.overviewDials(
                         val id = entry.usage.account.localId
                         key(id) {
                             OverviewDialTile(
-                                entry, settings.percentDisplay, nowMs, zone, staleAfterMs, tile,
+                                entry, settings, nowMs, zone, staleAfterMs, tile,
                                 identity = identities[id], onClick = { onAccountClick(id) },
                             )
                         }
@@ -143,7 +143,7 @@ internal fun LazyListScope.overviewDials(
 @Composable
 internal fun OverviewDialTile(
     entry: OverviewEntry,
-    mode: PercentDisplay,
+    settings: AppSettings,
     nowMs: Long,
     zone: ZoneId,
     staleAfterMs: Long,
@@ -162,6 +162,7 @@ internal fun OverviewDialTile(
         snapshot.status == SnapshotStatus.FAILED -> ReadingValidity.ERROR
         else -> entry.usage.validityOf(window, nowMs, staleAfterMs)
     }
+    val mode = settings.percentDisplay
     val presentation = window.presentation(validity, mode)
     val figure = percentFigureText(presentation.token)
     val identityLabel = when (identity) {
@@ -179,7 +180,8 @@ internal fun OverviewDialTile(
         validity == ReadingValidity.ERROR -> stringResource(SeverityPalette.labelRes(Severity.ERROR))
         else -> null
     }
-    val message = storedStatusMessage(snapshot, hasWindows = window != null)
+    val message = storedStatusMessage(entry.usage, nowMs, hasWindows = window != null)
+    val sync = if (compact) null else usageSyncStatus(entry.usage, nowMs, settings.syncIntervalMinutes, zone)
     // A window with no figure speaks its Unknown label below; "dash remaining" would claim a quantity.
     val spokenFigure = if (presentation.hasFigure) "$figure ${stringResource(percentSpokenClauseRes(mode))}" else null
     val spokenHeadline = label?.let {
@@ -201,6 +203,7 @@ internal fun OverviewDialTile(
         stringResource(R.string.overview_sign_in_expired).takeIf { expired },
         spokenSeverity,
         message,
+        sync,
         stringResource(R.string.usage_conflicting_availability).takeIf { window?.hasConflictingAvailability == true },
     ).joinToString(", ")
     val figureColor = if (expired || !presentation.hasFigure || validity != ReadingValidity.CURRENT) UsageColors.Faint
@@ -249,6 +252,8 @@ internal fun OverviewDialTile(
                     color = if (expired) UsageColors.NegativeText else UsageColors.Muted, textAlign = TextAlign.Center)
             }
             if (message != null) Text(message, style = MaterialTheme.typography.bodySmall,
+                color = UsageColors.Muted, textAlign = TextAlign.Center)
+            if (sync != null) Text(sync, style = MaterialTheme.typography.bodySmall,
                 color = UsageColors.Muted, textAlign = TextAlign.Center)
         }
     }

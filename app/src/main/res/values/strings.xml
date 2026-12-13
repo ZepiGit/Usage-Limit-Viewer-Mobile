@@ -141,8 +141,6 @@
     <string name="settings_diag_last_sync">Last successful sync</string>
     <string name="settings_diag_last_attempt">Last sync attempt</string>
     <string name="settings_diag_widgets_repainted">Widgets last repainted</string>
-    <string name="settings_diag_sync_interval">Sync interval</string>
-    <string name="settings_diag_interval_value">%1$d min</string>
     <string name="settings_diag_never">Never</string>
     <string name="settings_diag_just_now">just now</string>
     <string name="settings_diag_ago">%1$s ago</string>
@@ -329,7 +327,6 @@
     <string name="add_connected">Connected</string>
     <string name="add_now_monitored">%1$s is now being monitored.</string>
     <string name="add_signin_failed">Sign-in failed</string>
-    <string name="add_key_rejected">The key was not accepted. Check that it is the right kind of key.</string>
     <string name="add_try_again">Try again</string>
     <string name="add_use_api_key">Use an API key</string>
     <string name="add_use_browser">Use the browser</string>
@@ -577,7 +574,7 @@
 
     <!-- Usage alerts notification channel (core/sync/NotificationPublisher.kt). -->
     <string name="notification_channel_name">Usage alerts</string>
-    <string name="notification_channel_description">Low quota, exhausted limits and available reset credits</string>
+    <string name="notification_channel_description">Low quota, exhausted limits, available reset credits and low prepaid balances</string>
     <!-- English has always said "usage alerts" here; the title is only built for two or more. -->
     <plurals name="notification_title_count">
         <item quantity="one">%d usage alerts</item>

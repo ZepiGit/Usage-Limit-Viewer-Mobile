@@ -2,19 +2,16 @@ import Foundation
 
 // MARK: - Snapshot model
 
-/// Extra quota the provider has granted but the user has not yet claimed.
-/// One account, reduced to what the evaluator needs.
-///
-/// Deliberately not `AccountUsage`: the evaluator has no business knowing about credential
-/// references or provider ids, and keeping the input this narrow is what stops a notification
-/// ever interpolating something that should not appear on a lock screen. `label` is already
-/// the masked form.
+/// The provider ID selects the alert rule, not the wording. Only the already masked label
+/// goes in a notification, never the credential reference or another account field.
 public struct AccountSummary: Sendable, Equatable {
     public let accountId: String
     public let label: String
     public let snapshot: UsageSnapshot?
+    public let providerID: String
 
-    public init(accountId: String, label: String, snapshot: UsageSnapshot?) {
+    public init(accountId: String, label: String, snapshot: UsageSnapshot?, providerID: String = "") {
+        self.providerID = providerID
         self.accountId = accountId
         self.label = label
         self.snapshot = snapshot
@@ -24,7 +21,8 @@ public struct AccountSummary: Sendable, Equatable {
         self.init(
             accountId: usage.account.id,
             label: usage.account.label,
-            snapshot: usage.snapshot)
+            snapshot: usage.snapshot,
+            providerID: usage.account.provider.rawValue)
     }
 }
 
@@ -47,6 +45,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     /// under the same id: `UsageLimitsContainer.remove(id:)` drops the id from here, or the
     /// account added back would stay silent without the user having muted it.
     public var mutedAccountIDs: Set<String> = []
+    public var alertPolicy = AlertPolicy()
 
     public init() {}
 
@@ -75,6 +74,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
             try container.decodeIfPresent(Int.self, forKey: .resetCreditExpiryLeadMinutes) ?? 1440
         mutedAccountIDs =
             try container.decodeIfPresent(Set<String>.self, forKey: .mutedAccountIDs) ?? []
+        alertPolicy = (try? container.decode(AlertPolicy.self, forKey: .alertPolicy)) ?? AlertPolicy()
     }
 }
 
@@ -226,6 +226,9 @@ public enum NotificationEvaluator {
         /// only standing findings is silent and one with an edge sounds.
         public let isStanding: Bool
 
+        public var isCredit: Bool { accountId.hasPrefix("credit:") }
+        public var creditAccountID: String? { isCredit ? String(accountId.dropFirst("credit:".count)) : nil }
+
         public init(accountId: String, key: String, line: String, isStanding: Bool = false) {
             self.accountId = accountId
             self.key = key
@@ -247,11 +250,13 @@ public enum NotificationEvaluator {
         public let states: [AccountState]
         public let events: [Event]
         public let standing: [Event]
+        let quiet: Bool
 
         /// The sentences of `standing`, in order.
         public var standingFindings: [String] { standing.map(\.line) }
 
-        public init(states: [AccountState], events: [Event], standing: [Event]) {
+        public init(states: [AccountState], events: [Event], standing: [Event], quiet: Bool = false) {
+            self.quiet = quiet
             self.states = states
             self.events = events
             self.standing = standing
@@ -271,8 +276,11 @@ public enum NotificationEvaluator {
         states: [String: AccountState],
         now: Date,
         percentDisplay: PercentDisplay = .left,
-        texts: any NotificationTexts = EnglishNotificationTexts()
+        texts: any NotificationTexts = EnglishNotificationTexts(),
+        calendar: Calendar = .autoupdatingCurrent
     ) -> Outcome {
+        let quiet = settings.alertPolicy.isQuiet(at: now, calendar: calendar)
+        var suppressed = settings.mutedAccountIDs
         var carried = states
         var events: [Event] = []
         var findings: [Event] = []
@@ -284,7 +292,10 @@ public enum NotificationEvaluator {
             // Deliberately not a `continue` at the top of the loop: a muted account still has
             // its episodes and its last-processed instant advanced, so unmuting it resumes from
             // where it is now rather than replaying every edge it passed while silent.
-            let muted = settings.mutedAccountIDs.contains(id)
+            if quiet || !settings.alertPolicy.allows(provider: account.providerID, account: id) {
+                suppressed.insert(id)
+            }
+            let muted = suppressed.contains(id)
 
             guard let snapshot = account.snapshot else {
                 // No data at all, so no conclusions: the account is neither better nor worse.
@@ -464,12 +475,12 @@ public enum NotificationEvaluator {
             // happens NEXT rather than a threshold crossed while the user had asked not to
             // hear about it. Dropping the events left those keys unclaimed; the first sync
             // after unmuting then found them, with text, and announced a dip from days ago.
-            events: events.map { event in
-                settings.mutedAccountIDs.contains(event.accountId)
+            events: suppressed.isEmpty ? events : events.map { event in
+                suppressed.contains(event.accountId)
                     ? Event(accountId: event.accountId, key: event.key, line: "")
                     : event
             },
-            standing: findings)
+            standing: findings, quiet: quiet)
     }
 
     // MARK: Quota tiers

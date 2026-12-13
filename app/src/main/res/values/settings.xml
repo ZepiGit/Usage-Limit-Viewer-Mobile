@@ -1,0 +1,8 @@
+<resources>
+    <string name="settings_reminders">Reset and sign-in reminders</string>
+    <string name="settings_alert_rules">Quiet hours and alert rules</string>
+    <string name="settings_backup_restore">Backup and restore</string>
+    <string name="settings_expanded">Expanded</string>
+    <string name="settings_collapsed">Collapsed</string>
+    <string name="settings_diag_finished">Last sync finished</string>
+</resources>

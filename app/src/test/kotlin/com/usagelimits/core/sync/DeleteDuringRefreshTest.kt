@@ -5,7 +5,7 @@ import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.database.AccountDao
 import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.UsageRepository
-import com.usagelimits.core.database.UsageSnapshotDao
+import com.usagelimits.core.database.SnapshotDaoWithHistory
 import com.usagelimits.core.database.UsageSnapshotEntity
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
@@ -102,7 +102,7 @@ class DeleteDuringRefreshTest {
         override suspend fun nextSortOrder(): Int = 0
     }
 
-    private class EmptySnapshotDao : UsageSnapshotDao {
+    private class EmptySnapshotDao : SnapshotDaoWithHistory() {
         override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(emptyList())
         override suspend fun getAll(): List<UsageSnapshotEntity> = emptyList()
         override suspend fun getForAccount(accountId: String): UsageSnapshotEntity? = null

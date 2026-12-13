@@ -264,7 +264,10 @@ final class UsageLimitsContainerTests: XCTestCase {
         let (subject, credentials) = container([
             (200, #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"8.00"}]}"#),
         ])
-        try await subject.addCreditAccount(provider: .deepseek, key: "ds-secret")
+        let credit = try await subject.addCreditAccount(provider: .deepseek, key: "ds-secret")
+        var settings = await subject.settings()
+        settings.lockScreenCreditKey = credit.pinKey
+        try await subject.save(settings: settings)
         guard case .loaded(let previous) = GlanceSnapshotCodec.loadCredits(fromDirectory: directory) else {
             return XCTFail("expected the initial credit publication")
         }
@@ -279,9 +282,35 @@ final class UsageLimitsContainerTests: XCTestCase {
         let published = GlanceSnapshotCodec.read(fromDirectory: directory)
         XCTAssertEqual(published.accounts.map(\.id), ["a"])
         XCTAssertEqual(published.credits, previous.credits)
+        XCTAssertEqual(previous.lockScreenCreditID, credit.id)
+        XCTAssertNil(published.lockScreenCreditID)
+        XCTAssertTrue(published.lockScreenCreditUnavailable)
+        XCTAssertFalse(String(decoding: try GlanceSnapshotCodec.encode(published), as: UTF8.self).contains(credit.pinKey))
 
         try register.write(to: registerFile)
-        try await restarted.removeCreditAccount(id: previous.credits[0].id)
+        await restarted.publishCurrent([])
+        let recovered = GlanceSnapshotCodec.read(fromDirectory: directory)
+        XCTAssertEqual(recovered.lockScreenCreditID, credit.id)
+        XCTAssertFalse(recovered.lockScreenCreditUnavailable)
+        try await restarted.removeCreditAccount(id: credit.id)
+        XCTAssertEqual(GlanceSnapshotCodec.loadCredits(fromDirectory: directory), .empty)
+    }
+
+    func testUnreadableCreditRegisterKeepsThePinStateEvenWithoutCachedBalances() async throws {
+        let (subject, _) = container([])
+        try Data("not json".utf8).write(to: directory.appendingPathComponent(CreditRepository.fileName))
+        var settings = await subject.settings()
+        settings.lockScreenCreditKey = "private-id#instance"
+        try await subject.save(settings: settings)
+        guard case .loaded(let snapshot) = GlanceSnapshotCodec.loadCredits(fromDirectory: directory) else {
+            return XCTFail("the accessory must be able to distinguish an unavailable pin from no balances")
+        }
+        XCTAssertTrue(snapshot.credits.isEmpty)
+        XCTAssertTrue(snapshot.lockScreenCreditUnavailable)
+        XCTAssertNil(snapshot.lockScreenCreditID)
+
+        settings.lockScreenCreditKey = nil
+        try await subject.save(settings: settings)
         XCTAssertEqual(GlanceSnapshotCodec.loadCredits(fromDirectory: directory), .empty)
     }
 

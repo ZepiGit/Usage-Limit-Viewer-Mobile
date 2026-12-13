@@ -77,10 +77,10 @@ class LoopbackPageTextsTest {
     }
 
     @Test(timeout = 30_000)
-    fun `without texts the failure page names the authorization server's description`() {
-        val raw = reply("error=access_denied&error_description=User%20said%20no", texts = null)
+    fun `a failure shows only a known OAuth code even when a description was supplied`() {
+        val raw = reply("error=access_denied&error_description=secret", texts = null)
 
-        assertEquals(shippedHtml("Sign-in failed", "User said no"), body(raw))
+        assertEquals(shippedHtml("Sign-in failed", "access_denied"), body(raw))
     }
 
     @Test(timeout = 30_000)
@@ -107,14 +107,14 @@ class LoopbackPageTextsTest {
     }
 
     @Test(timeout = 30_000)
-    fun `injected texts title the failure page and the server's description stays as sent`() {
-        val page = body(reply("error=access_denied&error_description=Nutzer%20lehnte%20ab", german))
+    fun `injected texts title the failure page without exposing the server description`() {
+        val page = body(reply("error=invalid_scope&error_description=secret", german))
 
-        assertEquals(shippedHtml("Anmeldung fehlgeschlagen", "Nutzer lehnte ab"), page)
+        assertEquals(shippedHtml("Anmeldung fehlgeschlagen", "invalid_scope"), page)
     }
 
     @Test(timeout = 30_000)
-    fun `injected texts are HTML-escaped like the description is`() {
+    fun `injected texts are HTML-escaped`() {
         val hostile = object : LoopbackPageTexts by EnglishLoopbackPageTexts {
             override fun signedIn() = "<b>Tom & \"Jerry\"</b>"
         }
@@ -126,10 +126,9 @@ class LoopbackPageTextsTest {
     }
 
     @Test(timeout = 30_000)
-    fun `an attacker-chosen description is still escaped when texts are injected`() {
-        val page = body(reply("error=x&error_description=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E", german))
+    fun `neither an unknown code nor its description reaches the browser`() {
+        val page = body(reply("error=secret-code&error_description=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E", german))
 
-        assertFalse(page.contains("<img"))
-        assertTrue(page.contains("&lt;img src=x onerror=alert(1)&gt;"))
+        assertEquals(shippedHtml("Anmeldung fehlgeschlagen", "unknown_error"), page)
     }
 }

@@ -9,7 +9,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Local cache for account metadata, the latest usage snapshot per account, and widget config.
+ * Local cache for account metadata, current and historical usage, and widget config.
  *
  * By construction this database holds nothing sensitive: tokens live in the Keystore-backed
  * credential store instead, so a Room export or a debug inspection cannot leak credentials.
@@ -23,8 +23,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WidgetConfigEntity::class,
         CreditAccountEntity::class,
         CreditSnapshotEntity::class,
+        UsageSampleEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class UsageLimitsDatabase : RoomDatabase() {
@@ -254,6 +255,26 @@ abstract class UsageLimitsDatabase : RoomDatabase() {
             }
         }
 
+        /** Start empty: a legacy snapshot can contain windows retained from an older read. */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS usage_samples (
+                        accountId TEXT NOT NULL,
+                        fetchedAt INTEGER NOT NULL,
+                        windowId TEXT NOT NULL,
+                        resetAt INTEGER,
+                        usedPercent REAL NOT NULL,
+                        PRIMARY KEY(accountId, fetchedAt, windowId),
+                        FOREIGN KEY(accountId) REFERENCES accounts(localId)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun build(context: Context): UsageLimitsDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -270,6 +291,7 @@ abstract class UsageLimitsDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
+            MIGRATION_15_16,
             ).build()
     }
 }

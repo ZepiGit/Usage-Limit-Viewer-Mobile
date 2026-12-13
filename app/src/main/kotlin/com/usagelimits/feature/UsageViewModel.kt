@@ -16,6 +16,9 @@ import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.UsageScope
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.model.creditAccountId
+import com.usagelimits.core.model.creditPinId
+import com.usagelimits.core.notifications.AlertPolicy
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.AppTheme
 import com.usagelimits.core.settings.FigureFont
@@ -305,11 +308,14 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             withContext(NonCancellable) {
                 try {
-                    container.creditAccounts.remove(id)
+                    container.notificationPublisher.removeCredit(id, container.creditAccounts::remove)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     transientMessage.value = appContext.getString(R.string.message_credit_remove_failed)
+                    return@withContext
                 }
-                container.publication.presentationChanged()
+                releaseRemovedAccount(creditPinId(id))
             }
         }
     }
@@ -345,22 +351,21 @@ class UsageViewModel internal constructor(
                     transientMessage.value = appContext.getString(R.string.message_account_remove_failed)
                     return@withContext
                 }
-                // Its pin goes with it, so it no longer counts against the three a person may pin.
-                // release stores that change in turn with the other status icon changes and
-                // publishes the presentation event, which also repaints the widgets. A widget
-                // set to this account keeps its exact scope and shows nothing, rather than
-                // silently exposing other accounts through the automatic scope.
-                try {
-                    container.statusIconChanges.release(accountId)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    // The account is already gone. Cleanup can be retried without restoring it,
-                    // and the repaint must still remove its data from the home screen.
-                    transientMessage.value = appContext.getString(R.string.message_account_remove_cleanup_failed)
-                    container.publication.presentationChanged()
-                }
+                releaseRemovedAccount(accountId)
             }
+        }
+    }
+
+    /** Serialize preference cleanup with pin changes. Widget scopes stay fixed to the deleted ID. */
+    private suspend fun releaseRemovedAccount(id: String) {
+        try {
+            container.statusIconChanges.release(id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Repaint even if the pin and alert preferences could not be removed.
+            transientMessage.value = appContext.getString(R.string.message_account_remove_cleanup_failed)
+            container.publication.presentationChanged()
         }
     }
 
@@ -443,6 +448,14 @@ class UsageViewModel internal constructor(
         launchSettingsChange { container.statusIconChanges.setEnabled(enabled) }
     }
 
+    fun setShowCreditPinsOnLockScreen(enabled: Boolean) {
+        launchSettingsChange { container.statusIconChanges.setShowCreditPinsOnLockScreen(enabled) }
+    }
+
+    fun updateAlertPolicy(change: (AlertPolicy) -> AlertPolicy) {
+        launchSettingsChange { container.settingsStore.updateAlertPolicy(change) }
+    }
+
     /**
      * Pins or unpins one account, applied in turn to the pins stored then. A pin the rules no
      * longer allow when its turn comes (three pinned, or the account gone) is refused.
@@ -456,7 +469,10 @@ class UsageViewModel internal constructor(
                 // A refusal of the person's latest wish for this account is told, not dropped:
                 // the account went away or the limit was reached while the pin waited its turn.
                 if (!applied && pinRequests.value[accountId] == request) {
-                    transientMessage.value = if (container.repository.account(accountId) == null) {
+                    val creditId = creditAccountId(accountId)
+                    val gone = if (creditId == null) container.repository.account(accountId) == null
+                        else container.creditRepository.account(creditId) == null
+                    transientMessage.value = if (gone) {
                         appContext.getString(R.string.message_pin_refused_gone)
                     } else {
                         appContext.getString(R.string.message_pin_refused_full, MAX_PINNED_ACCOUNTS)

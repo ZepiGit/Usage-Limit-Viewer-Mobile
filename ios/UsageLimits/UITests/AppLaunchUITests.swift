@@ -35,7 +35,7 @@ final class AppLaunchUITests: XCTestCase {
     ) -> Bool {
         if !requireFullyVisible && element.exists && (!requireHittable || element.isHittable) { return true }
         if let deadline, ProcessInfo.processInfo.systemUptime >= deadline { return false }
-        let identifiers = ["provider-icons-list", "provider-picker-scroll", "settings-form", "overview-scroll"]
+        let identifiers = ["provider-icons-list", "provider-picker-scroll", "settings-detail-form", "settings-form", "overview-scroll"]
         let container = identifiers.lazy.map { app.descendants(matching: .any)[$0].firstMatch }
             .first { $0.exists && $0.isHittable } ?? app
         func visibleFrame() -> CGRect {
@@ -76,7 +76,7 @@ final class AppLaunchUITests: XCTestCase {
         } else {
             // An absent target in a lazy Form has no frame. Near the top, keep looking down.
             firstUp = container.identifier == "settings-form"
-                && !container.staticTexts["iOS decides when to refresh and may refresh less often."].exists
+                && !container.buttons["settings-theme-pureBlack"].exists
         }
         // Stay in the visible gutter so a slow drag doesn't activate a card.
         let firstButton = container.buttons.firstMatch
@@ -373,6 +373,13 @@ final class AppLaunchUITests: XCTestCase {
         }
     }
 
+    private func openSettingsPage(_ identifier: String, title: String, in app: XCUIApplication) {
+        let link = app.buttons[identifier]
+        XCTAssertTrue(scrollTo(link, in: app, towardStart: false, requireFullyVisible: true))
+        link.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+    }
+
     func testColdSettingsLoadRejectsEditsBeforeReadAndApplyAndPreservesPreferences() {
         var app = launch(["-fixture-settings", "-fixture-settings-reset", "-fixture-settings-gates",
                           "-settings-native-control-trace"])
@@ -427,6 +434,7 @@ final class AppLaunchUITests: XCTestCase {
             XCTAssertNotNil(second, trace)
             if let first, let second { XCTAssertLessThan(first.lowerBound, second.lowerBound, trace) }
         }
+        openSettingsPage("settings-notifications", title: "Notifications", in: app)
         setSwitch("Limit exhausted", to: false, in: app, initially: true)
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.settingsTrace(in: app).contains("settings save persisted")
@@ -439,9 +447,12 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertTrue(scrollTo(app.buttons["settings-theme-pureBlack"], in: app, towardStart: true))
         XCTAssertEqual(app.buttons["settings-theme-pureBlack"].value as? String, "Selected")
         XCTAssertEqual(app.buttons["settings-theme-warmDark"].value as? String, "Not selected")
+        openSettingsPage("settings-notifications", title: "Notifications", in: app)
         let restored = app.switches["Limit exhausted"]
         XCTAssertTrue(scrollTo(restored, in: app, towardStart: false))
         XCTAssertEqual(restored.value as? String, "0")
+        app.navigationBars["Notifications"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         let layout = app.segmentedControls["settings-overview-layout"]
         XCTAssertTrue(scrollTo(layout, in: app, towardStart: false))
         XCTAssertTrue(layout.buttons["Dials"].isSelected)
@@ -1265,6 +1276,47 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertTrue(scrollTo(add, in: app))
         add.tap()
         XCTAssertTrue(app.navigationBars["Add credit balance"].waitForExistence(timeout: 10))
+    }
+
+    func testNotificationsOpensProviderRulesAndReturnsToSettings() {
+        let app = launch()
+        defer { app.terminate() }
+        tabButton("Settings", in: app).tap()
+        openSettingsPage("settings-notifications", title: "Notifications", in: app)
+        for identifier in ["settings-low-prepaid-balance", "settings-quiet-hours"] {
+            let toggle = app.switches[identifier]
+            XCTAssertTrue(scrollTo(toggle, in: app, towardStart: false, requireFullyVisible: true))
+            XCTAssertTrue(toggle.isEnabled)
+        }
+        openSettingsPage("settings-provider-rules", title: "Provider rules", in: app)
+        XCTAssertTrue(app.staticTexts["Usage providers"].waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollTo(app.staticTexts["Credit providers"], in: app, towardStart: false))
+        app.navigationBars["Provider rules"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 10))
+        app.navigationBars["Notifications"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+    }
+
+    func testSettingsPagesKeepRefreshPinsAndPrivacyReachable() {
+        let app = launch()
+        defer { app.terminate() }
+        tabButton("Settings", in: app).tap()
+        openSettingsPage("settings-refresh", title: "Refresh", in: app)
+        let note = app.staticTexts["iOS decides when to refresh and may refresh less often."]
+        XCTAssertTrue(scrollTo(note, in: app))
+        app.navigationBars["Refresh"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+
+        openSettingsPage("settings-backup", title: "Backup & privacy", in: app)
+        let privacy = app.staticTexts["Tokens are stored in the keychain and excluded from backups and device transfer. Moving to a new phone means signing in again."]
+        XCTAssertTrue(scrollTo(privacy, in: app, towardStart: false))
+        app.navigationBars["Backup & privacy"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+
+        openSettingsPage("settings-lock-screen", title: "Lock Screen", in: app)
+        XCTAssertTrue(scrollTo(app.switches["Show pinned accounts"], in: app))
+        let creditPicker = app.descendants(matching: .any)["settings-lock-screen-credit"].firstMatch
+        XCTAssertTrue(scrollTo(creditPicker, in: app, towardStart: false))
     }
 
     func testTheSettingsScreenOffersTheDisplaySwitches() {

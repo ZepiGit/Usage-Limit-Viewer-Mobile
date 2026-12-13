@@ -47,9 +47,11 @@ struct UsageLimitsApp: App {
     @State private var router = OverviewRouter()
     @State private var detail: DetailRoute?
 
-    private struct DetailRoute: Identifiable {
-        let id: String
-        let unavailable: Bool
+    private enum DetailRoute: Identifiable, Hashable {
+        case account(String, unavailable: Bool)
+        case credits
+
+        var id: Self { self }
     }
 
     var body: some Scene {
@@ -75,13 +77,7 @@ struct UsageLimitsApp: App {
         RootView(tab: $tab, claudeAnimationVisible: detail == nil, openAccount: openAccount)
             .fullScreenCover(item: $detail) { route in
                 NavigationStack {
-                    AccountDetailScreen(
-                        accountID: route.id, unavailable: route.unavailable,
-                        // Only the detail that asked closes. A removal can finish after the
-                        // user has gone on to another account, and must not close that one.
-                        onDisconnected: { if detail?.id == route.id { detail = nil } })
-                        .navigationTitle("Account details")
-                        .navigationBarTitleDisplayMode(.inline)
+                    detailScreen(route)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Close") { detail = nil }
@@ -128,7 +124,16 @@ struct UsageLimitsApp: App {
             }
             .task {
                 guard !store.isMarketingDemo else { return }
-                NotificationRouter.shared.onAccountTapped = openAccount
+                NotificationRouter.shared.onTap = { destination in
+                    switch destination {
+                    case .account(let id): openAccount(id)
+                    case .credits:
+                        // A newer credit tap supersedes a usage tap still waiting on the register.
+                        router = OverviewRouter()
+                        tab = .overview
+                        detail = .credits
+                    }
+                }
             }
             .appAppearance(store.settings)
             // The opening owns cache load, atomic claim and then the automatic refresh.
@@ -147,6 +152,22 @@ struct UsageLimitsApp: App {
                     _ = await NotificationScheduler.requestAuthorization()
                 }
             }
+    }
+
+    @ViewBuilder
+    private func detailScreen(_ route: DetailRoute) -> some View {
+        switch route {
+        case .credits:
+            // The register remains useful even if the balance was removed after the alert.
+            CreditsScreen()
+        case .account(let id, let unavailable):
+            AccountDetailScreen(
+                accountID: id, unavailable: unavailable,
+                // A removal can finish after the user has gone on to another account.
+                onDisconnected: { if detail == route { detail = nil } })
+                .navigationTitle("Account details")
+                .navigationBarTitleDisplayMode(.inline)
+        }
     }
 
     private func sceneChanged(_ phase: ScenePhase) {
@@ -176,12 +197,12 @@ struct UsageLimitsApp: App {
             detail = nil
             Task { await store.refresh() }
         case .account(let id):
-            detail = DetailRoute(id: id, unavailable: false)
+            detail = .account(id, unavailable: false)
         case .unavailable(let id):
             // An empty list from a register that could not be read does not say the account is
             // gone. The detail then follows the store instead of being pinned to "unavailable":
             // the storage wording now, and the account itself once a later read finds it.
-            detail = DetailRoute(id: id, unavailable: !store.registerUnreadable)
+            detail = .account(id, unavailable: !store.registerUnreadable)
         }
     }
 }

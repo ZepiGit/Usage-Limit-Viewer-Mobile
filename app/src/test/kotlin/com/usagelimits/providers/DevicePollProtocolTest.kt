@@ -1,6 +1,7 @@
 package com.usagelimits.providers
 
 import com.usagelimits.core.network.HttpClient
+import com.usagelimits.core.network.LoginCancellationReason
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.providers.codex.CodexProvider
 import com.usagelimits.providers.kimi.KimiProvider
@@ -60,7 +61,9 @@ class DevicePollProtocolTest {
                             result.exceptionOrNull() is ProviderException.Unexpected,
                         )
                     } else {
-                        assertTrue(result.exceptionOrNull() is ProviderException.LoginCancelled)
+                        val expected = if (error == "expired_token") LoginCancellationReason.CODE_EXPIRED
+                            else LoginCancellationReason.DENIED
+                        assertEquals(expected, (result.exceptionOrNull() as? ProviderException.LoginCancelled)?.reason)
                     }
                     assertEquals(1, requests)
                 }
@@ -195,7 +198,8 @@ class DevicePollProtocolTest {
 
             val result = runCatching { provider.completeLogin(challenge) }
 
-            assertTrue("$label: ${result.exceptionOrNull()}", result.exceptionOrNull() is ProviderException.LoginCancelled)
+            assertEquals(label, LoginCancellationReason.CODE_EXPIRED,
+                (result.exceptionOrNull() as? ProviderException.LoginCancelled)?.reason)
             assertEquals(label, 58_000L, testScheduler.currentTime - start)
             assertEquals(label, polls, script.requests)
         }

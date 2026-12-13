@@ -249,28 +249,35 @@ final class DeviceLoginTests: XCTestCase {
         XCTAssertEqual(afterKey.count, 1, "no request for a key")
     }
 
-    func testDevicePollingStopsOnHTTP400DenialAndExpiry() async throws {
-        for provider in [ProviderID.kimi, .xai] {
-            for error in ["access_denied", "expired_token"] {
-                let (http, transport) = client([
-                    (400, "{\"error\":\"\(error)\"}"),
-                    (200, #"{"access_token":"synthetic-after-denial"}"#),
-                ])
-                let challenge = DeviceLoginChallenge(
-                    userCode: "SYNTHETIC", verificationURI: "https://example.invalid",
-                    expiresAt: now.addingTimeInterval(60), pollInterval: 0,
-                    continuation: ["device_code": "synthetic-device", "token_endpoint": "https://auth.x.ai/token"])
-                let login: any DeviceLoginProvider = provider == .kimi
-                    ? KimiDeviceLogin(httpClient: http, now: { [now] in now })
-                    : XaiDeviceLogin(httpClient: http, now: { [now] in now })
-                do {
-                    _ = try await login.complete(challenge)
-                    XCTFail("\(provider) accepted a token after \(error)")
-                } catch let failure as DeviceLoginError {
-                    XCTAssertEqual(failure, error == "expired_token" ? .expired : .declined("the sign-in was declined"))
+    func testTerminalDevicePollsStopAndOfferOnlyApplicableGuidance() async throws {
+        let cases: [(code: String, guidance: SignInGuidance?)] = [
+            ("access_denied", .approvalDenied), ("expired_token", .deviceExpired),
+            ("invalid_scope", .scope), ("insufficient_scope", .scope),
+            ("invalid_client", nil), ("access_denied secret", nil),
+        ]
+        for provider in [ProviderID.kimi, .xai, .meta] {
+            let fields = provider == .meta ? ["error", "error_code", "errorCode"] : ["error"]
+            for field in fields {
+                for (code, expected) in cases {
+                    let label = "\(provider) \(field): \(code)"
+                    let (http, transport) = client([
+                        (400, #"{"\#(field)":"\#(code)","error_description":"secret"}"#),
+                        (200, #"{"access_token":"synthetic-after-denial"}"#),
+                    ])
+                    let login = pollingLogin(provider, http, clock: MovableClock(now), waits: PollWaits())
+                    do {
+                        _ = try await login.complete(pollingChallenge(expiresIn: 60))
+                        XCTFail("Accepted a token after \(label)")
+                    } catch let failure as DeviceLoginError {
+                        if expected == nil { XCTAssertEqual(failure, .grantFailed, label) }
+                        XCTAssertEqual(SignInGuidance.login(provider, error: failure, pastedKey: false), expected, label)
+                        let message = try XCTUnwrap(failure.errorDescription)
+                        XCTAssertFalse(message.contains("secret"), label)
+                        XCTAssertEqual(SignInGuidance.stored(provider, message: message), expected, label)
+                    }
+                    let sent = await transport.requests
+                    XCTAssertEqual(sent.count, 1, "No poll after \(label)")
                 }
-                let sent = await transport.requests
-                XCTAssertEqual(sent.count, 1, "no poll after a terminal answer")
             }
         }
     }

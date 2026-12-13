@@ -1,0 +1,7 @@
+<resources>
+    <string name="androidpins_settings_credit_balance">Credit balance</string>
+    <string name="androidpins_lock_screen_title">Show pinned balances on the lock screen</string>
+    <string name="androidpins_lock_screen_subtitle">Anyone who can see your lock screen may see pinned amounts and account names if Android allows sensitive notification content.</string>
+    <string name="androidpins_balance_status">%1$s · %2$s</string>
+    <string name="androidpins_last_known">Last known: %1$s</string>
+</resources>

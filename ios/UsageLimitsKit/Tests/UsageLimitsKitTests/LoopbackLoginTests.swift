@@ -189,6 +189,43 @@ final class LoopbackLoginTests: XCTestCase {
         XCTAssertEqual(projectRequest.httpMethod, "POST")
     }
 
+    func testProjectlessAnswerSurvivesAFailedHostInEitherOrder() async {
+        let empty = (status: 200, body: "{}")
+        for status in [503, 401] {
+            let failure = (status: status, body: "{}")
+            for hosts in [[empty, failure], [failure, empty]] {
+                let (subject, _) = login(.antigravity, replies: [(200, #"{"id":"synthetic"}"#)] + hosts)
+                do {
+                    _ = try await subject.profile(OAuthCredentials(accessToken: "synthetic-access"))
+                    XCTFail("Expected a missing project for \(hosts)")
+                } catch {
+                    XCTAssertEqual(SignInGuidance.login(.antigravity, error: error, pastedKey: false),
+                                   .project, String(describing: hosts))
+                }
+            }
+        }
+    }
+
+    func testLaterProjectWinsOverAnEmptyHost() async throws {
+        let (subject, _) = login(.antigravity, replies: [
+            (200, #"{"id":"synthetic"}"#), (200, "{}"), (200, #"{"projectId":"synthetic-project"}"#),
+        ])
+        let profile = try await subject.profile(OAuthCredentials(accessToken: "synthetic-access"))
+        XCTAssertEqual(profile.attributes["project_id"], "synthetic-project")
+    }
+
+    func testInvalidAndRejectedResponsesDoNotSuggestProvisioningAProject() async {
+        let (subject, _) = login(.antigravity, replies: [
+            (200, #"{"id":"synthetic"}"#), (200, "[]"), (401, "{}"),
+        ])
+        do {
+            _ = try await subject.profile(OAuthCredentials(accessToken: "synthetic-access"))
+            XCTFail("Expected the last host's rejection")
+        } catch {
+            XCTAssertEqual(SignInGuidance.login(.antigravity, error: error, pastedKey: false), .session)
+        }
+    }
+
     func testCodexExchangesOnTheLoopbackRedirectItWasIssuedAgainst() async throws {
         // The token endpoint checks that the exchange names the redirect the code was issued
         // for. The browser flow's is the loopback one; the device flow's — which the fallback

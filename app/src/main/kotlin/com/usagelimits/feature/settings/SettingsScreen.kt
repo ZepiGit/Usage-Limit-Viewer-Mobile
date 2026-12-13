@@ -1,9 +1,9 @@
 package com.usagelimits.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,42 +14,55 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.annotation.StringRes
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.usagelimits.R
 import com.usagelimits.core.database.inOverviewOrder
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.claudeCodeMoodAt
-import com.usagelimits.core.settings.AppSettings
-import com.usagelimits.core.settings.OverviewCreditLayout
+import com.usagelimits.core.notifications.AlertPolicy
 import com.usagelimits.core.settings.AppTheme
 import com.usagelimits.core.settings.FigureFont
-import com.usagelimits.core.settings.TextFont
+import com.usagelimits.core.settings.OverviewCreditLayout
 import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.core.settings.OverviewShowFirst
+import com.usagelimits.core.settings.TextFont
 import com.usagelimits.core.sync.BackgroundRestrictions
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.feature.UsageUiState
+import com.usagelimits.ui.AppIcons
 import com.usagelimits.ui.components.Dot
 import com.usagelimits.ui.components.OutlineButton
 import com.usagelimits.ui.components.RuleDivider
 import com.usagelimits.ui.components.ScreenTitle
+import com.usagelimits.ui.components.SectionHeader
 import com.usagelimits.ui.components.Segment
 import com.usagelimits.ui.components.SegmentedRow
-import com.usagelimits.ui.components.SectionHeader
 import com.usagelimits.ui.components.TextAction
 import com.usagelimits.ui.components.ToggleRow
 import com.usagelimits.ui.components.UsageCard
@@ -89,7 +102,16 @@ fun SettingsScreen(
     onAnimateClaudeCodeIconChange: (Boolean) -> Unit = {},
     /** The instant Overview orders by; the Claude provider row follows Overview's first Claude account. */
     nowMs: Long = System.currentTimeMillis(),
+    onAlertPolicyChange: ((AlertPolicy) -> AlertPolicy) -> Unit = {},
+    onShowCreditPinsOnLockScreenChange: (Boolean) -> Unit = {},
 ) {
+    var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
+    var overviewExpanded by rememberSaveable { mutableStateOf(true) }
+    var thresholdsExpanded by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
+    var remindersExpanded by rememberSaveable { mutableStateOf(false) }
+    var policyExpanded by rememberSaveable { mutableStateOf(false) }
+    var backupExpanded by rememberSaveable { mutableStateOf(false) }
     val settings = state.settings
     val uriHandler = LocalUriHandler.current
     // One permission flow for the screen: the notification card and the status icon section ask,
@@ -106,20 +128,74 @@ fun SettingsScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { ScreenTitle(stringResource(R.string.settings_title)) }
+        item { ScreenTitle(stringResource(R.string.settings_title), Modifier.semantics(mergeDescendants = true) { heading() }) }
 
-        item { SectionHeader(stringResource(R.string.settings_section_appearance)) }
-        item { AppearanceSettings(settings, onTextFontChange, onFigureFontChange, onAppThemeChange) }
-
-        item {
-            // The first Claude account in unfiltered Overview order speaks for Claude's row; none is Idle.
-            val claude = state.accounts.inOverviewOrder(nowMs).firstOrNull { it.account.provider == ProviderId.CLAUDE }
-            ProviderIconSettings(settings.providerIcons, claude?.snapshot.claudeCodeMoodAt(nowMs),
-                settings.animateClaudeCodeIcon, onAnimateClaudeCodeIconChange,
-                claudeAccountId = claude?.account?.localId, onChoose = onProviderIconChange)
+        item(key = "appearance-heading") {
+            SettingsDisclosure(R.string.settings_section_appearance, appearanceExpanded) { appearanceExpanded = !appearanceExpanded }
         }
-        item { AppIconSettings() }
-        item { SectionHeader(stringResource(R.string.settings_section_sync)) }
+        if (appearanceExpanded) {
+            item(key = "appearance") { AppearanceSettings(settings, onTextFontChange, onFigureFontChange, onAppThemeChange) }
+            item(key = "provider-icons") {
+                // The first Claude account in unfiltered Overview order speaks for Claude's row; none is Idle.
+                val claude = state.accounts.inOverviewOrder(nowMs).firstOrNull { it.account.provider == ProviderId.CLAUDE }
+                ProviderIconSettings(settings.providerIcons, claude?.snapshot.claudeCodeMoodAt(nowMs),
+                    settings.animateClaudeCodeIcon, onAnimateClaudeCodeIconChange,
+                    claudeAccountId = claude?.account?.localId, onChoose = onProviderIconChange)
+            }
+            item(key = "app-icon") { AppIconSettings() }
+        }
+
+        item(key = "display-heading") { SettingsHeading(R.string.settings_section_display) }
+        item { DisplaySettings(settings.percentDisplay, onPercentDisplayChange) }
+        item(key = "overview-heading") {
+            SettingsDisclosure(R.string.settings_section_overview, overviewExpanded) { overviewExpanded = !overviewExpanded }
+        }
+        if (overviewExpanded) {
+            item(key = "overview") {
+                OverviewSettings(settings, onOverviewLayoutChange, onShowTier, onOverviewCreditLayoutChange,
+                    onOverviewShowFirstChange, onOverviewShowCreditsChange, onManageCredits)
+            }
+        }
+
+        item(key = "thresholds-heading") {
+            SettingsDisclosure(R.string.settings_section_thresholds, thresholdsExpanded) { thresholdsExpanded = !thresholdsExpanded }
+        }
+        if (thresholdsExpanded) {
+            item {
+                UsageCard {
+                    Text(
+                        text = stringResource(R.string.settings_thresholds_note),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = UsageColors.Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    val healthyAbove = Severity.HEALTHY_ABOVE.toInt().toString()
+                    val mediumAbove = Severity.MEDIUM_ABOVE.toInt().toString()
+                    ThresholdRow(
+                        stringResource(SeverityPalette.labelRes(Severity.HEALTHY)),
+                        stringResource(R.string.settings_threshold_above, percentFigureText(healthyAbove)),
+                        UsageColors.Positive,
+                    )
+                    ThresholdRow(
+                        stringResource(SeverityPalette.labelRes(Severity.MEDIUM)),
+                        stringResource(R.string.settings_threshold_range, mediumAbove, percentFigureText(healthyAbove)),
+                        UsageColors.Warning,
+                    )
+                    ThresholdRow(
+                        stringResource(SeverityPalette.labelRes(Severity.LOW)),
+                        stringResource(R.string.settings_threshold_range, "1", percentFigureText(mediumAbove)),
+                        UsageColors.Warning,
+                    )
+                    ThresholdRow(
+                        stringResource(SeverityPalette.labelRes(Severity.EXHAUSTED)),
+                        percentFigureText("0"),
+                        UsageColors.Negative,
+                    )
+                }
+            }
+        }
+
+        item { SettingsHeading(R.string.settings_section_sync) }
         item {
             UsageCard {
                 Text(
@@ -146,16 +222,30 @@ fun SettingsScreen(
                 )
             }
         }
-
-        item(key = "display-heading") { SectionHeader(stringResource(R.string.settings_section_display)) }
-        item { DisplaySettings(settings.percentDisplay, onPercentDisplayChange) }
-        item(key = "overview-heading") { SectionHeader(stringResource(R.string.settings_section_overview)) }
-        item {
-            OverviewSettings(settings, onOverviewLayoutChange, onShowTier, onOverviewCreditLayoutChange,
-                onOverviewShowFirstChange, onOverviewShowCreditsChange, onManageCredits)
+        item(key = "diagnostics-heading") {
+            SettingsDisclosure(R.string.settings_section_diagnostics, diagnosticsExpanded) { diagnosticsExpanded = !diagnosticsExpanded }
+        }
+        if (diagnosticsExpanded) {
+            item(key = "sync-status") { SyncStatusSettings(state, nowMs) }
+            item(key = "sync-diagnostics") {
+                UsageCard {
+                    InfoRow(stringResource(R.string.settings_diag_accounts), state.accountCount.toString())
+                    InfoRow(stringResource(R.string.settings_diag_last_sync), diagnosticAge(state.lastUpdated, nowMs))
+                    InfoRow(stringResource(R.string.settings_diag_last_attempt), diagnosticAge(state.diagnostics.lastSyncAttemptAt, nowMs))
+                    InfoRow(stringResource(R.string.settings_diag_finished), diagnosticAge(state.diagnostics.lastSyncFinishedAt, nowMs))
+                    InfoRow(stringResource(R.string.settings_diag_widgets_repainted), diagnosticAge(state.diagnostics.lastWidgetRefreshAt, nowMs))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_diag_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = UsageColors.Muted,
+                    )
+                }
+            }
+            item(key = "background-refresh") { BackgroundRefreshCard() }
         }
 
-        item { SectionHeader(stringResource(R.string.settings_section_notifications)) }
+        item { SettingsHeading(R.string.settings_section_notifications) }
         item { NotificationPermissionSettings(permission) }
         item {
             // The thresholds stay on remaining (the same two crossings); only their wording
@@ -192,110 +282,100 @@ fun SettingsScreen(
                     checked = settings.notifyOnExhausted,
                     onChange = onNotifyExhausted,
                 )
-                RuleDivider()
-                ToggleRow(
-                    title = stringResource(R.string.settings_notify_reset_credit_title),
-                    subtitle = stringResource(R.string.settings_notify_reset_credit_subtitle),
-                    checked = settings.notifyOnResetCreditAvailable,
-                    onChange = onNotifyResetCredit,
-                )
-                RuleDivider()
-                ToggleRow(
-                    title = stringResource(R.string.settings_notify_reset_approaching_title),
-                    subtitle = pluralStringResource(
-                        R.plurals.settings_notify_reset_approaching_subtitle,
-                        settings.resetApproachingMinutes,
-                        settings.resetApproachingMinutes,
-                    ),
-                    checked = settings.notifyOnResetApproaching,
-                    onChange = onNotifyResetApproaching,
-                )
-                RuleDivider()
-                ToggleRow(
-                    title = stringResource(R.string.settings_notify_credit_expiring_title),
-                    subtitle = stringResource(R.string.settings_notify_credit_expiring_subtitle),
-                    checked = settings.notifyOnResetCreditExpiring,
-                    onChange = onNotifyCreditExpiring,
-                )
-                RuleDivider()
-                ToggleRow(
-                    title = stringResource(R.string.settings_notify_auth_expired_title),
-                    subtitle = stringResource(R.string.settings_notify_auth_expired_subtitle),
-                    checked = settings.notifyOnAuthExpired,
-                    onChange = onNotifyAuthExpired,
-                )
             }
         }
+        item(key = "reminders-heading") {
+            SettingsDisclosure(R.string.settings_reminders, remindersExpanded) { remindersExpanded = !remindersExpanded }
+        }
+        if (remindersExpanded) {
+            item(key = "reminders") {
+                UsageCard {
+                    ToggleRow(
+                        title = stringResource(R.string.settings_notify_reset_credit_title),
+                        subtitle = stringResource(R.string.settings_notify_reset_credit_subtitle),
+                        checked = settings.notifyOnResetCreditAvailable,
+                        onChange = onNotifyResetCredit,
+                    )
+                    RuleDivider()
+                    ToggleRow(
+                        title = stringResource(R.string.settings_notify_reset_approaching_title),
+                        subtitle = pluralStringResource(
+                            R.plurals.settings_notify_reset_approaching_subtitle,
+                            settings.resetApproachingMinutes,
+                            settings.resetApproachingMinutes,
+                        ),
+                        checked = settings.notifyOnResetApproaching,
+                        onChange = onNotifyResetApproaching,
+                    )
+                    RuleDivider()
+                    ToggleRow(
+                        title = stringResource(R.string.settings_notify_credit_expiring_title),
+                        subtitle = stringResource(R.string.settings_notify_credit_expiring_subtitle),
+                        checked = settings.notifyOnResetCreditExpiring,
+                        onChange = onNotifyCreditExpiring,
+                    )
+                    RuleDivider()
+                    ToggleRow(
+                        title = stringResource(R.string.settings_notify_auth_expired_title),
+                        subtitle = stringResource(R.string.settings_notify_auth_expired_subtitle),
+                        checked = settings.notifyOnAuthExpired,
+                        onChange = onNotifyAuthExpired,
+                    )
+                }
+            }
+        }
+        item(key = "policy-heading") {
+            SettingsDisclosure(R.string.settings_alert_rules, policyExpanded) { policyExpanded = !policyExpanded }
+        }
+        if (policyExpanded) {
+            item(key = "alert-policy") { AlertPolicySettings(state, onAlertPolicyChange) }
+        }
 
-        item { SectionHeader(stringResource(R.string.settings_section_status_icons)) }
+        item { SettingsHeading(R.string.settings_section_status_icons) }
         item {
             StatusIconSettings(
                 enabled = settings.statusIconsEnabled,
                 pinnedAccountIds = settings.pinnedAccountIds,
                 pendingPins = state.pendingPins,
                 accounts = state.accounts,
+                credits = state.credits,
+                showCreditPinsOnLockScreen = settings.showCreditPinsOnLockScreen,
+                onShowCreditPinsOnLockScreenChange = onShowCreditPinsOnLockScreenChange,
                 permission = permission,
                 onEnabledChange = onStatusIconsChange,
                 onPinnedChange = onPinnedChange,
             )
         }
 
-        item { SectionHeader(stringResource(R.string.settings_section_thresholds)) }
-        item {
-            UsageCard {
-                Text(
-                    text = stringResource(R.string.settings_thresholds_note),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = UsageColors.Muted,
-                )
-                Spacer(Modifier.height(10.dp))
-                val healthyAbove = Severity.HEALTHY_ABOVE.toInt().toString()
-                val mediumAbove = Severity.MEDIUM_ABOVE.toInt().toString()
-                ThresholdRow(
-                    stringResource(SeverityPalette.labelRes(Severity.HEALTHY)),
-                    stringResource(R.string.settings_threshold_above, percentFigureText(healthyAbove)),
-                    UsageColors.Positive,
-                )
-                ThresholdRow(
-                    stringResource(SeverityPalette.labelRes(Severity.MEDIUM)),
-                    stringResource(R.string.settings_threshold_range, mediumAbove, percentFigureText(healthyAbove)),
-                    UsageColors.Warning,
-                )
-                ThresholdRow(
-                    stringResource(SeverityPalette.labelRes(Severity.LOW)),
-                    stringResource(R.string.settings_threshold_range, "1", percentFigureText(mediumAbove)),
-                    UsageColors.Warning,
-                )
-                ThresholdRow(
-                    stringResource(SeverityPalette.labelRes(Severity.EXHAUSTED)),
-                    percentFigureText("0"),
-                    UsageColors.Negative,
-                )
-            }
+        item(key = "backup-heading") {
+            SettingsDisclosure(R.string.settings_backup_restore, backupExpanded) { backupExpanded = !backupExpanded }
         }
-
-        item { SectionHeader(stringResource(R.string.settings_section_diagnostics)) }
-        item {
-            val now = System.currentTimeMillis()
-            UsageCard {
-                InfoRow(stringResource(R.string.settings_diag_accounts), state.accountCount.toString())
-                InfoRow(stringResource(R.string.settings_diag_last_sync), diagnosticAge(state.lastUpdated, now))
-                InfoRow(stringResource(R.string.settings_diag_last_attempt), diagnosticAge(state.diagnostics.lastSyncAttemptAt, now))
-                InfoRow(stringResource(R.string.settings_diag_widgets_repainted), diagnosticAge(state.diagnostics.lastWidgetRefreshAt, now))
-                InfoRow(
-                    stringResource(R.string.settings_diag_sync_interval),
-                    stringResource(R.string.settings_diag_interval_value, settings.syncIntervalMinutes),
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.settings_diag_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UsageColors.Faint,
-                )
-            }
+        if (backupExpanded) {
+            item(key = "backup") { BackupSettings(state) }
         }
-        item { BackgroundRefreshCard() }
         item { TextAction("GitHub · ZepiGit", { uriHandler.openUri("https://github.com/ZepiGit") }, color = UsageColors.Muted) }
+    }
+}
+
+@Composable
+private fun SettingsHeading(@StringRes title: Int) {
+    SectionHeader(stringResource(title), Modifier.semantics { heading() })
+}
+
+@Composable
+internal fun SettingsDisclosure(@StringRes title: Int, expanded: Boolean, onClick: () -> Unit) {
+    val state = stringResource(if (expanded) R.string.settings_expanded else R.string.settings_collapsed)
+    UsageCard(
+        modifier = Modifier.semantics {
+            heading()
+            stateDescription = state
+        },
+        onClick = onClick,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
+            Icon(AppIcons.ChevronRight, null, Modifier.size(20.dp).rotate(if (expanded) -90f else 90f), tint = UsageColors.Muted)
+        }
     }
 }
 
@@ -325,7 +405,17 @@ private fun diagnosticAge(at: Long?, nowMs: Long): String {
 @Composable
 private fun BackgroundRefreshCard() {
     val context = LocalContext.current
-    val restrictions = remember { BackgroundRestrictions.read(context) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var restrictions by remember(context) { mutableStateOf(BackgroundRestrictions.read(context)) }
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                restrictions = BackgroundRestrictions.read(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     UsageCard {
         Text(
             text = stringResource(R.string.settings_background_title),
@@ -400,7 +490,8 @@ private fun ThresholdRow(label: String, range: String, color: androidx.compose.u
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -410,8 +501,7 @@ private fun ThresholdRow(label: String, range: String, color: androidx.compose.u
                 .background(color),
         )
         Spacer(Modifier.width(10.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Spacer(Modifier.weight(1f))
+        Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
         Text(range, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = UsageColors.Muted)
     }
 }
@@ -421,13 +511,15 @@ private fun InfoRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 5.dp)
+            .semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Spacer(Modifier.weight(1f))
+        Text(label, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
         Text(
             value,
+            modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             color = UsageColors.Muted,
         )

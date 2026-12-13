@@ -1,0 +1,17 @@
+<resources>
+    <string name="history_title">Daily consumption</string>
+    <string name="history_explanation">Observed increases in percentage points over the last seven days. Gaps and resets can hide usage. Bars compare days within each limit.</string>
+    <string name="history_unavailable">Could not read the usage history on this device.</string>
+    <string name="history_empty">Daily totals need two comparable readings in the same reset period.</string>
+    <string name="history_group_window">%1$s · %2$s</string>
+    <string name="history_no_data">No data</string>
+    <string name="history_small_value">&lt;0.1</string>
+    <string name="history_day_spoken">%1$s · %2$s, percentage points: %3$s</string>
+    <string name="history_missing_spoken">%1$s · %2$s: no data</string>
+    <string name="history_forecast">At your recent pace, you may reach this limit in %1$s.</string>
+    <string name="history_stale">Refresh for a current forecast.</string>
+    <string name="history_reset">Reset due. Refresh for a new forecast.</string>
+    <string name="history_exhausted">This limit has been reached.</string>
+    <string name="history_unknown_reset">No forecast without a reset time.</string>
+    <string name="history_insufficient">No reliable forecast before the next reset.</string>
+</resources>

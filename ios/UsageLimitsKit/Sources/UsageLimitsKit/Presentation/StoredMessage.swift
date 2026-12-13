@@ -182,7 +182,8 @@ public enum StoredMessage: Sendable, Equatable {
         parts(of: message).map { part in classify(part).map(word) ?? part }.joined(separator: " · ")
     }
 
-    private static func parts(of message: String) -> [String] {
+    /// Splits a snapshot status into one or more sentences without splitting a window label.
+    public static func parts(of message: String) -> [String] {
         let blockSuffix = " · " + providerBlockMessage
         if message.hasSuffix(blockSuffix) {
             return parts(of: String(message.dropLast(blockSuffix.count))) + [providerBlockMessage]

@@ -2,6 +2,12 @@ package com.usagelimits.statusicon
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.model.CreditAccount
+import com.usagelimits.core.model.CreditBalance
+import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.model.CreditProviderId
+import com.usagelimits.core.model.CreditSnapshot
+import com.usagelimits.core.model.CreditStatus
 import com.usagelimits.core.model.FillState
 import com.usagelimits.core.model.PERCENT_TOKEN_OVER_NINETY_NINE
 import com.usagelimits.core.model.PERCENT_TOKEN_UNDER_ONE
@@ -35,6 +41,52 @@ class StatusIconTextsTest {
     private fun line(icon: StatusIcon, presentation: WindowPresentation) = texts.reading(icon, presentation)
 
     private val current = { content: StatusIconContent -> StatusIcon(content, outdated = false) }
+
+    private val creditAccount = CreditAccount("a", CreditProviderId.OPENROUTER, "Studio", "ref")
+
+    private fun credit(snapshot: CreditSnapshot?) = texts.creditReading(CreditEntry(creditAccount, snapshot), nowMs = 10_000, staleAfterMs = 1_000)
+
+    @Test
+    @Config(qualifiers = "en-rUS")
+    fun `credit notice leads with the worst actual balance and keeps failed or unavailable data distinct`() {
+        val balance = CreditBalance("USD", "0.004".toBigDecimal())
+        val snapshot = CreditSnapshot("a", listOf(CreditBalance("CNY", 200.toBigDecimal()), balance), fetchedAt = 9_501)
+        assertEquals("<$0.01 · Low", credit(snapshot).title)
+        val failed = credit(snapshot.copy(status = CreditStatus.FAILED, error = "private payload"))
+        assertEquals("Refresh failed", failed.title)
+        assertEquals("Last known: <$0.01", failed.details)
+        assertEquals(current(StatusIconContent.Error), failed.icon)
+        val firstFailure = credit(snapshot.copy(balances = emptyList(), status = CreditStatus.FAILED))
+        assertEquals("Refresh failed", firstFailure.title)
+        assertEquals(null, firstFailure.details)
+        assertEquals("No balance read yet", credit(null).title)
+        val unavailable = credit(snapshot.copy(balances = listOf(balance.copy(amount = 0.toBigDecimal(), label = "Unavailable"))))
+        assertEquals("Unavailable", unavailable.title)
+        assertEquals(current(StatusIconContent.Unknown), unavailable.icon)
+        val zero = credit(snapshot.copy(balances = listOf(balance.copy(amount = 0.toBigDecimal()))))
+        assertEquals("$0.00 · Exhausted", zero.title)
+        assertEquals(current(StatusIconContent.Exhausted), zero.icon)
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE")
+    fun `German credit notice distinguishes stale balances and unlimited monthly spend`() {
+        val balance = CreditBalance("EUR", "2.50".toBigDecimal())
+        val snapshot = CreditSnapshot("a", listOf(balance), fetchedAt = 9_500)
+        fun String.normalized() = replace('\u00a0', ' ').replace('\u202f', ' ')
+        val stale = credit(snapshot.copy(fetchedAt = 9_000))
+        assertEquals("Veraltet · 2,50 €", stale.title.normalized())
+        assertEquals(StatusIcon(StatusIconContent.None, outdated = true), stale.icon)
+        val reset = credit(snapshot.copy(balances = listOf(balance.copy(resetsAt = 10_000))))
+        assertEquals("Veraltet · 2,50 €", reset.title.normalized())
+        assertEquals("Reset fällig", reset.details)
+        val unlimited = credit(snapshot.copy(balances = listOf(balance.copy(unlimited = true))))
+        assertEquals("Kein Limit", unlimited.title)
+        assertEquals("2,50 € diesen Monat ausgegeben", unlimited.details?.normalized())
+        val failed = credit(snapshot.copy(status = CreditStatus.FAILED))
+        assertEquals("Aktualisierung fehlgeschlagen", failed.title)
+        assertEquals("Letzter Stand: 2,50 €", failed.details?.normalized())
+    }
 
     @Test
     fun `the title carries the figure while the detail line carries only the window and reset`() {

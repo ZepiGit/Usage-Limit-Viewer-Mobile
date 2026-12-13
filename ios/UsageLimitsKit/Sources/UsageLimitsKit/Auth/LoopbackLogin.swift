@@ -350,6 +350,7 @@ public struct LoopbackLogin: Sendable {
             "User-Agent": ProviderEndpoints.Antigravity.userAgent,
         ]
         var lastError: Error?
+        var sawNoProject = false
 
         for url in ProviderEndpoints.Antigravity.loadCodeAssistURLs {
             do {
@@ -361,6 +362,7 @@ public struct LoopbackLogin: Sendable {
                 if let project = Self.projectID(in: payload) {
                     return (project, Self.tierName(in: payload))
                 }
+                sawNoProject = true
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -369,7 +371,7 @@ public struct LoopbackLogin: Sendable {
             }
         }
 
-        if let lastError { throw lastError }
+        if !sawNoProject, let lastError { throw lastError }
         throw DeviceLoginError.malformedResponse(
             "loadCodeAssist returned no GCP project id. If this account has never used "
                 + "Antigravity, sign in to the desktop client once to provision it, then add it here.")

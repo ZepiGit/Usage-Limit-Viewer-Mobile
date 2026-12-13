@@ -42,6 +42,7 @@ public actor NotificationLedger {
     /// run `advance` on a value of it: the ledger's own rule, without the file.
     struct Stored: Codable, Sendable {
         var states: [NotificationEvaluator.AccountState]
+        var creditStates: [String: CreditAlertState] = [:]
         var delivered: [String: Delivery]
         /// The standing findings the system accepted and still true at the last evaluation, by
         /// `Event.key`.
@@ -58,7 +59,7 @@ public actor NotificationLedger {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case states, delivered, standing
+            case states, delivered, standing, creditStates
         }
 
         /// Lenient on `standing`: a ledger written before it existed must keep its states and
@@ -68,6 +69,7 @@ public actor NotificationLedger {
             states = try c.decode([NotificationEvaluator.AccountState].self, forKey: .states)
             delivered = try c.decode([String: Delivery].self, forKey: .delivered)
             standing = try c.decodeIfPresent([String: Standing].self, forKey: .standing) ?? [:]
+            creditStates = try c.decodeIfPresent([String: CreditAlertState].self, forKey: .creditStates) ?? [:]
         }
     }
 
@@ -138,7 +140,9 @@ public actor NotificationLedger {
         accounts: [AccountSummary],
         settings: NotificationSettings,
         percentDisplay: PercentDisplay,
-        texts: any NotificationTexts = EnglishNotificationTexts()
+        texts: any NotificationTexts = EnglishNotificationTexts(),
+        credits: [CreditEntry]? = nil,
+        staleAfter: TimeInterval = AppSettings().staleAfter
     ) throws -> [NotificationEvaluator.Event] {
         try Task.checkCancellation()
         let time = now()
@@ -147,7 +151,20 @@ public actor NotificationLedger {
             percentDisplay: percentDisplay, texts: texts)
 
         var candidate = stored
-        let posts = Self.advance(&candidate, with: outcome, at: time)
+        var posts = Self.advance(&candidate, with: outcome, at: time)
+        // A failed register read is not an empty register. Keep its episodes until a readable
+        // list can tell us which accounts were removed. The active flag itself claims the edge.
+        if let credits {
+            let credit = CreditAlertEvaluator.evaluate(
+                entries: credits, policy: settings.alertPolicy, states: candidate.creditStates,
+                now: time, staleAfter: staleAfter)
+            candidate.creditStates = credit.states
+            for entry in credit.alerts {
+                let id = "credit:\(entry.id)"
+                posts.append(NotificationEvaluator.Event(
+                    accountId: id, key: "\(id)|low-credit", line: texts.lowCredit(name: entry.account.label)))
+            }
+        }
 
         try write(candidate)
         stored = candidate
@@ -184,6 +201,10 @@ public actor NotificationLedger {
         }
         let cutoff = time.addingTimeInterval(-retention)
         memory.delivered = memory.delivered.filter { $0.value.at >= cutoff }
+
+        // Silence is not a recovery. Forgetting the standing fingerprints now would repeat
+        // previously dismissed findings as soon as the quiet interval ended.
+        if outcome.quiet { return [] }
 
         var shown: [String: Standing] = [:]
         var seen = Set<String>()
@@ -240,16 +261,20 @@ public actor NotificationLedger {
     /// embed the account id, so a re-added account under the same id inherits records saying
     /// every one of its edges has already been announced.
     public func forget(accountID: String) throws {
-        stored.states.removeAll { $0.accountId == accountID }
-        stored.delivered = stored.delivered.filter { $0.value.accountId != accountID }
-        stored.standing = stored.standing.filter { $0.value.accountId != accountID }
+        var candidate = stored
+        if accountID.hasPrefix("credit:") {
+            let id = String(accountID.dropFirst("credit:".count))
+            candidate.creditStates = candidate.creditStates.filter { !PinnedAccounts.creditKey($0.key, belongsTo: id) }
+        }
+        candidate.states.removeAll { $0.accountId == accountID }
+        candidate.delivered = candidate.delivered.filter { $0.value.accountId != accountID }
+        candidate.standing = candidate.standing.filter { $0.value.accountId != accountID }
+        try write(candidate)
+        stored = candidate
         awaitingConfirmation = awaitingConfirmation.filter { $0.value != accountID }
-        try persist()
     }
 
     // MARK: - Persistence
-
-    private func persist() throws { try write(stored) }
 
     /// Encodes and atomically replaces the file with `value`, touching no cache.
     private func write(_ value: Stored) throws {

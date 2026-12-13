@@ -1,5 +1,6 @@
 package com.usagelimits.feature.accounts
 
+import android.content.res.Resources
 import androidx.compose.animation.core.Animatable
 import com.usagelimits.ui.theme.UsageMotion
 import androidx.compose.foundation.background
@@ -38,9 +39,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -49,8 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.annotation.StringRes
 import com.usagelimits.R
+import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ProviderRegion
+import com.usagelimits.core.model.SignInGuidance
 import com.usagelimits.ui.AppIcons
 import androidx.compose.material3.Icon
 import com.usagelimits.ui.components.Dot
@@ -63,7 +70,9 @@ import com.usagelimits.ui.components.Spinner
 import com.usagelimits.ui.components.TextAction
 import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.text.apiKeyHintRes
+import com.usagelimits.ui.text.creditKeyHintRes
 import com.usagelimits.ui.text.providerRegionLabelRes
+import com.usagelimits.ui.text.safeStatusText
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageType
 
@@ -344,6 +353,7 @@ fun AddAccountScreen(
                             }
                             Text(
                                 text = state.message,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = UsageColors.Muted,
                             )
@@ -357,12 +367,26 @@ fun AddAccountScreen(
                                     // must not be sent back to the browser by "try again".
                                     {
                                         if (acceptsInput()) {
-                                            if (state.viaDeviceCode) onStartWithDeviceCode(provider) else onStart(provider)
+                                            when {
+                                                state.viaDeviceCode -> onStartWithDeviceCode(provider)
+                                                state.viaKey && state.keyAlternative -> onStartWithKey(provider)
+                                                else -> onStart(provider)
+                                            }
                                         }
                                     },
                                 )
                                 if (state.keyAlternative) {
-                                    TextAction(stringResource(R.string.add_use_api_key), { if (acceptsInput()) onStartWithKey(provider) })
+                                    if (state.viaKey) {
+                                        TextAction(stringResource(R.string.add_use_device_code), { if (acceptsInput()) onStart(provider) })
+                                    } else {
+                                        TextAction(stringResource(R.string.add_use_api_key), { if (acceptsInput()) onStartWithKey(provider) })
+                                    }
+                                }
+                                ProviderRegion.options(provider).forEach { option ->
+                                    TextAction(
+                                        providerRegionLabelRes(provider, option)?.let { stringResource(it) } ?: option.label(provider),
+                                        { if (acceptsInput()) onChooseRegion(provider, option) },
+                                    )
                                 }
                                 if (state.deviceCodeAlternative) {
                                     if (state.viaDeviceCode) {
@@ -379,6 +403,50 @@ fun AddAccountScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun signInMessage(provider: ProviderId, message: String): String {
+    val resources = LocalResources.current
+    return SignInGuidance.stored(provider, message)?.text(resources, provider.displayName)
+        ?: safeAccountMessage(resources, provider.displayName, message)
+}
+
+@Composable
+internal fun signInMessage(provider: CreditProviderId, message: String): String {
+    val resources = LocalResources.current
+    return SignInGuidance.stored(provider, message)?.text(resources, provider.displayName, provider)
+        ?: safeAccountMessage(resources, provider.displayName, message)
+}
+
+internal fun safeAccountMessage(resources: Resources, name: String, message: String): String =
+    if (message == "Network unavailable") resources.getString(R.string.auth_network_unavailable)
+    else safeStatusText(resources, message) ?: resources.getString(R.string.auth_unknown, name)
+
+internal fun SignInGuidance.text(resources: Resources, name: String, credit: CreditProviderId? = null): String {
+    val id = when (this) {
+        SignInGuidance.SESSION -> R.string.auth_session
+        SignInGuidance.REGIONAL_SESSION -> R.string.auth_regional_session
+        SignInGuidance.KEY -> R.string.auth_key
+        SignInGuidance.REGIONAL_KEY -> R.string.auth_regional_key
+        SignInGuidance.ACCESS_DENIED -> R.string.auth_denied
+        SignInGuidance.REGIONAL_DENIED -> R.string.auth_regional_denied
+        SignInGuidance.PAID_PLAN -> return resources.getString(R.string.auth_paid_plan)
+        SignInGuidance.APPROVAL_DENIED -> R.string.auth_approval_denied
+        SignInGuidance.SCOPE -> R.string.auth_scope
+        SignInGuidance.DEVICE_EXPIRED -> R.string.auth_device_expired
+        SignInGuidance.BROWSER_TIMEOUT -> R.string.auth_browser_timeout
+        SignInGuidance.CREDIT_KEY, SignInGuidance.CREDIT_DENIED -> {
+            val hint = resources.getString(creditKeyHintRes(requireNotNull(credit)))
+            val resource = if (this == SignInGuidance.CREDIT_KEY) R.string.auth_credit_key else R.string.auth_credit_denied
+            return resources.getString(resource, name, hint)
+        }
+        SignInGuidance.ACCOUNT_SCOPE -> return resources.getString(R.string.auth_account_scope)
+        SignInGuidance.BILLING_SCOPE -> return resources.getString(R.string.auth_billing_scope)
+        SignInGuidance.MISSING_KEY -> R.string.auth_missing_key
+        SignInGuidance.PROJECT -> return resources.getString(R.string.auth_project)
+    }
+    return resources.getString(id, name)
 }
 
 /** A 56dp ledger row: logo, name, how you sign in, chevron. */

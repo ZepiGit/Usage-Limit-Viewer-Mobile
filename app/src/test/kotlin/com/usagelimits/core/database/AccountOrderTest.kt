@@ -45,7 +45,7 @@ class AccountOrderTest {
             (rows.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
     }
 
-    private class NoSnapshotDao : UsageSnapshotDao {
+    private class NoSnapshotDao : SnapshotDaoWithHistory() {
         override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(emptyList())
         override suspend fun getAll(): List<UsageSnapshotEntity> = emptyList()
         override suspend fun getForAccount(accountId: String): UsageSnapshotEntity? = null

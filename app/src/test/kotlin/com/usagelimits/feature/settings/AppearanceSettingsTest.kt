@@ -152,7 +152,16 @@ class AppearanceSettingsTest {
                 )
             }
         }
-        compose.onNodeWithText("Appearance").assertIsDisplayed()
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        compose.onNodeWithText("Settings").assertIsDisplayed().assert(heading)
+        val appearance = compose.onNodeWithText("Appearance")
+        appearance.assertIsDisplayed().assert(heading)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+            .performClick()
+        appearance.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNodeWithText("Light paper").assertDoesNotExist()
+        appearance.performClick()
         compose.onNodeWithText("Light paper").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(AppTheme.LIGHT_PAPER, chosen)
     }

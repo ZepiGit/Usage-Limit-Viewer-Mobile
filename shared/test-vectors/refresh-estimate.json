@@ -1,0 +1,28 @@
+{
+  "description": "Times in epoch seconds. Estimate the next automatic refresh from the last attempt (not the last successful reading), using at least the five-minute minimum interval. An active automatic rate-limit cooldown is a lower bound, even without an attempt record. Expired deadlines and those over six hours ahead do not pause sync. An absent or already due estimate has no future timestamp. Neither a widget trigger nor OS scheduling is predicted.",
+  "readingRule": "A successful or partial reading dates the measurement. On failure prefer the recorded success, otherwise only retained usage or reset credit data dates a measurement. The estimate still counts from the last attempt. These readings have no cooldown.",
+  "readingNow": 10000,
+  "readingMinutes": 5,
+  "readings": [
+    {"name":"first failure", "status":"failed", "lastSuccessfulSync":null, "fetchedAt":9900, "lastAttemptAt":9900, "hasWindow":false, "resetCreditCount":null, "measurement":null, "next":10200},
+    {"name":"another failure without a reading", "status":"failed", "lastSuccessfulSync":null, "fetchedAt":8000, "lastAttemptAt":9800, "hasWindow":false, "resetCreditCount":null, "measurement":null, "next":10100},
+    {"name":"failed refresh retains cached reading", "status":"failed", "lastSuccessfulSync":8000, "fetchedAt":8000, "lastAttemptAt":9900, "hasWindow":true, "resetCreditCount":null, "measurement":8000, "next":10200},
+    {"name":"failed empty snapshot stamped at attempt", "status":"failed", "lastSuccessfulSync":8000, "fetchedAt":9900, "lastAttemptAt":9900, "hasWindow":false, "resetCreditCount":null, "measurement":8000, "next":10200},
+    {"name":"legacy cached window without a success stamp", "status":"failed", "lastSuccessfulSync":null, "fetchedAt":8000, "lastAttemptAt":9800, "hasWindow":true, "resetCreditCount":null, "measurement":8000, "next":10100},
+    {"name":"retained zero reset credits are a reading", "status":"failed", "lastSuccessfulSync":null, "fetchedAt":8000, "lastAttemptAt":9800, "hasWindow":false, "resetCreditCount":0, "measurement":8000, "next":10100},
+    {"name":"partial update dates a new measurement", "status":"partial", "lastSuccessfulSync":8000, "fetchedAt":9900, "lastAttemptAt":9900, "hasWindow":true, "resetCreditCount":null, "measurement":9900, "next":10200},
+    {"name":"successful empty reading", "status":"ok", "lastSuccessfulSync":null, "fetchedAt":9900, "lastAttemptAt":9900, "hasWindow":false, "resetCreditCount":null, "measurement":9900, "next":10200}
+  ],
+  "vectors": [
+    {"name":"no attempts", "now":10000, "attempt":null, "minutes":30, "deadline":null, "next":null, "cooldown":null},
+    {"name":"recent attempt", "now":10000, "attempt":9900, "minutes":30, "deadline":null, "next":11700, "cooldown":null},
+    {"name":"minimum cadence", "now":10000, "attempt":9900, "minutes":2, "deadline":null, "next":10200, "cooldown":null},
+    {"name":"already due", "now":10000, "attempt":9000, "minutes":5, "deadline":null, "next":null, "cooldown":null},
+    {"name":"exactly due as pause ends", "now":10000, "attempt":9700, "minutes":5, "deadline":10000, "next":null, "cooldown":null},
+    {"name":"shorter pause does not advance nominal cadence", "now":10000, "attempt":9900, "minutes":30, "deadline":10800, "next":11700, "cooldown":10800},
+    {"name":"longer pause postpones estimate", "now":10000, "attempt":9900, "minutes":5, "deadline":10800, "next":10800, "cooldown":10800},
+    {"name":"expired pause with future cadence", "now":10000, "attempt":9900, "minutes":15, "deadline":9999, "next":10800, "cooldown":null},
+    {"name":"six hours still active", "now":10000, "attempt":null, "minutes":15, "deadline":31600, "next":31600, "cooldown":31600},
+    {"name":"clock drift beyond scheduler limit", "now":10000, "attempt":9900, "minutes":5, "deadline":31601, "next":10200, "cooldown":null}
+  ]
+}

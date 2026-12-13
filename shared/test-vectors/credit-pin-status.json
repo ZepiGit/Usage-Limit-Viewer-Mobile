@@ -1,0 +1,19 @@
+{
+  "description": "The leading USD balance of a pinned account at nowMs. Times are milliseconds. Null fetchedAt means no snapshot, null amount means no balance. A failed refresh wins even with cached data. A missing or explicitly unavailable balance is unknown, not zero. Age >= staleAfterMs or a reset after the fetch and at or before now makes the reading stale. An unlimited amount is spend, not a balance. Otherwise zero or debt is exhausted; a positive amount is a balance.",
+  "vectors": [
+    {"name":"never read", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":null, "resetsAt":null, "amount":null, "label":null, "unlimited":false, "failed":false, "expected":"unknown"},
+    {"name":"empty success has no age", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":1000, "resetsAt":null, "amount":null, "label":null, "unlimited":false, "failed":false, "expected":"unknown"},
+    {"name":"provider unavailable is not a real zero", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9999, "resetsAt":null, "amount":"0", "label":"Unavailable", "unlimited":false, "failed":false, "expected":"unknown"},
+    {"name":"first attempt failed", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":10000, "resetsAt":null, "amount":null, "label":null, "unlimited":false, "failed":true, "expected":"failed"},
+    {"name":"failed refresh with a recent retained balance", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9999, "resetsAt":null, "amount":"2.50", "label":null, "unlimited":false, "failed":true, "expected":"failed"},
+    {"name":"failure wins over stale monthly spend", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":8000, "resetsAt":null, "amount":"14", "label":"No limit", "unlimited":true, "failed":true, "expected":"failed"},
+    {"name":"one millisecond before stale", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9001, "resetsAt":10001, "amount":"0.001", "label":null, "unlimited":false, "failed":false, "expected":"balance"},
+    {"name":"exact stale boundary", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9000, "resetsAt":null, "amount":"50", "label":null, "unlimited":false, "failed":false, "expected":"stale"},
+    {"name":"an exhausted window reset exactly now", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9500, "resetsAt":10000, "amount":"0", "label":null, "unlimited":false, "failed":false, "expected":"stale"},
+    {"name":"fetch at the reset confirms a new balance", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9500, "resetsAt":9500, "amount":"12", "label":null, "unlimited":false, "failed":false, "expected":"balance"},
+    {"name":"stale spend is not current", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":8999, "resetsAt":null, "amount":"11", "label":"No limit", "unlimited":true, "failed":false, "expected":"stale"},
+    {"name":"zero monthly spend is not exhausted", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9999, "resetsAt":null, "amount":"0", "label":"No limit", "unlimited":true, "failed":false, "expected":"unlimited"},
+    {"name":"empty balance", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9999, "resetsAt":null, "amount":"0", "label":null, "unlimited":false, "failed":false, "expected":"exhausted"},
+    {"name":"debt", "nowMs":10000, "staleAfterMs":1000, "fetchedAt":9999, "resetsAt":null, "amount":"-0.01", "label":null, "unlimited":false, "failed":false, "expected":"exhausted"}
+  ]
+}

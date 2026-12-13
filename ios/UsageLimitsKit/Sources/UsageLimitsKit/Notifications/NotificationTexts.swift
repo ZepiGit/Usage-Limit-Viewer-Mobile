@@ -40,9 +40,15 @@ public protocol NotificationTexts: Sendable {
     func creditsAvailable(name: String, count: Int) -> String
 
     func needsReconnect(name: String) -> String
+
+    func lowCredit(name: String) -> String
 }
 
 extension NotificationTexts {
+    public func lowCredit(name: String) -> String {
+        "\(name) · prepaid balance is low"
+    }
+
     public func windowLabel(_ label: String, category: WindowCategory, scope: UsageScope) -> String {
         label
     }

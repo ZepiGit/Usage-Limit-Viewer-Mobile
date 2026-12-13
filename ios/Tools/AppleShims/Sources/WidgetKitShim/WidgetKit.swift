@@ -17,6 +17,7 @@ public struct Timeline<Entry: TimelineEntry> {
 
 public struct TimelineProviderContext {
     public var family: WidgetFamily { .systemSmall }
+    public var isPreview: Bool { false }
 }
 
 public protocol TimelineProvider {

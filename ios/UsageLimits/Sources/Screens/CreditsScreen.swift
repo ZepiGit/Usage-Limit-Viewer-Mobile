@@ -75,23 +75,8 @@ struct CreditCard: View {
     var onEdit: (() -> Void)?
     var onRemove: (() -> Void)?
 
-    private func updatedText(since fetchedAt: Date) -> String {
-        let seconds = Int(max(0, now.timeIntervalSince(fetchedAt)))
-        return Countdown.updatedLine(secondsAgo: seconds, texts: LocalizedCountdownTexts())
-    }
-
     private var glance: GlanceCredit { GlanceCredit(entry: entry, now: now, staleAfter: staleAfter) }
     private var severity: Severity { glance.severity(at: now, staleAfter: staleAfter) }
-
-    /// The provider and the age of the reading, on one line.
-    private var subline: String {
-        var parts: [String] = []
-        if entry.account.label != entry.account.provider.displayName {
-            parts.append(entry.account.provider.displayName)
-        }
-        if let fetchedAt = glance.fetchedAt { parts.append(updatedText(since: fetchedAt)) }
-        return parts.joined(separator: " · ")
-    }
 
     var body: some View {
         UsageCard(padding: preview ? 8 : 16, spacing: preview ? 6 : 12) {
@@ -103,8 +88,8 @@ struct CreditCard: View {
                     Text(verbatim: entry.account.label)
                         .usageFont(preview ? .smallStrong : .section)
                         .foregroundStyle(colors.ink)
-                    if !preview && !subline.isEmpty {
-                        Text(verbatim: subline)
+                    if !preview && entry.account.label != entry.account.provider.displayName {
+                        Text(verbatim: entry.account.provider.displayName)
                             .usageFont(.small)
                             .foregroundStyle(colors.faint)
                     }
@@ -137,7 +122,8 @@ struct CreditCard: View {
                     calendar: store.presentationCalendar, preview: preview)
             }
 
-            if let error = entry.snapshot?.error {
+            if !preview { CreditSyncStatus(entry: entry) }
+            if let error = creditStatusMessage(entry, now: now) {
                 NoticeLine(
                     message: error, dot: colors.negative,
                     retry: { Task { await store.refresh() } })
@@ -375,7 +361,12 @@ struct AddCreditSheet: View {
                 }
                 .buttonStyle(OutlineButtonStyle())
 
-                Button("Back") { self.provider = nil; failure = nil }
+                Button("Back") {
+                    key = ""
+                    teamID = ""
+                    self.provider = nil
+                    failure = nil
+                }
                     .buttonStyle(TextActionStyle(label: colors.muted))
                     .disabled(isWorking)
             }
@@ -402,8 +393,18 @@ struct AddCreditSheet: View {
                 dismiss()
             } catch is CancellationError {
                 // The sheet was closed.
+            } catch let error as CreditError {
+                if let guidance = SignInGuidance.credit(provider, error: error) {
+                    failure = guidance.text(provider.displayName, credit: provider)
+                } else if error == .unavailable(String(localized: "shared storage is missing")) {
+                    failure = String(localized: "This build cannot reach its shared storage.")
+                } else {
+                    failure = signInMessage(provider, error.errorDescription ?? "")
+                }
+            } catch is AccountStoreError {
+                failure = String(localized: "The balances stored on this device could not be read. Try again.")
             } catch {
-                failure = DisplayText.creditFailure(error)
+                failure = String(localized: "The key could not be saved on this device.")
             }
         }
     }

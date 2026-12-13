@@ -28,7 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -226,7 +228,7 @@ private fun KeyForm(
         )
 
         if (state is AddCreditState.Failed) {
-            ErrorBlock(state.message, Modifier.padding(top = 12.dp))
+            ErrorBlock(state.message, Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
 
         Spacer(Modifier.height(16.dp))

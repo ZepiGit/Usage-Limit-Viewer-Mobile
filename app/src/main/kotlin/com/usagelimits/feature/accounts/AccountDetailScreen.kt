@@ -36,6 +36,7 @@ import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.meansAvailable
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.time.Countdown
+import com.usagelimits.feature.overview.usageErrorMessage
 import com.usagelimits.ui.components.Dot
 import com.usagelimits.ui.components.ErrorBlock
 import com.usagelimits.ui.components.InkButton
@@ -48,7 +49,6 @@ import com.usagelimits.ui.components.ToggleRow
 import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.components.UsageWindowRow
 import com.usagelimits.ui.text.rememberCountdownTexts
-import com.usagelimits.ui.text.storedMessageText
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageType
 
@@ -184,7 +184,7 @@ fun AccountDetailScreen(
             item {
                 UsageCard {
                     ErrorBlock(
-                        message = storedMessageText(error),
+                        message = usageErrorMessage(usage, error, nowMs),
                         dot = if (snapshot.status == SnapshotStatus.FAILED) UsageColors.Negative else UsageColors.Warning,
                         detail = when (snapshot.status) {
                             SnapshotStatus.OK -> null
@@ -248,6 +248,12 @@ fun AccountDetailScreen(
                     inFlight = resetInFlight,
                     onConsume = onConsumeResetCredit,
                 )
+            }
+        }
+
+        if (snapshot != null && snapshot.windows.isNotEmpty()) {
+            item(key = "history") {
+                UsageHistory(usage.account.localId, snapshot, nowMs, stale || accountStorageUnreadable)
             }
         }
 

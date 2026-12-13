@@ -134,8 +134,6 @@
     <string name="settings_diag_last_sync">Letzte erfolgreiche Synchronisierung</string>
     <string name="settings_diag_last_attempt">Letzter Synchronisierungsversuch</string>
     <string name="settings_diag_widgets_repainted">Widgets zuletzt neu gezeichnet</string>
-    <string name="settings_diag_sync_interval">Synchronisierungsintervall</string>
-    <string name="settings_diag_interval_value">%1$d Min.</string>
     <string name="settings_diag_never">Nie</string>
     <string name="settings_diag_just_now">gerade eben</string>
     <string name="settings_diag_ago">vor %1$s</string>
@@ -315,7 +313,6 @@
     <string name="add_connected">Verbunden</string>
     <string name="add_now_monitored">%1$s wird jetzt überwacht.</string>
     <string name="add_signin_failed">Anmeldung fehlgeschlagen</string>
-    <string name="add_key_rejected">Der Schlüssel wurde nicht akzeptiert. Prüfe, ob es die richtige Art von Schlüssel ist.</string>
     <string name="add_try_again">Erneut versuchen</string>
     <string name="add_use_api_key">API-Schlüssel verwenden</string>
     <string name="add_use_browser">Browser verwenden</string>
@@ -561,7 +558,7 @@
 
     <!-- Usage alerts notification channel (core/sync/NotificationPublisher.kt). -->
     <string name="notification_channel_name">Nutzungshinweise</string>
-    <string name="notification_channel_description">Niedriges Kontingent, aufgebrauchte Limits und verfügbare Reset-Credits</string>
+    <string name="notification_channel_description">Niedriges Kontingent, aufgebrauchte Limits, verfügbare Reset-Credits und niedriges Prepaid-Guthaben</string>
     <plurals name="notification_title_count">
         <item quantity="one">%d Nutzungswarnung</item>
         <item quantity="other">%d Nutzungswarnungen</item>

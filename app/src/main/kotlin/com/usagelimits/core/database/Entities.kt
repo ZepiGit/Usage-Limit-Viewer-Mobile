@@ -37,8 +37,7 @@ data class AccountEntity(
 /**
  * The most recent usage fetch per account.
  *
- * One row per account rather than a history table: the app answers "how much is left right
- * now", and keeping a single row means widgets read a bounded, predictable amount of data.
+ * History lives separately so widgets and the overview only load the latest reading.
  */
 @Entity(
     tableName = "usage_snapshots",
@@ -78,6 +77,27 @@ data class UsageSnapshotEntity(
     /** Latest completed attempt; nullable for rows written before version 10. */
     val lastAttemptAt: Long? = null,
     val backgroundNotBefore: Long? = null,
+)
+
+/** One measured window. The primary key also indexes an account's history in display order. */
+@Entity(
+    tableName = "usage_samples",
+    primaryKeys = ["accountId", "fetchedAt", "windowId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = AccountEntity::class,
+            parentColumns = ["localId"],
+            childColumns = ["accountId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class UsageSampleEntity(
+    val accountId: String,
+    val fetchedAt: Long,
+    val windowId: String,
+    val resetAt: Long?,
+    val usedPercent: Double,
 )
 
 /**

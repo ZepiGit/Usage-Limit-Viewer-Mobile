@@ -42,17 +42,18 @@ class CreditRepository(
     )
 
     fun observeEntries(): Flow<List<CreditEntry>> =
-        combine(dao.observeAccounts(), dao.observeSnapshots()) { accounts, snapshots ->
-            val byAccount = snapshots.associateBy { it.accountId }
-            accounts.mapNotNull { entity ->
-                CreditEntry(entity.toDomain() ?: return@mapNotNull null, byAccount[entity.id]?.toDomain())
-            }
-        }
+        combine(dao.observeAccounts(), dao.observeSnapshots()) { accounts, snapshots -> entries(accounts, snapshots) }
 
-    suspend fun entriesOnce(): List<CreditEntry> {
-        val snapshots = dao.getSnapshots().associateBy { it.accountId }
-        return dao.getAccounts().mapNotNull { entity ->
-            CreditEntry(entity.toDomain() ?: return@mapNotNull null, snapshots[entity.id]?.toDomain())
+    suspend fun entriesOnce(): List<CreditEntry> = transactions.inTransaction {
+        entries(dao.getAccounts(), dao.getSnapshots())
+    }
+
+    private fun entries(accounts: List<CreditAccountEntity>, snapshots: List<CreditSnapshotEntity>): List<CreditEntry> {
+        val byAccount = snapshots.associateBy { it.accountId }
+        return accounts.mapNotNull { entity ->
+            val account = entity.toDomain() ?: return@mapNotNull null
+            val snapshot = byAccount[entity.id]
+            CreditEntry(account, snapshot?.toDomain(), snapshot?.backgroundNotBefore)
         }
     }
 
@@ -105,7 +106,7 @@ class CreditRepository(
     }
 
     /**
-     * Records one sync. A failure ([balances] null) keeps the previous balances and their
+     * Records one sync. A missing or empty [balances] list keeps the previous balances and their
      * original `fetchedAt` and only adds the error: yesterday's number marked stale beats an
      * empty card. No-op for an account removed while the fetch was in flight (the foreign key
      * would otherwise raise).
@@ -122,7 +123,7 @@ class CreditRepository(
             val account = dao.getAccount(accountId) ?: return@inTransaction
             // Re-adding the same credit key can reuse the id, but not the original creation time.
             if (expectedCreatedAt != null && account.createdAt != expectedCreatedAt) return@inTransaction
-            if (balances != null) {
+            if (!balances.isNullOrEmpty()) {
                 dao.upsertSnapshot(CreditSnapshot(accountId, balances, fetchedAt = at).toEntity())
             } else {
                 val previous = dao.getSnapshot(accountId)

@@ -193,7 +193,36 @@ final class UsageStore: ObservableObject {
     /// Built lazily and kept, because it owns the credential store and the account cache: a
     /// second one would be a second set of in-flight refresh locks, and the whole point of that
     /// lock is that there is exactly one per credential reference.
-    private let container: UsageLimitsContainer?
+    let container: UsageLimitsContainer?
+
+    @Published private(set) var isRestoringBackup = false
+
+    func exportBackup(password: String) async throws -> Data {
+        guard let container, settingsLoaded, !isRestoringBackup else { throw BackupError.invalid }
+        await settingsWrite?.value
+        return try await container.encryptedBackup(password: password)
+    }
+
+    func restoreBackup(_ archive: BackupArchive) async throws {
+        guard let container, settingsLoaded, !isRestoringBackup else { throw BackupError.invalid }
+        isRestoringBackup = true
+        defer { isRestoringBackup = false }
+        let previous = settingsWrite
+        let restoration = Task { @MainActor in
+            await previous?.value
+            do {
+                let stored = try await container.restoreBackup(archive)
+                self.applyLoaded(stored)
+                BackgroundRefresh.schedule(after: stored.syncIntervalMinutes)
+            } catch {
+                await self.load()
+                throw error
+            }
+            await self.load()
+        }
+        settingsWrite = Task { _ = await restoration.result }
+        try await restoration.value
+    }
 
     init(container: UsageLimitsContainer? = UsageStore.sharedContainer) {
         self.container = container
@@ -542,6 +571,8 @@ final class UsageStore: ObservableObject {
         defer { isRedeeming = false }
         do {
             accounts = try await container.redeemResetCredit(accountID: accountID)
+            await reloadCredits(from: container)
+            try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
             lastError = nil
         } catch is CancellationError {
             // The screen was closed mid-spend. Whatever the provider answered will be reflected
@@ -619,9 +650,31 @@ final class UsageStore: ObservableObject {
         guard let container else {
             throw CreditError.unavailable(String(localized: "shared storage is missing"))
         }
-        try await container.addCreditAccount(
-            provider: provider, key: key, label: label, region: region, teamID: teamID, lowThreshold: lowThreshold)
-        await reloadCredits(from: container)
+        let previous = settingsWrite
+        let addition = Task { @MainActor in
+            await previous?.value
+            try Task.checkCancellation()
+            let before = self.credits
+            let added = try await container.addCreditAccount(
+                provider: provider, key: key, label: label, region: region, teamID: teamID, lowThreshold: lowThreshold)
+            // A deletion interrupted after removing the row can leave its rule in the copy
+            // loaded at launch. Queued settings edits must not write it back after the add.
+            if !before.contains(where: { $0.account.pinKey == added.pinKey }),
+               UsageLimitsContainer.forgettingCredit(added.id, in: self.settings) != self.settings {
+                let stored = await container.settings()
+                if UsageLimitsContainer.forgettingCredit(added.id, in: stored) == stored {
+                    self.applyLoaded(UsageLimitsContainer.forgettingCredit(added.id, in: self.settings))
+                }
+            }
+            await self.reloadCredits(from: container)
+        }
+        settingsWrite = Task { _ = await addition.result }
+        try await withTaskCancellationHandler {
+            try await addition.value
+        } onCancel: {
+            addition.cancel()
+        }
+        try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
     }
 
@@ -637,13 +690,20 @@ final class UsageStore: ObservableObject {
 
     func removeCreditAccount(id: String) async {
         guard let container else { return }
-        do {
-            try await container.removeCreditAccount(id: id)
-            await reloadCredits(from: container)
-        } catch {
-            // The row stays: the key is deleted first, so a failure leaves it retryable.
-            lastError = DisplayText.creditFailure(error)
+        let previous = settingsWrite
+        let removal = Task { @MainActor in
+            await previous?.value
+            do {
+                try await container.removeCreditAccount(id: id)
+                self.applyLoaded(UsageLimitsContainer.forgettingCredit(id, in: self.settings))
+                await self.reloadCredits(from: container)
+            } catch {
+                // The row stays: the key is deleted first, so a failure leaves it retryable.
+                self.lastError = DisplayText.creditFailure(error)
+            }
         }
+        settingsWrite = removal
+        await removal.value
     }
 
     /// The one container this process uses, or nil when the App Group entitlement is missing

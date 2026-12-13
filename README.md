@@ -38,9 +38,9 @@
 </h2>
 
 
-Rings, bars, summary and credit tiles in every size; the usage styles can show all accounts, one service, one account, or a Custom selection. Pin up to three usage accounts and see each glyph and headline as a status-bar notification on Android, or as the Pinned accounts Lock Screen widget on iPhone. Off until you turn it on. Credit balances cannot be pinned.
+Usage widgets can show all accounts, one service, one account or a Custom selection. On Android, pin up to three accounts in total, mixing usage and prepaid balances. On iPhone, the **Pinned accounts** Lock Screen widget shows up to three usage accounts. Choose one balance separately for the **Credits** Lock Screen widget.
 
-Each widget style and size has its own board in [Widgets](docs/widgets.md). Alerts and pinning are covered in [Notifications](docs/notifications.md).
+See [Widgets](docs/widgets.md) for layouts and [Notifications](docs/notifications.md) for pins, quiet hours, provider and account rules, and optional low-balance alerts.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/08-widgets-dark.png">
@@ -71,6 +71,12 @@ The same Ollama key can be a usage account and a credit account. Anthropic and O
   <img src="docs/images/readme/10-providers-light.png" width="880" alt="Icons and names of the eleven supported subscriptions with what the app reads, and the ten prepaid credit APIs, including Ollama Cloud, MiniMax Token Plan, Vercel AI Gateway, DeepInfra and TokenRouter.">
 </picture>
 
+## Reading your usage
+
+Open a usage account to see **Daily consumption** for the last seven days. The bars compare days within each limit. A drop from 70% left to 60% left counts as 10 percentage points. Gaps and resets can hide usage; **No data** does not mean zero. When recent readings suggest you’ll run out before the next known reset, the app estimates how long you have left. The estimate needs at least three readings and an increase within the last hour, even if you refresh less often.
+
+**Settings → Diagnostics → Refresh by account** on Android or **Settings → Refresh by account** on iOS shows the last successful update, the last attempt and an estimate of the next refresh for usage and credit accounts. The system decides when background refreshes run. If a provider has paused automatic refresh, check the time shown before retrying. For an expired session, sign in again with the same account. For a rejected key, check the [key type, region and permissions](docs/PROVIDERS.md).
+
 <h2 id="appearance">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/headings/appearance-dark.png">
@@ -94,7 +100,7 @@ Four themes — Warm dark, Pure black, Cool graphite and Light paper — plus bu
 </h2>
 
 
-The app talks straight to each service. There is no server, no proxy and no tracking; keys are encrypted with an Android Keystore key, or kept in the iOS Keychain. Widgets only see cached numbers. See [Security](docs/security.md). Phones, tablets and widget sizes are in [Devices](docs/DEVICES.md).
+The app talks straight to each service. There is no server, no proxy and no tracking; keys are encrypted with an Android Keystore key, or kept in the iOS Keychain. Widgets read cached data, not keys. You can [back up settings and account details](docs/security.md#encrypted-backups) for the same platform. Credentials and history stay off the backup. Phones, tablets and widget sizes are in [Devices](docs/DEVICES.md).
 
 <h2 id="install">
   <picture>

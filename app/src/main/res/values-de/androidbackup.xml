@@ -1,0 +1,30 @@
+<resources>
+    <string name="backup_description">Verschlüsselte Android-Sicherung mit Konto-IDs, Namen, Regionen, Team-IDs, Schwellenwerten, Einstellungen, Benachrichtigungsregeln und angehefteten Konten. Ohne Passwörter, Schlüssel, Tokens und Verlauf. Nicht mit iOS kompatibel.</string>
+    <string name="backup_widgets">Platziere vor der Wiederherstellung dieselben Widget-Typen. Layouts und Auswahl werden für jeden Typ in der Reihenfolge der Platzierung übernommen. Android bestimmt Größe und Position.</string>
+    <string name="backup_export">Sicherung erstellen</string>
+    <string name="backup_import">Sicherung öffnen</string>
+    <string name="backup_working">Sicherung wird verarbeitet…</string>
+    <string name="backup_unlock">Sicherung entsperren</string>
+    <string name="backup_password_warning">Wähle eine eigene Passphrase und bewahre sie sicher auf. Eine vergessene Passphrase lässt sich nicht wiederherstellen.</string>
+    <string name="backup_password">Passphrase</string>
+    <string name="backup_password_rules">12–256 UTF-8-Bytes, nicht nur Leerzeichen. Manche Zeichen zählen als mehrere Bytes.</string>
+    <string name="backup_repeat_password">Passphrase wiederholen</string>
+    <string name="backup_password_mismatch">Die Passphrasen stimmen nicht überein.</string>
+    <string name="backup_choose_location">Speicherort wählen</string>
+    <string name="backup_saved">Verschlüsselte Sicherung gespeichert.</string>
+    <string name="backup_picker_missing">Keine Dateiauswahl verfügbar. Aktiviere die System-App „Dateien“ und versuche es erneut.</string>
+    <string name="backup_export_failed">Sicherung konnte nicht erstellt werden. Prüfe Kontonamen, Team-IDs und Schwellenwerte und versuche es erneut.</string>
+    <string name="backup_save_failed">Sicherung konnte nicht gespeichert werden. Wähle einen anderen Speicherort mit genügend freiem Platz.</string>
+    <string name="backup_open_failed">Wähle eine vollständige, unterstützte Android-Sicherung. Es wurde nichts geändert.</string>
+    <string name="backup_unlock_failed">Prüfe die Passphrase. Die Sicherung könnte auch beschädigt sein.</string>
+    <string name="backup_confirm_title">Diese Sicherung wiederherstellen?</string>
+    <string name="backup_summary">Nutzungskonten: %1$d\nGuthabenkonten: %2$d\nWidget-Layouts: %3$d</string>
+    <string name="backup_replace">Die Wiederherstellung ersetzt Einstellungen, Benachrichtigungsregeln, angeheftete Konten, Namen und Schwellenwerte passender Guthabenkonten sowie passende Widget-Layouts. Vorhandene Konten und Anmeldungen bleiben erhalten. Guthaben werden auf dem Sperrbildschirm ausgeblendet.</string>
+    <string name="backup_reauth">Melde dich bei neuen Konten erneut an oder füge denselben Schlüssel mit derselben Region und demselben Team hinzu. Stelle nur vertrauenswürdige Dateien wieder her.</string>
+    <string name="backup_restore">Wiederherstellen</string>
+    <string name="backup_restored">Sicherung wiederhergestellt.</string>
+    <string name="backup_reconnect">Neue Konten: %1$d. Melde dich unter „Konten“ erneut an oder füge denselben Schlüssel mit der ursprünglichen Region und dem ursprünglichen Team hinzu.</string>
+    <string name="backup_skipped">Widget-Layouts ohne passendes Widget: %1$d. Platziere die Widgets und stelle die Sicherung erneut wieder her, um diese Layouts zu übernehmen.</string>
+    <string name="backup_schedule_failed">Öffne die App erneut, um das wiederhergestellte Aktualisierungsintervall zu übernehmen.</string>
+    <string name="backup_restore_failed">Wiederherstellung fehlgeschlagen. Prüfe freien Speicherplatz und Kontoeinstellungen und versuche es erneut.</string>
+</resources>

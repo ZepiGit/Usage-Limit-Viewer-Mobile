@@ -208,6 +208,10 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
     public let attributes: [String: String]
     public let sortOrder: Int
     public let createdAt: Date
+    /// Identifies this installation of the account, not a later re-add of the same key.
+    public let instanceID: String?
+    /// Legacy accounts keep their existing identity until they are removed.
+    public var pinKey: String { instanceID.map { "\(id)#\($0)" } ?? id }
 
     public static let regionKey = ProviderRegion.key
     public static let teamIDKey = "teamId"
@@ -215,7 +219,7 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
 
     public init(
         id: String, provider: CreditProviderID, label: String, credentialReference: String,
-        attributes: [String: String] = [:], sortOrder: Int = 0, createdAt: Date
+        attributes: [String: String] = [:], sortOrder: Int = 0, createdAt: Date, instanceID: String? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -224,6 +228,7 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
         self.attributes = attributes
         self.sortOrder = sortOrder
         self.createdAt = createdAt
+        self.instanceID = instanceID
     }
 
     public var region: ProviderRegion {
@@ -246,7 +251,7 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
         extras[Self.lowThresholdKey] = lowThreshold.map { "\($0)" }
         return CreditAccount(
             id: id, provider: provider, label: label, credentialReference: credentialReference,
-            attributes: extras, sortOrder: sortOrder, createdAt: createdAt)
+            attributes: extras, sortOrder: sortOrder, createdAt: createdAt, instanceID: instanceID)
     }
 
     /// The id a credit account with this key, region and team is filed under, the same as
@@ -275,10 +280,20 @@ public struct CreditAccount: Sendable, Equatable, Codable, Identifiable {
 public struct CreditEntry: Sendable, Equatable, Identifiable {
     public let account: CreditAccount
     public let snapshot: CreditSnapshot?
+    /// Earliest automatic retry in seconds since 1970, independent of manual refresh.
+    public let automaticSyncNotBefore: TimeInterval?
     public var id: String { account.id }
+    public var lastAttemptAt: Date? { snapshot?.lastAttemptAt }
 
-    public init(account: CreditAccount, snapshot: CreditSnapshot?) {
+    /// A first failure also has a fetch timestamp, but no balance to date.
+    public var lastSuccessfulSync: Date? {
+        guard let snapshot, !snapshot.balances.isEmpty else { return nil }
+        return snapshot.fetchedAt
+    }
+
+    public init(account: CreditAccount, snapshot: CreditSnapshot?, automaticSyncNotBefore: TimeInterval? = nil) {
         self.account = account
         self.snapshot = snapshot
+        self.automaticSyncNotBefore = automaticSyncNotBefore
     }
 }

@@ -198,8 +198,17 @@ data class CreditAccount(
 }
 
 /** An account and its latest snapshot, as the repository hands them over. */
-data class CreditEntry(val account: CreditAccount, val snapshot: CreditSnapshot?) {
+data class CreditEntry(
+    val account: CreditAccount,
+    val snapshot: CreditSnapshot?,
+    /** Earliest automatic retry in epoch milliseconds, independent of manual refresh. */
+    val backgroundNotBefore: Long? = null,
+) {
     val id: String get() = account.id
+    val lastAttemptAt: Long? get() = snapshot?.lastAttemptAt
+
+    /** A first failure also has a fetch timestamp, but no balance to date. */
+    val lastSuccessfulSync: Long? get() = snapshot?.takeIf { it.balances.isNotEmpty() }?.fetchedAt
 }
 
 object CreditNumbers {
@@ -254,8 +263,7 @@ object CreditSeverity {
     /** Severity of an entry as of [nowMs]; a snapshot with no balances has no age to judge. */
     fun of(entry: CreditEntry, nowMs: Long, staleAfterMs: Long): Severity {
         val base = base(entry.account, entry.snapshot)
-        val fetchedAt = entry.snapshot?.takeIf { it.balances.isNotEmpty() }?.fetchedAt
-        return aged(base, fetchedAt, nowMs, staleAfterMs)
+        return aged(base, entry.lastSuccessfulSync, nowMs, staleAfterMs)
     }
 
     /** The worst balance leads, so the figure shown is the one the colour is about. */

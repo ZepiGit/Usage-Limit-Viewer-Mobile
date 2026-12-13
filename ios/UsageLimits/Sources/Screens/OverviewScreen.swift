@@ -19,6 +19,7 @@ struct OverviewScreen: View {
     var body: some View {
         let glance = store.glance
         let layout = store.settings.overviewLayout
+        let usageByID = Dictionary(store.accounts.lazy.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later })
         let projection = glance.overview(filter: layout == .list ? filter : .all, at: store.now, in: store.timeZone)
         return NavigationStack {
             ScrollView {
@@ -42,7 +43,7 @@ struct OverviewScreen: View {
                             empty
                         } else if layout == .list {
                             filters(attentionCount: projection.attentionCount)
-                            accountList(projection.accounts, staleAfter: glance.staleAfter)
+                            accountList(projection.accounts, staleAfter: glance.staleAfter, usageByID: usageByID)
                             Text("The emphasised line is the account’s headline.")
                                 .usageFont(.small)
                                 .foregroundStyle(colors.faint)
@@ -50,7 +51,7 @@ struct OverviewScreen: View {
                         } else {
                             OverviewDials(entries: projection.accounts, now: store.now, staleAfter: glance.staleAfter,
                                 mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
-                                openAccount: openAccount, addAccount: { isAdding = true })
+                                usageByID: usageByID, openAccount: openAccount, addAccount: { isAdding = true })
                         }
                     } credits: {
                         OverviewCredits(entries: store.credits, now: store.now, staleAfter: glance.staleAfter,
@@ -210,7 +211,8 @@ struct OverviewScreen: View {
         }
     }
 
-    private func accountList(_ rows: [OverviewProjection.Entry], staleAfter: TimeInterval) -> some View {
+    private func accountList(_ rows: [OverviewProjection.Entry], staleAfter: TimeInterval,
+                             usageByID: [String: AccountUsage]) -> some View {
         UsageCard(padding: 0, spacing: 0) {
             if rows.isEmpty {
                 Text("No accounts match this filter.")
@@ -224,7 +226,8 @@ struct OverviewScreen: View {
                 Button { openAccount(row.id) } label: {
                     OverviewAccountContent(entry: row, staleAfter: staleAfter, now: store.now,
                         mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
-                        showSubscriptionTier: store.settings.showSubscriptionTier)
+                        showSubscriptionTier: store.settings.showSubscriptionTier,
+                        syncStatus: usageByID[row.id].map { SyncStatus(usage: $0, store: store) })
                 }
                 .buttonStyle(OverviewRowButtonStyle())
                 .accessibilityIdentifier("overview-account-\(row.id)")
@@ -297,6 +300,7 @@ struct OverviewAccountContent: View {
     let mode: PercentDisplay
     let calendar: Calendar
     let showSubscriptionTier: Bool
+    var syncStatus: SyncStatus? = nil
     var preview = false
 
     private var account: GlanceAccount { entry.account }
@@ -347,13 +351,15 @@ struct OverviewAccountContent: View {
                     Text("Sign-in expired · showing last known data")
                         .usageFont(.small).foregroundStyle(colors.negativeText)
                 }
-                if let message = account.statusMessage, !expired || message != NotificationEvaluator.signInExpiredMessage {
-                    Text(verbatim: DisplayText.stored(message)).usageFont(.small).foregroundStyle(colors.muted)
+                if !expired || account.statusMessage != NotificationEvaluator.signInExpiredMessage,
+                   let message = usageStatusMessage(account, paused: syncStatus?.paused == true) {
+                    Text(verbatim: message).usageFont(.small).foregroundStyle(colors.muted)
                 }
                 if !expired && [.stale, .error, .unknown].contains(account.severity) {
                     Text(verbatim: SeverityPalette.label(account.severity))
                         .usageFont(.small).foregroundStyle(colors.muted)
                 }
+                if let syncStatus { syncStatus }
             }
             .padding(.leading, preview ? 28 : 38)
         }

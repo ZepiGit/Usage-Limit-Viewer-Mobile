@@ -1,11 +1,15 @@
 package com.usagelimits.statusicon
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.core.graphics.createBitmap
+import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.StatusIcon
 import com.usagelimits.core.model.StatusIconContent
+import com.usagelimits.feature.credits.creditIcon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,6 +135,25 @@ class StatusIconRenderingTest {
         val small = trueSize(StatusIconRenderer.render(provider, StatusIcon(figure(42), outdated = false), density), density)
         val columns = small.width * 16 / 36
         return BooleanArray(columns * small.height) { i -> Color.alpha(small.getPixel(i % columns, i / columns)) >= 128 }
+    }
+
+    @Test
+    fun `credit pins distinguish providers at status bar size and retain the stale underline`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val density = 1.75f
+        fun credit(provider: CreditProviderId, outdated: Boolean): Bitmap = StatusIconRenderer.renderCredit(
+            checkNotNull(context.getDrawable(creditIcon(provider))), StatusIcon(StatusIconContent.None, outdated), density,
+        )
+        val masks = CreditProviderId.entries.map { provider ->
+            val current = credit(provider, outdated = false)
+            assertFalse(provider.id, current.underlineBand())
+            assertTrue(provider.id, credit(provider, outdated = true).underlineBand())
+            val small = trueSize(current, density)
+            val mask = small.region(0, small.width).map { Color.alpha(it) >= 128 }
+            assertTrue(provider.id, mask.any { it })
+            mask
+        }
+        assertEquals("each credit provider has its own silhouette", masks.size, masks.toSet().size)
     }
 
     @Test

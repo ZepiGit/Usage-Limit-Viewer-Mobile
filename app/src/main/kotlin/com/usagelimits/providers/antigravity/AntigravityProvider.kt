@@ -136,7 +136,7 @@ class AntigravityProvider(
         }
 
         redirect.error?.let {
-            throw ProviderException.LoginCancelled(redirect.errorDescription ?: it)
+            throw ProviderException.LoginCancelled.refused(it)
         }
 
         val returnedState = redirect.state
@@ -253,6 +253,7 @@ class AntigravityProvider(
      */
     private suspend fun resolveProjectId(credentials: OAuthCredentials): Pair<String, String?> {
         var lastError: ProviderException? = null
+        var sawNoProject = false
 
         // Same reasoning as the quota read: which host serves a given account varies, and this
         // call gates account creation, so a single pinned host turns a rollout difference into
@@ -267,12 +268,13 @@ class AntigravityProvider(
                 )
                 val payload = JsonSupport.parseObject(response.body)
                 extractProjectId(payload)?.let { return it to extractTierName(payload) }
+                sawNoProject = true
             } catch (e: ProviderException) {
                 lastError = e
             }
         }
 
-        lastError?.let { throw it }
+        if (!sawNoProject) lastError?.let { throw it }
         throw ProviderException.MalformedPayload(
             "loadCodeAssist returned no GCP project id. If this account has never used " +
                 "Antigravity, sign in to the desktop client once to provision it, then add it here.",

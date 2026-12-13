@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alertui_quiet_hours">Quiet hours</string>
+    <string name="alertui_quiet_help">Quiet hours use local time and can run overnight. Usage and balance threshold alerts are skipped, not sent later.</string>
+    <string name="alertui_quiet_start">Quiet hours start</string>
+    <string name="alertui_quiet_end">Quiet hours end</string>
+    <string name="alertui_same_time">The times match. Choose a different end time to pause alerts.</string>
+    <string name="alertui_low_credit">Low prepaid balance</string>
+    <string name="alertui_low_help">Warn once when a balance falls below its threshold. You can change the threshold in the credit account.</string>
+    <string name="alertui_providers">Provider rules</string>
+    <string name="alertui_usage_providers">Usage providers</string>
+    <string name="alertui_credit_providers">Credit providers</string>
+    <string name="alertui_usage_accounts">Usage accounts</string>
+    <string name="alertui_credit_accounts">Credit accounts</string>
+    <string name="alertui_rules_help">Account rules override provider rules. Quiet hours and the alert types you selected still apply.</string>
+    <string name="alertui_default">Default</string>
+    <string name="alertui_inherit">Use provider rule</string>
+    <string name="alertui_allow">Allow alerts</string>
+    <string name="alertui_block">Block alerts</string>
+    <string name="alertui_muted">Muted in account details. Unmute there to apply this rule.</string>
+    <string name="alertui_account">%1$s · %2$s</string>
+</resources>

@@ -58,7 +58,7 @@ object CreditWidgetBuilder {
                     providerName = entry.account.provider.displayName,
                     balances = CreditSeverity.worstFirst(entry),
                     severity = CreditSeverity.of(entry, nowMs, staleAfterMs),
-                    fetchedAt = entry.snapshot?.takeIf { it.balances.isNotEmpty() }?.fetchedAt,
+                    fetchedAt = entry.lastSuccessfulSync,
                     statusMessage = entry.snapshot?.error,
                 )
             }.sortedBy { it.severity.urgency },

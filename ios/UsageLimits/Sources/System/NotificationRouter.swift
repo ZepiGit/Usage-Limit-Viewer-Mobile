@@ -1,35 +1,32 @@
 import Foundation
 import UserNotifications
 
-/// Delivers tapped account IDs to the app. The Kit router decides their destination once the
-/// register is available; this adapter only buffers delivery until the app installs its handler.
+/// Keeps the most recent tap until the app installs its handler, including on cold launch.
 @MainActor
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     static let shared = NotificationRouter()
 
-    /// Set by the app once its first view is up. Held rather than published because there is
-    /// exactly one consumer and a tap is an event, not a state.
-    ///
-    /// A tap that arrives BEFORE the consumer is installed — a cold launch from the alert
-    /// itself, where the delegate fires ahead of the root view's `.task` — is kept and handed
-    /// over the moment the consumer appears. Dropped, the one tap most worth routing was the
-    /// one that never was.
-    var onAccountTapped: ((String) -> Void)? {
+    enum Destination: Sendable {
+        case account(String)
+        case credits
+    }
+
+    var onTap: ((Destination) -> Void)? {
         didSet {
-            guard let handler = onAccountTapped, let identifier = pendingAccountID else { return }
-            pendingAccountID = nil
-            handler(identifier)
+            guard let onTap, let pending else { return }
+            self.pending = nil
+            onTap(pending)
         }
     }
 
-    private var pendingAccountID: String?
+    private var pending: Destination?
 
-    private func route(_ identifier: String) {
-        if let handler = onAccountTapped {
-            handler(identifier)
+    private func route(_ destination: Destination) {
+        if let onTap {
+            onTap(destination)
         } else {
-            pendingAccountID = identifier
+            pending = destination
         }
     }
 
@@ -47,19 +44,22 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     ///
     /// Under Swift 6 strict concurrency the completion-handler form cannot be written from a
     /// main-actor class: the handler is not `Sendable`, so hopping to the main actor to read
-    /// `onAccountTapped` and then calling it is "sending 'completionHandler' risks causing data
-    /// races" — the exact error the real SDK build produced, which the Linux shim could not.
-    /// The `async` form has no handler to send. Only the extracted id, a `String`, crosses the
-    /// isolation boundary; `response` itself is read here and never escapes.
+    /// `onTap` and then calling it is "sending 'completionHandler' risks causing data races".
+    /// Only the destination crosses the isolation boundary; `response` never escapes.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let identifier = response.notification.request.content.userInfo["accountId"] as? String
-        guard let identifier, !identifier.isEmpty else { return }
-        await MainActor.run {
-            NotificationRouter.shared.route(identifier)
+        let info = response.notification.request.content.userInfo
+        let destination: Destination
+        if let id = info["creditAccountId"] as? String, !id.isEmpty {
+            destination = .credits
+        } else if let id = info["accountId"] as? String, !id.isEmpty {
+            destination = .account(id)
+        } else {
+            return
         }
+        await MainActor.run { NotificationRouter.shared.route(destination) }
     }
 
     /// Shows an alert that arrives while the app is in the foreground.

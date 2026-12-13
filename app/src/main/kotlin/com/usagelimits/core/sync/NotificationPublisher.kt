@@ -8,10 +8,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.usagelimits.navigation.ExternalRequest
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import com.usagelimits.R
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.database.DirectTransactionRunner
@@ -19,15 +24,31 @@ import com.usagelimits.core.database.TransactionRunner
 import com.usagelimits.core.database.NotificationDao
 import com.usagelimits.core.database.NotificationEventEntity
 import com.usagelimits.core.database.NotificationStateEntity
+import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.creditPinId
+import com.usagelimits.core.notifications.CreditAlertEvaluator
+import com.usagelimits.core.notifications.CreditAlertState
 import com.usagelimits.core.notifications.NotificationEvaluator
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.SettingsStore
+import com.usagelimits.core.settings.settingsCorruptionHandler
+import com.usagelimits.navigation.ExternalRequest
 import com.usagelimits.ui.text.ResourceNotificationTexts
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+
+// The Room usage ledger has a foreign key to usage accounts, not to prepaid accounts.
+private val Context.creditAlertStore by preferencesDataStore(
+    name = "credit_alerts",
+    corruptionHandler = settingsCorruptionHandler,
+)
 
 /**
  * Turns a completed sync into at most one notification.
@@ -35,7 +56,7 @@ import kotlinx.serialization.json.Json
  * Two rules keep this from becoming spam. Every finding across every account is folded into a
  * single grouped notification posted to a stable id, so a later sync replaces the previous one
  * instead of stacking. And edge-triggered alerts — crossing a threshold, a reset drawing near,
- * a credit about to lapse — are claimed in the database before they are posted, so a limit the
+ * a credit about to lapse or a low balance — are claimed durably before posting, so a limit the
  * user has already been told about stays quiet on the next sync.
  *
  * Claiming before posting is deliberate. A database write cannot commit atomically with
@@ -65,6 +86,7 @@ class NotificationPublisher(
      * And the account list arrives from a read moments earlier; see `existingAccountIds`.
      */
     private val transactions: TransactionRunner = DirectTransactionRunner,
+    private val creditStore: DataStore<Preferences> = context.applicationContext.creditAlertStore,
 ) {
 
     /**
@@ -81,11 +103,40 @@ class NotificationPublisher(
      */
     private val serial = Mutex()
 
-    /** Publishes alerts for the accounts [readAccounts] returns, read once this publication's turn has come. */
-    suspend fun publishFor(readAccounts: suspend () -> List<AccountUsage>): Unit =
-        serial.withLock { publish(readAccounts()) }
+    /** The original usage-only entry point remains for callers that do not have balances. */
+    suspend fun publishFor(readAccounts: suspend () -> List<AccountUsage>) =
+        publishFor(readCredits = null, readAccounts = readAccounts)
 
-    private suspend fun publish(accounts: List<AccountUsage>) {
+    /** Read both registers only once this publication's turn has come. */
+    suspend fun publishFor(
+        readCredits: (suspend () -> List<CreditEntry>)? = null,
+        readAccounts: suspend () -> List<AccountUsage>,
+    ) = serial.withLock {
+        val accounts = readAccounts()
+        // A failed read is not an empty register. Pruning against it would re-arm every dip.
+        val credits = readCredits?.let { read -> creditOperation("read balances") { read() } }
+        publish(accounts, credits)
+    }
+
+    /**
+     * A captured balance must finish posting before its row disappears. Only remove the account
+     * under this lock; pin release and its publication belong to the caller, after unlocking.
+     */
+    internal suspend fun removeCredit(id: String, remove: suspend (String) -> Unit) {
+        serial.withLock {
+            remove(id)
+            // A failed removal keeps the episode. If cleanup is interrupted, the next claim
+            // also checks the creation time so a replacement cannot inherit this account's dip.
+            creditOperation("forget balance") {
+                creditStore.edit { prefs ->
+                    val previous = creditStates(prefs)
+                    if (id in previous) prefs[CREDIT_STATES] = json.encodeToString(CREDIT_SERIALIZER, previous - id)
+                }
+            }
+        }
+    }
+
+    private suspend fun publish(accounts: List<AccountUsage>, credits: List<CreditEntry>?) {
         val settings = settingsStore.settings.first()
         val nowMs = now()
         // Read per run, not held: the language can change between syncs, and a line is composed
@@ -143,11 +194,17 @@ class NotificationPublisher(
             outcome to claimed
         }
 
-        if (!hasPermission()) return
+        val lowBalances = credits?.let {
+            creditOperation("claim balance alerts") { claimCredits(it, settings, nowMs) }
+        }.orEmpty()
+        if (!hasPermission() || settings.alertPolicy.isQuiet(nowMs)) return
 
         // Newly claimed events lead: the six-line cap must not push a fresh escalation below a
         // standing fact the user has already seen.
-        val alerts = claimed.map { it.line }.filter { it.isNotBlank() }
+        val alerts = buildList {
+            for (event in claimed) if (event.line.isNotBlank()) add(event.line)
+            for (entry in lowBalances) add(context.getString(R.string.notification_low_prepaid_balance, entry.account.label))
+        }
         val findings = alerts + outcome.standingFindings
 
         // A standing fact — "1 reset credit available" — is re-derived every sync. Posting it
@@ -158,22 +215,19 @@ class NotificationPublisher(
         val standingPrefs = context.getSharedPreferences(STANDING_PREFS, Context.MODE_PRIVATE)
         val lastStanding = standingPrefs.getString(STANDING_FINGERPRINT, null)
         val standingNow = fingerprint(outcome.standingFindings)
-        // Update the fingerprint even when nothing posts, so a cleared condition can alert again
-        // if it returns. Clearing a condition does not dismiss an existing notification.
-        if (standingNow != lastStanding) {
+        // A cleared condition can alert again on its return. Never erase an unread alert.
+        if (standingNow.isEmpty() && standingNow != lastStanding) {
             standingPrefs.edit().putString(STANDING_FINGERPRINT, standingNow).apply()
         }
         if (!shouldPost(alerts, outcome.standingFindings, lastStanding)) return
 
-        if (findings.isEmpty()) {
-            // Retain alerts until the user dismisses them or a later refresh replaces them;
-            // a sync with no new findings must not erase an unread alert.
-            return
-        }
-
         ensureChannel()
 
-        val title = if (findings.size == 1) findings.first() else titleForCount(context.resources, findings.size)
+        val title = when {
+            findings.size == 1 -> findings.first()
+            lowBalances.isEmpty() -> titleForCount(context.resources, findings.size)
+            else -> context.resources.getQuantityString(R.plurals.notification_combined_title, findings.size, findings.size)
+        }
         val style = NotificationCompat.InboxStyle().also { style ->
             findings.take(MAX_LINES).forEach(style::addLine)
             if (findings.size > MAX_LINES) {
@@ -181,12 +235,14 @@ class NotificationPublisher(
             }
         }
 
+        val target = ExternalRequest.openOverview(context).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (findings.size == 1 && lowBalances.isNotEmpty()) {
+            target.putExtra(ExternalRequest.EXTRA_ACCOUNT_ID, creditPinId(lowBalances.single().id))
+        }
         val intent = android.app.PendingIntent.getActivity(
             context,
             0,
-            // An alert is about the whole register: it opens Overview, also over a detail or
-            // another tab the app was left on.
-            ExternalRequest.openOverview(context).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            target,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -203,13 +259,53 @@ class NotificationPublisher(
             .setSilent(alerts.isEmpty())
             .build()
 
-        runCatching {
-            try {
-                NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-            } catch (_: SecurityException) {
-                // Permission can be revoked after hasPermission(); claimed events stay consumed.
-            }
+        // Either ledger write can straddle the start of quiet hours.
+        if (settings.alertPolicy.isQuiet(now())) return
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission can be revoked after hasPermission(); claimed events stay consumed.
+            return
         }
+        if (standingNow.isNotEmpty() && standingNow != lastStanding) {
+            standingPrefs.edit().putString(STANDING_FINGERPRINT, standingNow).apply()
+        }
+    }
+
+    private suspend fun claimCredits(entries: List<CreditEntry>, settings: AppSettings, nowMs: Long): List<CreditEntry> {
+        var alerts = emptyList<CreditEntry>()
+        // DataStore serializes the read/evaluate/write and returns only after a successful commit.
+        creditStore.edit { prefs ->
+            val previous = creditStates(prefs)
+            val outcome = CreditAlertEvaluator.evaluate(
+                entries, settings.alertPolicy, previous, nowMs, Severity.staleAfterMs(settings.syncIntervalMinutes),
+            )
+            if (previous != outcome.states) {
+                prefs[CREDIT_STATES] = json.encodeToString(CREDIT_SERIALIZER, outcome.states)
+            }
+            alerts = outcome.alerts
+        }
+        return alerts
+    }
+
+    private fun creditStates(prefs: Preferences): Map<String, CreditAlertState> {
+        val raw = prefs[CREDIT_STATES] ?: return emptyMap()
+        return try {
+            json.decodeFromString(CREDIT_SERIALIZER, raw)
+        } catch (_: SerializationException) {
+            // As with an unreadable usage state, the next valid measurement starts afresh.
+            emptyMap()
+        }
+    }
+
+    /** Failure of the separate credit store must not cost an already-claimed usage alert. */
+    private suspend fun <T> creditOperation(step: String, action: suspend () -> T): T? = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w("NotificationPublisher", "Could not $step", error)
+        null
     }
 
     private fun ensureChannel() {
@@ -237,6 +333,8 @@ class NotificationPublisher(
         raw?.let { runCatching { json.decodeFromString(WINDOWS_SERIALIZER, it) }.getOrNull() }.orEmpty()
 
     companion object {
+        private val CREDIT_STATES = stringPreferencesKey("episodes")
+        private val CREDIT_SERIALIZER = MapSerializer(String.serializer(), CreditAlertState.serializer())
         private val WINDOWS_SERIALIZER = MapSerializer(String.serializer(), NotificationEvaluator.WindowState.serializer())
         internal const val STANDING_PREFS = "usage_limits_notifications"
         internal const val STANDING_FINGERPRINT = "standing_fingerprint"

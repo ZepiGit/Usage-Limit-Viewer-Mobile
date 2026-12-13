@@ -1,11 +1,11 @@
 package com.usagelimits.core.database
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import com.usagelimits.core.model.UsageSample
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -70,10 +70,35 @@ interface UsageSnapshotDao {
 
     @Query("DELETE FROM usage_snapshots WHERE accountId = :accountId")
     suspend fun deleteForAccount(accountId: String)
+
+    @Query("""
+        SELECT windowId, fetchedAt, resetAt, usedPercent FROM usage_samples
+        WHERE accountId = :accountId AND fetchedAt BETWEEN :cutoff AND :now
+        ORDER BY fetchedAt, windowId
+    """)
+    suspend fun history(accountId: String, cutoff: Long, now: Long): List<UsageSample>
+
+    @Upsert
+    suspend fun upsertSamples(samples: List<UsageSampleEntity>)
+
+    /** Keep the newest readings, with the same tie-break as UsageTrends.retained. */
+    @Query("""
+        DELETE FROM usage_samples WHERE accountId = :accountId AND (
+            fetchedAt NOT BETWEEN :cutoff AND :now OR rowid IN (
+                SELECT rowid FROM usage_samples
+                WHERE accountId = :accountId AND fetchedAt BETWEEN :cutoff AND :now
+                ORDER BY fetchedAt DESC, windowId DESC LIMIT -1 OFFSET :maxSamples
+            )
+        )
+    """)
+    suspend fun pruneSamples(accountId: String, cutoff: Long, now: Long, maxSamples: Int)
 }
 
 @Dao
 interface WidgetConfigDao {
+    @Query("SELECT * FROM widget_configs ORDER BY appWidgetId")
+    suspend fun getAll(): List<WidgetConfigEntity>
+
     @Query("SELECT * FROM widget_configs WHERE appWidgetId = :appWidgetId")
     fun observe(appWidgetId: Int): Flow<WidgetConfigEntity?>
 

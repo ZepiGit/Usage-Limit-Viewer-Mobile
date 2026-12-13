@@ -1,16 +1,10 @@
 import Foundation
 
-/// The app and widget share this wire contract across separate processes.
-/// Encode and decode the complete reduced snapshot without recomputing its derived
-/// values so the app and home screen retain the same verdict.
-public enum GlanceSnapshotCodec {
-
-    /// The file name inside the shared container, so neither side hard-codes it twice.
-    public static let fileName = "glance-snapshot.json"
-
+/// The account register and widget snapshot both need to preserve exact fetch and reset instants.
+enum SnapshotJSON {
     private static let iso8601 = Date.ISO8601FormatStyle()
 
-    private static func encoder() -> JSONEncoder {
+    static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var value = encoder.singleValueContainer()
@@ -27,7 +21,7 @@ public enum GlanceSnapshotCodec {
         return encoder
     }
 
-    private static func decoder() -> JSONDecoder {
+    static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer()
@@ -38,9 +32,18 @@ public enum GlanceSnapshotCodec {
         }
         return decoder
     }
+}
+
+/// The app and widget share this wire contract across separate processes.
+/// Encode and decode the complete reduced snapshot without recomputing its derived
+/// values so the app and home screen retain the same verdict.
+public enum GlanceSnapshotCodec {
+
+    /// The file name inside the shared container, so neither side hard-codes it twice.
+    public static let fileName = "glance-snapshot.json"
 
     public static func encode(_ snapshot: GlanceSnapshot) throws -> Data {
-        try encoder().encode(snapshot)
+        try SnapshotJSON.encoder().encode(snapshot)
     }
 
     /// Decodes, or reports the empty snapshot.
@@ -51,7 +54,7 @@ public enum GlanceSnapshotCodec {
     /// laundered into a reassuring tile.
     public static func decode(_ data: Data?) -> GlanceSnapshot {
         guard let data, !data.isEmpty else { return .empty }
-        return (try? decoder().decode(GlanceSnapshot.self, from: data)) ?? .empty
+        return (try? SnapshotJSON.decoder().decode(GlanceSnapshot.self, from: data)) ?? .empty
     }
 
     /// Writes the snapshot into a container directory, atomically.
@@ -124,7 +127,12 @@ public enum GlanceSnapshotCodec {
         case .missing: return .missing
         case .unreadable: return .unreadable
         case .corrupt: return .corrupt
-        case .decoded(let snapshot): return snapshot.credits.isEmpty ? .empty : .loaded(snapshot)
+        case .decoded(let snapshot):
+            // Accessories still need the pin state when there are no cached Home Screen balances.
+            if snapshot.credits.isEmpty && !snapshot.lockScreenCreditUnavailable && snapshot.lockScreenCreditID == nil {
+                return .empty
+            }
+            return .loaded(snapshot)
         }
     }
 
@@ -148,7 +156,7 @@ public enum GlanceSnapshotCodec {
         // Zero bytes is the atomic writer caught mid-replace, not a decodable empty snapshot.
         guard !data.isEmpty else { return .corrupt }
 
-        guard let snapshot = try? decoder().decode(GlanceSnapshot.self, from: data) else {
+        guard let snapshot = try? SnapshotJSON.decoder().decode(GlanceSnapshot.self, from: data) else {
             return .corrupt
         }
         return .decoded(snapshot)

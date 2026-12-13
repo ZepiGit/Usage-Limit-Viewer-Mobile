@@ -1,5 +1,16 @@
 import Foundation
 
+/// The data state a compact credit pin can truthfully show. The raw values are shared with the
+/// Android status pin vector so a stale or reset balance is never mistaken for current money.
+public enum CreditPinStatus: String, Sendable, Equatable {
+    case failed
+    case unknown
+    case stale
+    case unlimited
+    case exhausted
+    case balance
+}
+
 public enum PinnedAccounts {
     public static let limit = 3
 
@@ -20,5 +31,32 @@ public enum PinnedAccounts {
     public static func resolve(keys: [String], accounts: [ProviderAccount]) -> [String] {
         let wanted = Set(keys)
         return accounts.filter { wanted.contains($0.pinKey) }.map(\.id)
+    }
+
+    /// Resolves the selected credit account only when its current instance still exists.
+    /// An absent key intentionally returns nil rather than falling back to the first balance.
+    public static func resolveCredit(key: String?, credits: [CreditEntry]) -> String? {
+        guard let key else { return nil }
+        return credits.first { $0.account.pinKey == key }?.id
+    }
+
+    /// Deletion also releases pins for legacy rows, whose keys have no instance suffix.
+    public static func creditKey(_ key: String?, belongsTo accountID: String) -> Bool {
+        guard let key else { return false }
+        return key == accountID || key.hasPrefix(accountID + "#")
+    }
+
+    /// Applies the shared precedence: a failed read wins over retained numbers; a missing amount
+    /// is unknown; then stale/reset, unlimited and exhausted states are decided in that order.
+    public static func creditStatus(
+        amount: Decimal?, label: String?, unlimited: Bool, failed: Bool,
+        fetchedAt: Date?, resetsAt: Date?, now: Date, staleAfter: TimeInterval
+    ) -> CreditPinStatus {
+        if failed { return .failed }
+        guard let amount, let fetchedAt, label != "Unavailable" else { return .unknown }
+        if CreditSeverity.aged(base: .healthy, fetchedAt: fetchedAt, now: now, staleAfter: staleAfter,
+                               resetsAt: resetsAt) == .stale { return .stale }
+        if unlimited { return .unlimited }
+        return amount <= 0 ? .exhausted : .balance
     }
 }

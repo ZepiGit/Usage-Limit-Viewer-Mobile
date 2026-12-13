@@ -1,5 +1,6 @@
 package com.usagelimits.core.oauth
 
+import com.usagelimits.core.network.LoginCancellationReason
 import com.usagelimits.core.network.ProviderException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -52,6 +53,17 @@ class LoopbackServerTest {
 
         assertEquals("Login timed out", error.message)
         assertTrue("port $port was still bound after the timeout", portIsFree(port))
+    }
+
+    @Test(timeout = 30_000)
+    fun `an already expired redirect deadline reports a browser timeout`() {
+        LoopbackServer(0).use { server ->
+            server.start()
+            val error = assertThrows(ProviderException.LoginCancelled::class.java) {
+                runBlocking { server.awaitRedirect(timeoutMs = 0) }
+            }
+            assertEquals(LoginCancellationReason.BROWSER_TIMEOUT, error.reason)
+        }
     }
 
     @Test(timeout = 30_000)

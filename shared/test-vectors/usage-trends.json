@@ -1,0 +1,275 @@
+{
+  "description": "Times are minutes from 2024-03-31 00:00 UTC (originMs). Current is the index of the displayed snapshot's window in readings. Daily lists the seven local days ending today: sum increases at observation time, null without comparable readings, zero for measured flat. A decrease, reset change, expired cycle or gap over four hours interrupts a run. Forecast extrapolates the latest continuous six-hour suffix from its first to last reading, only with three readings over at least ten minutes, a gain within the last hour, and a future estimate strictly before a known reset. Retention and capture list zero-based source indices or IDs in expected order.",
+  "originMs": 1711843200000,
+  "vectors": [
+    {
+      "name": "Unsorted and interleaved meters, correction at the same instant, future sample ignored",
+      "zone": "UTC", "now": 30, "current": 0,
+      "readings": [
+        {"id":"a", "minute":30, "reset":120, "used":60},
+        {"id":"a", "minute":0, "reset":120, "used":20},
+        {"id":"a", "minute":15, "reset":120, "used":80},
+        {"id":"b", "minute":20, "reset":120, "used":99},
+        {"id":"a", "minute":15, "reset":120, "used":40},
+        {"id":"a", "minute":35, "reset":120, "used":99}
+      ],
+      "daily": [null, null, null, null, null, null, 40], "forecast": 60
+    },
+    {
+      "name": "Berlin spring-forward Sunday runs from minute -60 to 1320, not for 24 hours",
+      "zone": "Europe/Berlin", "now": 1330, "current": 7,
+      "readings": [
+        {"id":"a", "minute":-80, "reset":1500, "used":0},
+        {"id":"a", "minute":-70, "reset":1500, "used":5},
+        {"id":"a", "minute":-60, "reset":1500, "used":8},
+        {"id":"a", "minute":0, "reset":1500, "used":15},
+        {"id":"a", "minute":60, "reset":1500, "used":20},
+        {"id":"a", "minute":1290, "reset":1500, "used":20},
+        {"id":"a", "minute":1320, "reset":1500, "used":40},
+        {"id":"a", "minute":1330, "reset":1500, "used":60}
+      ],
+      "daily": [null, null, null, null, 5, 15, 40], "forecast": 1370
+    },
+    {
+      "name": "A pre-chart baseline counts the first observed change but not yesterday's changes",
+      "zone": "UTC", "now": 0, "current": 2,
+      "readings": [
+        {"id":"a", "minute":-8670, "reset":100, "used":1},
+        {"id":"a", "minute":-8650, "reset":100, "used":5},
+        {"id":"a", "minute":-8640, "reset":100, "used":11.5}
+      ],
+      "daily": [6.5, null, null, null, null, null, null], "forecast": null
+    },
+    {
+      "name": "A first observation is not consumption",
+      "zone": "UTC", "now": 12, "current": 0,
+      "readings": [{"id":"a", "minute":12, "reset":90, "used":90}],
+      "daily": [null, null, null, null, null, null, null], "forecast": null
+    },
+    {
+      "name": "Repeated refresh at the same instant cannot supply a third observation",
+      "zone": "UTC", "now": 15, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":100, "used":20},
+        {"id":"a", "minute":15, "reset":100, "used":40},
+        {"id":"a", "minute":15, "reset":100, "used":50}
+      ],
+      "daily": [null, null, null, null, null, null, 30], "forecast": null
+    },
+    {
+      "name": "Nine minutes of rapid polling is not a trend",
+      "zone": "UTC", "now": 9, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":90, "used":10},
+        {"id":"a", "minute":4, "reset":90, "used":20},
+        {"id":"a", "minute":9, "reset":90, "used":30}
+      ],
+      "daily": [null, null, null, null, null, null, 20], "forecast": null
+    },
+    {
+      "name": "Minimum ten-minute span, forecast anchored to measurement not render time",
+      "zone": "UTC", "now": 13, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":31, "used":10},
+        {"id":"a", "minute":5, "reset":31, "used":25},
+        {"id":"a", "minute":10, "reset":31, "used":40}
+      ],
+      "daily": [null, null, null, null, null, null, 30], "forecast": 30
+    },
+    {
+      "name": "Measured flat is zero, unlike missing data",
+      "zone": "UTC", "now": 30, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":120, "used":25},
+        {"id":"a", "minute":15, "reset":120, "used":25},
+        {"id":"a", "minute":30, "reset":120, "used":25}
+      ],
+      "daily": [null, null, null, null, null, null, 0], "forecast": null
+    },
+    {
+      "name": "A drop interrupts the slope but does not subtract from measured use",
+      "zone": "UTC", "now": 30, "current": 3,
+      "readings": [
+        {"id":"a", "minute":0, "reset":300, "used":5},
+        {"id":"a", "minute":10, "reset":300, "used":45},
+        {"id":"a", "minute":20, "reset":300, "used":10},
+        {"id":"a", "minute":30, "reset":300, "used":20}
+      ],
+      "daily": [null, null, null, null, null, null, 50], "forecast": null
+    },
+    {
+      "name": "A different reset breaks continuity even if the new reading is higher",
+      "zone": "UTC", "now": 45, "current": 3,
+      "readings": [
+        {"id":"a", "minute":0, "reset":90, "used":5},
+        {"id":"a", "minute":15, "reset":90, "used":35},
+        {"id":"a", "minute":30, "reset":300, "used":80},
+        {"id":"a", "minute":45, "reset":300, "used":90}
+      ],
+      "daily": [null, null, null, null, null, null, 40], "forecast": null
+    },
+    {
+      "name": "Two cycles in one day can consume over one hundred percentage points",
+      "zone": "UTC", "now": 45, "current": 3,
+      "readings": [
+        {"id":"a", "minute":0, "reset":20, "used":10},
+        {"id":"a", "minute":15, "reset":20, "used":90},
+        {"id":"a", "minute":30, "reset":100, "used":10},
+        {"id":"a", "minute":45, "reset":100, "used":80}
+      ],
+      "daily": [null, null, null, null, null, null, 150], "forecast": null
+    },
+    {
+      "name": "A reading exactly at the old reset cannot extend that cycle",
+      "zone": "UTC", "now": 20, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":20, "used":10},
+        {"id":"a", "minute":10, "reset":20, "used":20},
+        {"id":"a", "minute":20, "reset":20, "used":30}
+      ],
+      "daily": [null, null, null, null, null, null, 10], "forecast": null
+    },
+    {
+      "name": "An estimate at the reset is not exhaustion before reset",
+      "zone": "UTC", "now": 20, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":30, "used":40},
+        {"id":"a", "minute":10, "reset":30, "used":60},
+        {"id":"a", "minute":20, "reset":30, "used":80}
+      ],
+      "daily": [null, null, null, null, null, null, 40], "forecast": null
+    },
+    {
+      "name": "A slow trend would exhaust after reset",
+      "zone": "UTC", "now": 20, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":60, "used":10},
+        {"id":"a", "minute":10, "reset":60, "used":12},
+        {"id":"a", "minute":20, "reset":60, "used":15}
+      ],
+      "daily": [null, null, null, null, null, null, 5], "forecast": null
+    },
+    {
+      "name": "Never present a prediction that has already elapsed",
+      "zone": "UTC", "now": 30, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":90, "used":40},
+        {"id":"a", "minute":10, "reset":90, "used":60},
+        {"id":"a", "minute":20, "reset":90, "used":80}
+      ],
+      "daily": [null, null, null, null, null, null, 40], "forecast": null
+    },
+    {
+      "name": "The last success is stale at one hour",
+      "zone": "UTC", "now": 90, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":900, "used":10},
+        {"id":"a", "minute":15, "reset":900, "used":15},
+        {"id":"a", "minute":30, "reset":900, "used":20}
+      ],
+      "daily": [null, null, null, null, null, null, 10], "forecast": null
+    },
+    {
+      "name": "Four hours and one minute is a gap, not thirty measured points",
+      "zone": "UTC", "now": 261, "current": 3,
+      "readings": [
+        {"id":"a", "minute":0, "reset":900, "used":10},
+        {"id":"a", "minute":10, "reset":900, "used":20},
+        {"id":"a", "minute":251, "reset":900, "used":50},
+        {"id":"a", "minute":261, "reset":900, "used":60}
+      ],
+      "daily": [null, null, null, null, null, null, 20], "forecast": null
+    },
+    {
+      "name": "A four-hour interval is still comparable",
+      "zone": "UTC", "now": 300, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":600, "used":10},
+        {"id":"a", "minute":240, "reset":600, "used":30},
+        {"id":"a", "minute":300, "reset":600, "used":60}
+      ],
+      "daily": [null, null, null, null, null, null, 50], "forecast": 540
+    },
+    {
+      "name": "A fresh reading cannot revive an hour-old gain",
+      "zone": "UTC", "now": 70, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":880, "used":10},
+        {"id":"a", "minute":10, "reset":880, "used":20},
+        {"id":"a", "minute":70, "reset":880, "used":20}
+      ],
+      "daily": [null, null, null, null, null, null, 10], "forecast": null
+    },
+    {
+      "name": "Discard gains outside the six-hour forecast lookback, not from the chart",
+      "zone": "UTC", "now": 370, "current": 4,
+      "readings": [
+        {"id":"a", "minute":0, "reset":700, "used":1},
+        {"id":"a", "minute":170, "reset":700, "used":50},
+        {"id":"a", "minute":200, "reset":700, "used":55},
+        {"id":"a", "minute":360, "reset":700, "used":75},
+        {"id":"a", "minute":370, "reset":700, "used":90}
+      ],
+      "daily": [null, null, null, null, null, null, 89], "forecast": 420
+    },
+    {
+      "name": "Unstated resets allow observed gains but not a forecast",
+      "zone": "UTC", "now": 10, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":null, "used":0},
+        {"id":"a", "minute":5, "reset":null, "used":50},
+        {"id":"a", "minute":10, "reset":null, "used":90}
+      ],
+      "daily": [null, null, null, null, null, null, 90], "forecast": null
+    },
+    {
+      "name": "History ahead of the displayed snapshot must not drive its estimate",
+      "zone": "UTC", "now": 31, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":190, "used":10},
+        {"id":"a", "minute":10, "reset":190, "used":20},
+        {"id":"a", "minute":20, "reset":190, "used":40},
+        {"id":"a", "minute":30, "reset":190, "used":60}
+      ],
+      "daily": [null, null, null, null, null, null, 50], "forecast": null
+    },
+    {
+      "name": "Already exhausted is not a future event",
+      "zone": "UTC", "now": 20, "current": 2,
+      "readings": [
+        {"id":"a", "minute":0, "reset":120, "used":10},
+        {"id":"a", "minute":10, "reset":120, "used":80},
+        {"id":"a", "minute":20, "reset":120, "used":100}
+      ],
+      "daily": [null, null, null, null, null, null, 90], "forecast": null
+    }
+  ],
+  "retention": {
+    "now": 0, "capacity": 32768,
+    "fiveMinuteWindows": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"],
+    "dailyAtMidnightUTC": [1, 1, 1, 1, 1, 1, 1],
+    "readings": [
+      {"id":"b", "minute":0, "reset":null, "used":10},
+      {"id":"a", "minute":-11521, "reset":null, "used":1},
+      {"id":"a", "minute":-11520, "reset":null, "used":2},
+      {"id":"a", "minute":0, "reset":4, "used":3},
+      {"id":"a", "minute":0, "reset":9, "used":5},
+      {"id":"a", "minute":1, "reset":9, "used":6},
+      {"id":"a", "minute":-10, "reset":9, "used":110}
+    ],
+    "keep": [2, 4, 0]
+  },
+  "capture": {
+    "windows": [
+      {"id":"measured", "used":0, "measured":true, "exhausted":false},
+      {"id":"retained", "used":42, "measured":false, "exhausted":false},
+      {"id":"unstated", "used":null, "measured":true, "exhausted":false},
+      {"id":"nonfinite", "used":"NaN", "measured":true, "exhausted":false},
+      {"id":"negative", "used":-1, "measured":true, "exhausted":false},
+      {"id":"overflow", "used":101, "measured":true, "exhausted":false},
+      {"id":"blocked", "used":40, "measured":true, "exhausted":true},
+      {"id":"depleted", "used":100, "measured":true, "exhausted":true}
+    ],
+    "ok": ["measured", "depleted"], "partial": ["measured", "depleted"], "failed": []
+  }
+}

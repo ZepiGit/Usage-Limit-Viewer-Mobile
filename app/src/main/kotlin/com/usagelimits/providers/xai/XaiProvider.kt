@@ -222,8 +222,8 @@ class XaiProvider(
                     delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
-                ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->
-                    throw ProviderException.LoginCancelled("Device login was not completed ($error)")
+                ERROR_EXPIRED_TOKEN -> throw ProviderException.LoginCancelled.deviceExpired()
+                ERROR_ACCESS_DENIED, "invalid_scope", "insufficient_scope" -> throw ProviderException.LoginCancelled.refused(error)
 
                 // An unknown terminal code stops the loop rather than polling to expiry
                 // against an endpoint that has already made up its mind.
@@ -231,7 +231,7 @@ class XaiProvider(
             }
         }
 
-        throw ProviderException.LoginCancelled("Device login expired before it was approved")
+        throw ProviderException.LoginCancelled.deviceExpired()
     }
 
     override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials {
