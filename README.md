@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.4"><img src="https://img.shields.io/github/v/release/ZepiGit/Usage-Limit-Viewer-Mobile?label=GitHub%20Releases&style=for-the-badge" height="28" alt="Download v0.5.4 from GitHub Releases"></a>
+  <a href="https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/latest"><img src="https://img.shields.io/github/v/release/ZepiGit/Usage-Limit-Viewer-Mobile?label=GitHub%20Releases&style=for-the-badge" height="28" alt="Download the latest GitHub release"></a>
   &nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ZepiGit/Usage-Limit-Viewer-Mobile?style=for-the-badge" height="28" alt="MIT license"></a>
 </p>
@@ -73,6 +73,8 @@ The same Ollama key can be a usage account and a credit account. Anthropic and O
 
 ## Reading your usage
 
+After an update, the first time you open the app you’ll see the installed version and a short list of changes. A fresh install skips this notice.
+
 Open a usage account to see **Daily consumption** for the last seven days. The bars compare days within each limit. A drop from 70% left to 60% left counts as 10 percentage points. Gaps and resets can hide usage; **No data** does not mean zero. When recent readings suggest you’ll run out before the next known reset, the app estimates how long you have left. The estimate needs at least three readings and an increase within the last hour, even if you refresh less often.
 
 **Settings → Diagnostics → Refresh by account** on Android or **Settings → Refresh by account** on iOS shows the last successful update, the last attempt and an estimate of the next refresh for usage and credit accounts. The system decides when background refreshes run. If a provider has paused automatic refresh, check the time shown before retrying. For an expired session, sign in again with the same account. For a rejected key, check the [key type, region and permissions](docs/PROVIDERS.md).
@@ -110,7 +112,7 @@ The app talks straight to each service. There is no server, no proxy and no trac
 </h2>
 
 
-Get the signed Android APK of [0.5.4](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/tag/v0.5.4) from GitHub Releases or from the Orion Store:&nbsp;<a href="https://rookieenough.github.io/Orion-Data/app/?id=usage-limit-viewer-mobile"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" height="44" alt="Get it on Orion Store" valign="middle"></a>
+Get the signed Android APK of the [latest release](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/releases/latest) from GitHub Releases or from the Orion Store:&nbsp;<a href="https://rookieenough.github.io/Orion-Data/app/?id=usage-limit-viewer-mobile"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" height="44" alt="Get it on Orion Store" valign="middle"></a>
 
 **Android** (SDK Platform 37, JDK 21), from the repository root:
 
@@ -126,7 +128,7 @@ swift test --package-path ios/UsageLimitsKit   # run the shared logic tests
 cd ios/UsageLimits && xcodegen generate         # create the Xcode project
 ```
 
-Open the generated project in Xcode to sign and run it. 0.5.4 also ships an unsigned iOS archive; this repository has no App Store listing.
+Open the generated project in Xcode to sign and run it. GitHub Releases also includes an unsigned iOS archive; this repository has no App Store listing.
 
 A [click-through demo](https://raw.githack.com/ZepiGit/Usage-Limit-Viewer-Mobile/e63f204ab5e8e7b4ea86983734903620715d57ed/docs/demo/index.html) shows the screens in a browser. Build notes and the rest of the reference are in [Details](docs/DETAILS.md). Found a problem? Open an [issue](https://github.com/ZepiGit/Usage-Limit-Viewer-Mobile/issues/new/choose).
 

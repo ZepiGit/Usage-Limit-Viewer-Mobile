@@ -24,6 +24,7 @@ import com.usagelimits.ui.theme.colors
 import com.usagelimits.feature.settings.AppIcon
 import com.usagelimits.feature.update.UpdatePrompt
 import com.usagelimits.core.oauth.SignInKeepAliveService
+import com.usagelimits.core.update.packageInfoFor
 import com.usagelimits.navigation.ExternalRequest
 import com.usagelimits.navigation.UsageLimitsNavigation
 import com.usagelimits.ui.theme.UsageLimitsTheme
@@ -51,6 +52,11 @@ class UsageLimitsActivity : ComponentActivity() {
     internal var notificationPermissionCheck: kotlinx.coroutines.Job? = null
         private set
 
+    // Claimed once per activity foreground; the marker itself is process/data persistent.
+    private val whatsNewVisible = androidx.compose.runtime.mutableStateOf(false)
+    private var whatsNewClaimed = false
+    private val whatsNewMarker by lazy { com.usagelimits.core.update.WhatsNewMarker(this) }
+
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             (application as UsageLimitsApp).observeStatusIconEligibility()
@@ -59,10 +65,12 @@ class UsageLimitsActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A recreated activity continues the request it had not handled yet, and only that: the
+        // A recreated activity continues the request it had not handled yet: the
         // intent it was started with was handled before, and is not read again. Its first start
         // reads the intent.
         pending.value = if (savedInstanceState != null) ExternalRequest.readFrom(savedInstanceState) else ExternalRequest.from(intent)
+        whatsNewClaimed = savedInstanceState?.getBoolean(KEY_WHATS_NEW_CLAIMED, false) ?: false
+        whatsNewVisible.value = savedInstanceState?.getBoolean(KEY_WHATS_NEW_VISIBLE, false) ?: false
         var appliedTheme: AppTheme? = null
         val decor = window.decorView
         decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
@@ -107,6 +115,12 @@ class UsageLimitsActivity : ComponentActivity() {
                 ) {
                     UsageLimitsNavigation(container, windowSizeClass, pending.value, ::handled)
                     UpdatePrompt((application as UsageLimitsApp).appUpdates, BuildConfig.VERSION_NAME)
+                    com.usagelimits.feature.update.WhatsNewPrompt(
+                        visible = whatsNewVisible.value,
+                        updateState = (application as UsageLimitsApp).appUpdates.state.collectAsState().value,
+                        installedVersion = BuildConfig.VERSION_NAME,
+                        onDismiss = { whatsNewVisible.value = false },
+                    )
                 }
             }
             SideEffect {
@@ -136,6 +150,13 @@ class UsageLimitsActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as UsageLimitsApp).mainOpening.activityStarted(main = true)
+        if (!whatsNewClaimed) {
+            whatsNewClaimed = true
+            whatsNewVisible.value = whatsNewMarker.claim(
+                BuildConfig.VERSION_CODE,
+                packageManager.packageInfoFor(packageName),
+            )
+        }
     }
 
     override fun onStop() {
@@ -155,6 +176,13 @@ class UsageLimitsActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pending.value?.writeTo(outState)
+        outState.putBoolean(KEY_WHATS_NEW_CLAIMED, whatsNewClaimed)
+        outState.putBoolean(KEY_WHATS_NEW_VISIBLE, whatsNewVisible.value)
+    }
+
+    private companion object {
+        const val KEY_WHATS_NEW_CLAIMED = "whats_new_claimed"
+        const val KEY_WHATS_NEW_VISIBLE = "whats_new_visible"
     }
 
     /**

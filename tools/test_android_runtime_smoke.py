@@ -1198,6 +1198,21 @@ class BaselineUpdateOfferTest(unittest.TestCase):
           </node>
         </hierarchy>''')
 
+    def test_upgrade_waits_for_the_installed_version_before_dismissing(self):
+        old = self.offer("What’s new in 0.5.4", "Got it")
+        foreign = self.offer("What’s new in 0.6.0", "Got it")
+        foreign[1].set("package", "other.app")
+        current = self.offer("What’s new in 0.6.0", "Got it")
+        overview = OverviewReadyTest.overview("Nothing to monitor yet")
+        with TemporaryDirectory() as directory:
+            smoke = Smoke(Path(directory), "test-device")
+            with patch.object(smoke, "dump", side_effect=[overview, old, foreign, current, overview]), \
+                    patch.object(smoke, "tap") as tap, patch.object(smoke, "capture"), \
+                    patch.object(smoke, "adb", return_value="com.usagelimits/.MainActivity"), \
+                    patch.object(runtime_smoke.time, "sleep"):
+                smoke.launch("current-start", upgraded_version="0.6.0")
+            tap.assert_called_once_with(current[1])
+
     def test_baseline_taps_the_localized_skip_only_once_and_records_it(self):
         for title, label in (("Update available", "Skip update"), ("Update verfügbar", "Update überspringen")):
             with self.subTest(title=title), TemporaryDirectory() as directory:
@@ -1707,7 +1722,7 @@ class CreditHierarchyTest(unittest.TestCase):
                 patch.object(smoke, "credit_control", side_effect=reach), \
                 patch.object(smoke, "dump", side_effect=observe), \
                 patch.object(smoke, "wait_for", side_effect=wait):
-            return smoke.credit_steps(Path("fixture.apk"))
+            return smoke.credit_steps()
 
     def test_controls_before_preview_keep_checked_coordinates_without_a_second_tap(self):
         for preselected in (False, True):
@@ -1903,7 +1918,7 @@ class CreditHierarchyTest(unittest.TestCase):
                 patch.object(smoke, "credit_control", side_effect=reach), \
                 patch.object(smoke, "dump", side_effect=observe), \
                 patch.object(smoke, "wait_for", side_effect=wait):
-            return smoke.credit_steps(Path("fixture.apk"))
+            return smoke.credit_steps()
 
     def test_historical_hide_callers_observe_the_unchecked_switch_after_reflow(self):
         for first_top, second_top in ((488, 664), (1228, 488), (1228, 664)):
@@ -2002,7 +2017,7 @@ class CreditHierarchyTest(unittest.TestCase):
                 patch.object(smoke, "credit_selection", side_effect=lambda name, *args, **kwargs:
                              original_selection(name, *args, **kwargs) if name == "credits-de-restored-visible" else unrelated), \
                 patch.object(smoke, "dump", side_effect=observe), patch.object(smoke, "wait_for", return_value=unrelated):
-            result = smoke.credit_steps(Path("fixture.apk"))
+            result = smoke.credit_steps()
         return result, device
 
     def test_restored_show_reaches_persisted_layout_below_the_unchanged_switch(self):
@@ -2099,7 +2114,7 @@ class CreditHierarchyTest(unittest.TestCase):
                 patch.object(smoke, "credit_control", side_effect=lambda name, label, **kwargs: self.tree(label)[0]), \
                 patch.object(smoke, "credit_selection"), patch.object(smoke, "dump", side_effect=observe), \
                 patch.object(smoke, "wait_for", return_value=unrelated):
-            result = smoke.credit_steps(Path("fixture.apk"))
+            result = smoke.credit_steps()
         return result, compact
 
     def test_credit_only_c1_titles_reach_both_real_compact_order_assertions(self):

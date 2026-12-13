@@ -721,6 +721,18 @@ final class UsageStore: ObservableObject {
         #if DEBUG
         // Screenshot launches must never open the keychain, cached accounts or saved settings.
         if MarketingDemo.isEnabled { return nil }
+        if UsageLimitsApp.isUITesting, ProcessInfo.processInfo.arguments.contains("-fixture-whats-new") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("whats-new-fixture")
+            let flags = ProcessInfo.processInfo.arguments
+            if flags.contains("-fresh-install") || flags.contains("-legacy-install") {
+                try? FileManager.default.removeItem(at: directory)
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                if flags.contains("-legacy-install") {
+                    try? Data().write(to: directory.appendingPathComponent("install-marker"))
+                }
+            }
+            return UsageLimitsContainer(directory: directory, credentials: InMemoryCredentialStore())
+        }
         if let fixture = HoorayOpeningFixture.container() { return fixture }
         if let fixture = RegisterFixture.container() { return fixture }
         if let fixture = CreditRegisterFixture.container() { return fixture }

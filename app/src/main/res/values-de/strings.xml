@@ -619,4 +619,11 @@
     <string name="update_failed_checksum">Die heruntergeladene Datei passt nicht zur Prüfsumme, die mit dem Release veröffentlicht wurde. Sie wurde nicht installiert.</string>
     <string name="update_failed_install">Android hat das Update nicht installiert.</string>
     <string name="update_action_close">Schließen</string>
+
+    <string name="whats_new_title">Neu in %1$s</string>
+    <string name="whats_new_usage">Sieh deinen Verbrauch der letzten sieben Tage und wann du voraussichtlich ein Limit erreichst.</string>
+    <string name="whats_new_refresh">Prüfe die Aktualisierungszeiten je Konto und erhalte Hilfe bei Anmeldeproblemen.</string>
+    <string name="whats_new_credits">Hefte Guthaben an, lass dich bei niedrigem Stand warnen und lege Ruhezeiten fest.</string>
+    <string name="whats_new_settings">Die Einstellungen sind nach Themen geordnet. Dort kannst du verschlüsselte Sicherungen erstellen.</string>
+    <string name="whats_new_dismiss">Verstanden</string>
 </resources>

@@ -640,4 +640,11 @@
     <string name="update_failed_checksum">The downloaded file does not match the checksum published with the release, so it was not installed.</string>
     <string name="update_failed_install">Android did not install the update.</string>
     <string name="update_action_close">Close</string>
+
+    <string name="whats_new_title">What’s new in %1$s</string>
+    <string name="whats_new_usage">See seven days of usage trends and forecasts for when you might hit a limit.</string>
+    <string name="whats_new_refresh">Check refresh times for each account and get help with sign-in problems.</string>
+    <string name="whats_new_credits">Pin credit balances, get low-balance alerts and set quiet hours.</string>
+    <string name="whats_new_settings">Find options in grouped Settings sections and create encrypted backups.</string>
+    <string name="whats_new_dismiss">Got it</string>
 </resources>

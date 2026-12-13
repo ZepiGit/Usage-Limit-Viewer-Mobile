@@ -10,8 +10,14 @@ struct UsageLimitsApp: App {
 
     init() {
         #if DEBUG
-        if MarketingDemo.isEnabled { return }
+        if MarketingDemo.isEnabled {
+            _pendingUpdate = State(initialValue: nil)
+            return
+        }
         #endif
+        _pendingUpdate = State(initialValue: UsageStore.sharedContainer.flatMap {
+            Self.updateBeforeBoot(in: $0)
+        })
         // Registration must happen before launch finishes; later is a programmer error the
         // system traps rather than reports, and the app then never refreshes in the background
         // again. The store's own container is handed over rather than a second one: two
@@ -39,6 +45,25 @@ struct UsageLimitsApp: App {
         ProcessInfo.processInfo.arguments.contains("-ui-testing")
     }
 
+    private static func updateBeforeBoot(in container: UsageLimitsContainer) -> WhatsNew? {
+        #if DEBUG
+        // Other UI fixtures seed account files before boot, not by upgrading the app.
+        let flags = ProcessInfo.processInfo.arguments
+        if isUITesting && flags.contains(where: { $0.hasPrefix("-fixture-") }) && !flags.contains("-fixture-whats-new") {
+            return nil
+        }
+        #endif
+        let info = Bundle.main.infoDictionary
+        guard let version = info?["CFBundleShortVersionString"] as? String, !version.isEmpty,
+              let code = info?["CFBundleVersion"] as? String, let build = Int(code) else { return nil }
+        do {
+            return try WhatsNew(container: container, version: version, build: build)
+        } catch {
+            print("[UsageLimits] Could not prepare the local release marker.")
+            return nil
+        }
+    }
+
     /// Which tab is showing. Lifted out of `TabView`'s own state so a widget tap can select
     /// one: a deep link that opened the app on whatever tab was last used would make the
     /// tile's destination a coin toss.
@@ -46,6 +71,18 @@ struct UsageLimitsApp: App {
     @State private var tab: RootView.Tab = .overview
     @State private var router = OverviewRouter()
     @State private var detail: DetailRoute?
+    @State private var pendingUpdate: WhatsNew?
+    @State private var showingUpdate = false
+    @State private var requestedNotifications = false
+
+    private enum LaunchPrompt: Equatable { case whatsNew, notifications }
+
+    private var launchPrompt: LaunchPrompt? {
+        guard scenePhase == .active, store.settingsLoaded else { return nil }
+        if pendingUpdate != nil { return .whatsNew }
+        guard !Self.isUITesting, !store.isMarketingDemo, detail == nil, store.lastError == nil else { return nil }
+        return .notifications
+    }
 
     private enum DetailRoute: Identifiable, Hashable {
         case account(String, unavailable: Bool)
@@ -74,8 +111,11 @@ struct UsageLimitsApp: App {
     }
 
     private var appContent: some View {
-        RootView(tab: $tab, claudeAnimationVisible: detail == nil, openAccount: openAccount)
-            .fullScreenCover(item: $detail) { route in
+        RootView(tab: $tab, claudeAnimationVisible: detail == nil && pendingUpdate == nil, openAccount: openAccount)
+            .disabled(pendingUpdate != nil)
+            // A widget or notification tap can arrive during the sheet. Keep its destination
+            // but give the cover its binding only after the sheet has finished dismissing.
+            .fullScreenCover(item: pendingUpdate == nil ? $detail : .constant(nil)) { route in
                 NavigationStack {
                     detailScreen(route)
                         .toolbar {
@@ -96,15 +136,21 @@ struct UsageLimitsApp: App {
                 #endif
                 .modifier(StoreErrorAlert(store: store))
             }
+            .sheet(isPresented: $showingUpdate, onDismiss: { pendingUpdate = nil }) {
+                if let pendingUpdate {
+                    WhatsNewSheet(update: pendingUpdate).appAppearance(store.settings)
+                }
+            }
             .environmentObject(store)
             .environment(\.hoorayPlayback, store.hoorayPlayback)
-            .hoorayOpening(playback: store.hoorayPlayback, ready: store.hasLoaded && store.openingClaimed && detail == nil)
+            .hoorayOpening(playback: store.hoorayPlayback,
+                           ready: store.hasLoaded && store.openingClaimed && detail == nil && pendingUpdate == nil)
             .environment(\.providerIconChoices, store.settings.providerIcons)
             #if DEBUG
             .environment(\.reduceMotionOverride,
                 ProcessInfo.processInfo.arguments.contains("-reduce-motion") ? true : nil)
             #endif
-            .modifier(StoreErrorAlert(store: store, enabled: detail == nil))
+            .modifier(StoreErrorAlert(store: store, enabled: detail == nil && pendingUpdate == nil))
             .onOpenURL { url in
                 apply(router.open(url, loadedAccountIDs: loadedAccountIDs))
             }
@@ -137,19 +183,19 @@ struct UsageLimitsApp: App {
             }
             .appAppearance(store.settings)
             // The opening owns cache load, atomic claim and then the automatic refresh.
-            .task {
-                sceneChanged(scenePhase)
-                // Asked once, and only after the first screen is up: a permission sheet in
-                // front of an empty app asks the user to approve something they have not
-                // seen the point of yet.
-                //
-                // Never asked under UI test. The permission prompt is a SYSTEM alert, which
-                // sits above the app's own window and fails every query behind it — so a
-                // test written to check the tab bar would fail on the alert instead, for a
-                // reason that reads as unrelated to what it was checking.
-                if !Self.isUITesting && !store.isMarketingDemo {
+            .task { sceneChanged(scenePhase) }
+            .task(id: launchPrompt) {
+                switch launchPrompt {
+                case .whatsNew:
+                    showingUpdate = true
+                case .notifications:
+                    guard !requestedNotifications else { return }
                     await store.waitForOpening()
+                    guard !Task.isCancelled else { return }
+                    requestedNotifications = true
                     _ = await NotificationScheduler.requestAuthorization()
+                case nil:
+                    break
                 }
             }
     }
