@@ -167,6 +167,41 @@ class SettingTest(unittest.TestCase):
                              [call.args for call in dump.call_args_list])
 
 
+class SegmentSearchTest(unittest.TestCase):
+    """Release run 49187160888: Display sat above the interval row, and the search only scrolled toward the end."""
+
+    def page(self, text):
+        return ET.fromstring(f'''<hierarchy>
+          <node package="com.usagelimits" scrollable="true" bounds="[0,144][720,1336]">
+            <node package="com.usagelimits" text="{text}" bounds="[56,400][608,430]"/>
+          </node>
+        </hierarchy>''')
+
+    def segment_row(self):
+        return ET.fromstring('''<hierarchy>
+          <node package="com.usagelimits" scrollable="true" bounds="[0,144][720,1336]">
+            <node package="com.usagelimits" class="android.widget.HorizontalScrollView" bounds="[28,500][692,600]">
+              <node package="com.usagelimits" text="Left" enabled="true" clickable="true" bounds="[40,510][300,594]"/>
+              <node package="com.usagelimits" text="Used" enabled="true" clickable="true" bounds="[320,510][580,594]"/>
+            </node>
+          </node>
+        </hierarchy>''')
+
+    def test_search_turns_around_at_the_top_and_finds_the_row_below(self):
+        top = self.page("Settings")
+        directions = []
+        with TemporaryDirectory() as directory:
+            smoke = Smoke(Path(directory), "test-device")
+            with patch.object(smoke, "dump", side_effect=[self.page("Sync"), top, top, self.page("Overview"),
+                                                          self.segment_row()]), \
+                    patch.object(smoke, "scroll", side_effect=lambda root, up, package: directions.append(up)):
+                target, idle, _ = smoke._segment_controls("display", "com.usagelimits", "Used", "Left",
+                                                          minimum=48, inset=2, horizontal=False)
+        self.assertEqual("Used", target.get("text"))
+        self.assertEqual("Left", idle.get("text"))
+        self.assertEqual([True, True, False, False], directions)
+
+
 class PickerGeometryTest(unittest.TestCase):
     launcher = "com.android.launcher3"
     namespace = launcher + ".widgetpicker:id/"

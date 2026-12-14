@@ -1909,14 +1909,22 @@ class Smoke:
         self._verify_press(name, package, held, original, radius_dp=6, delays=(0.7,), horizontal=horizontal)
 
     def _segment_controls(self, name, package, held, original, minimum, inset, horizontal):
-        for attempt in range(10):
+        # Settings sections can sit above or below the last control checked, so a search that
+        # reaches one end of the list without finding the row turns around.
+        toward_end, previous = True, None
+        for attempt in range(20):
             root = self.dump(f"{name}-controls-{attempt}")
             target = self.control(root, package, label=held)
             idle = self.control(root, package, label=original)
             node = target if target is not None else idle
             if node is None:
-                self.scroll(root, up=True, package=package)
+                page = [(n.get("text"), n.get("bounds")) for n in root.iter("node") if n.get("text")]
+                if page == previous:
+                    toward_end = not toward_end
+                previous = page
+                self.scroll(root, up=toward_end, package=package)
                 continue
+            previous = None
 
             parents = {child: parent for parent in root.iter() for child in parent}
             content = row_viewport = None
