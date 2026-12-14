@@ -57,6 +57,7 @@ internal fun LazyListScope.overviewCredits(
     credits: List<CreditEntry>,
     nowMs: Long,
     staleAfterMs: Long,
+    syncIntervalMinutes: Int,
     compact: Boolean,
     expanded: Boolean,
     motion: UsageMotion,
@@ -76,7 +77,7 @@ internal fun LazyListScope.overviewCredits(
     item(key = "credits-header") {
         CreditsHeading(itemMotion(motion).padding(top = 12.dp), onAdd, onCollapse.takeIf { compact && expanded })
     }
-    creditCards(credits, nowMs, staleAfterMs, motion, onSelect, onRetry)
+    creditCards(credits, nowMs, staleAfterMs, motion, onSelect, onRetry, syncIntervalMinutes)
     if (credits.isNotEmpty() && onManage != null) {
         item(key = "credits-manage") {
             TextAction(stringResource(R.string.credit_manage), onManage, itemMotion(motion).heightIn(min = 48.dp))
@@ -91,6 +92,7 @@ internal fun LazyListScope.creditCards(
     motion: UsageMotion,
     onSelect: (String) -> Unit,
     onRetry: () -> Unit,
+    syncIntervalMinutes: Int,
 ) {
     if (credits.isEmpty()) {
         item(key = "credits-empty") {
@@ -99,7 +101,7 @@ internal fun LazyListScope.creditCards(
     }
     items(credits, key = { "credit-${it.id}" }) { entry ->
         CreditCard(entry, nowMs, staleAfterMs, itemMotion(motion).padding(top = 8.dp),
-            onClick = { onSelect(entry.id) }, onRetry = onRetry)
+            onClick = { onSelect(entry.id) }, onRetry = onRetry, syncIntervalMinutes = syncIntervalMinutes)
     }
 }
 

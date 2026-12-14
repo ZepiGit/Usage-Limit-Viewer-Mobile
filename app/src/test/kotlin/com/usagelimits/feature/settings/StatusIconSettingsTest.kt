@@ -81,6 +81,7 @@ class StatusIconSettingsTest {
 
     private var enabled: Boolean? = null
     private var pinned: Pair<String, Boolean>? = null
+    private var showOnLockScreen: Boolean? = null
 
     private fun render(settings: AppSettings, credits: List<CreditEntry> = emptyList()) {
         compose.setContent {
@@ -92,6 +93,7 @@ class StatusIconSettingsTest {
                     onNotifyCreditExpiring = {}, onShowTier = {}, onOverviewLayoutChange = {}, onPercentDisplayChange = {},
                     onStatusIconsChange = { enabled = it },
                     onPinnedChange = { id, pin -> pinned = id to pin },
+                    onShowCreditPinsOnLockScreenChange = { showOnLockScreen = it },
                 )
             }
         }
@@ -138,12 +140,32 @@ class StatusIconSettingsTest {
     }
 
     @Test
-    fun `a credit account is never offered for pinning`() {
+    fun `a balance pin reports its credit key and does not opt into lock screen disclosure`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         render(AppSettings(statusIconsEnabled = true), credits = listOf(credit))
-        scrollTo("Kimi spare")
-        compose.onNodeWithContentDescription("Pin Kimi spare").assertExists()
-        compose.onNodeWithContentDescription("Pin DeepSeek balance").assertDoesNotExist()
+        scrollTo("DeepSeek balance")
+        compose.onNodeWithContentDescription("Pin DeepSeek balance · DeepSeek · Credit balance")
+            .assertIsOff().performClick()
+        assertEquals("credit:credit-1" to true, pinned)
+        assertNull(showOnLockScreen)
+    }
+
+    @Test
+    fun `a pinned balance takes a shared slot and needs explicit lock screen consent`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        render(AppSettings(statusIconsEnabled = true, pinnedAccountIds = listOf("a", "b", "credit:credit-1")),
+            credits = listOf(credit))
+        scrollTo("Grok side")
+        compose.onNodeWithContentDescription("Pin Grok side. 3 of 3 are pinned; unpin one first.")
+            .assertIsOff().assertIsNotEnabled()
+        val privacy = "Show pinned balances on the lock screen"
+        scrollTo(privacy)
+        compose.onNodeWithContentDescription(privacy).assertIsOff().performClick()
+        assertEquals(true, showOnLockScreen)
+        scrollTo("DeepSeek balance")
+        compose.onNodeWithContentDescription("Pin DeepSeek balance · DeepSeek · Credit balance")
+            .assertIsOn().performClick()
+        assertEquals("credit:credit-1" to false, pinned)
     }
 
     @Test

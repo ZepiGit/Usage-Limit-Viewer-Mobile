@@ -103,7 +103,9 @@ class CreditScreensRenderTest {
     @Test fun `overview shows the credits section with an amount and the add row`() {
         render {
             OverviewScreen(
-                state = UsageUiState(settings = AppSettings(), credits = listOf(entry(error = "Rate limited. Automatic refresh is paused. Refresh manually to try now."))),
+                state = UsageUiState(settings = AppSettings(), credits = listOf(
+                    entry(error = "Rate limited. Automatic refresh is paused. Refresh manually to try now.")
+                        .copy(backgroundNotBefore = now + 900_000))),
                 nowMs = now, onRefresh = {}, onAccountClick = {}, onAddAccount = {}, onPercentDisplayChange = {},
                 onCreditClick = {}, onAddCredit = {},
             )
@@ -117,6 +119,7 @@ class CreditScreensRenderTest {
         assertTrue(compose.onAllNodesWithText("\$24.50", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("showing last known balance", substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("Automatic refresh is paused.", substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("Rate limit: automatic refresh paused until", substring = true).assertExists()
     }
 
     @Test

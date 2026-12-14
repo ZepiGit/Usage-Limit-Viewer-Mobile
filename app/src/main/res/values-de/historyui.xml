@@ -1,0 +1,17 @@
+<resources>
+    <string name="history_title">Täglicher Verbrauch</string>
+    <string name="history_explanation">Gemessene Zunahmen in Prozentpunkten in den letzten sieben Tagen. Bei Messlücken und Resets kann Verbrauch fehlen. Die Balken vergleichen die Tage je Limit.</string>
+    <string name="history_unavailable">Der Nutzungsverlauf auf diesem Gerät konnte nicht gelesen werden.</string>
+    <string name="history_empty">Für Tageswerte sind zwei vergleichbare Messungen im selben Reset-Zeitraum nötig.</string>
+    <string name="history_group_window">%1$s · %2$s</string>
+    <string name="history_no_data">Keine Daten</string>
+    <string name="history_small_value">&lt;0,1</string>
+    <string name="history_day_spoken">%1$s · %2$s, Prozentpunkte: %3$s</string>
+    <string name="history_missing_spoken">%1$s · %2$s: keine Daten</string>
+    <string name="history_forecast">Bei deinem bisherigen Verbrauch erreichst du dieses Limit voraussichtlich in %1$s.</string>
+    <string name="history_stale">Aktualisiere die Daten für eine aktuelle Prognose.</string>
+    <string name="history_reset">Reset fällig. Aktualisiere die Daten für eine neue Prognose.</string>
+    <string name="history_exhausted">Dieses Limit ist erreicht.</string>
+    <string name="history_unknown_reset">Ohne Reset-Zeit ist keine Prognose möglich.</string>
+    <string name="history_insufficient">Keine verlässliche Prognose bis zum nächsten Reset.</string>
+</resources>

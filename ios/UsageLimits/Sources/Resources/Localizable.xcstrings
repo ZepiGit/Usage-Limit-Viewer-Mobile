@@ -1378,7 +1378,7 @@
     },
     "Usage providers" : {
       "extractionState" : "manual",
-      "localizations" : { "de" : { "stringUnit" : { "state" : "translated", "value" : "Nutzungskonten" } } }
+      "localizations" : { "de" : { "stringUnit" : { "state" : "translated", "value" : "Anbieter von Nutzungslimits" } } }
     },
     "Which block sits at the top of Overview." : {
       "extractionState" : "manual",
@@ -2642,13 +2642,13 @@
         }
       }
     },
-    "Prepaid and API balances left to spend, lowest first." : {
+    "Lowest balances on the Home Screen, one selected credit account on the Lock Screen." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prepaid- und API-Guthaben, niedrigstes zuerst."
+            "value" : "Die niedrigsten Guthaben auf dem Home-Bildschirm, ein ausgewähltes Guthabenkonto auf dem Sperrbildschirm."
           }
         }
       }
@@ -4289,6 +4289,823 @@
     "Ollama Cloud" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
+    },
+    "Daily consumption" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Täglicher Verbrauch" }
+        }
+      }
+    },
+    "Could not read the usage history on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der Nutzungsverlauf auf diesem Gerät konnte nicht gelesen werden." }
+        }
+      }
+    },
+    "Observed increases in percentage points over the last seven days. Gaps and resets can hide usage. Bars compare days within each limit." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Gemessene Zunahmen in Prozentpunkten in den letzten sieben Tagen. Bei Messlücken und Resets kann Verbrauch fehlen. Die Balken vergleichen die Tage je Limit." }
+        }
+      }
+    },
+    "Daily totals need two comparable readings in the same reset period." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Für Tageswerte sind zwei vergleichbare Messungen im selben Reset-Zeitraum nötig." }
+        }
+      }
+    },
+    "Reset due. Refresh for a new forecast." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Reset fällig. Aktualisiere die Daten für eine neue Prognose." }
+        }
+      }
+    },
+    "Refresh for a current forecast." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Aktualisiere die Daten für eine aktuelle Prognose." }
+        }
+      }
+    },
+    "This limit has been reached." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Dieses Limit ist erreicht." }
+        }
+      }
+    },
+    "No forecast without a reset time." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Ohne Reset-Zeit ist keine Prognose möglich." }
+        }
+      }
+    },
+    "No reliable forecast before the next reset." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Keine verlässliche Prognose bis zum nächsten Reset." }
+        }
+      }
+    },
+    "At your recent pace, you may reach this limit in %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Bei deinem bisherigen Verbrauch erreichst du dieses Limit voraussichtlich in %@." }
+        }
+      }
+    },
+    "No data" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Keine Daten" }
+        }
+      }
+    },
+    "<0.1" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "<0,1" }
+        }
+      }
+    },
+    "%@ · %@: no data" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%1$@ · %2$@: keine Daten" }
+        }
+      }
+    },
+    "%@ · %@, percentage points: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%1$@ · %2$@, Prozentpunkte: %3$@" }
+        }
+      }
+    },
+    "Refresh by account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Aktualisierung je Konto" }
+        }
+      }
+    },
+    "Estimates use the last attempt and your refresh interval. iOS decides when background refreshes run." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Schätzung basiert auf dem letzten Versuch und deinem Aktualisierungsintervall. iOS entscheidet, wann im Hintergrund aktualisiert wird." }
+        }
+      }
+    },
+    "Never" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nie" }
+        }
+      }
+    },
+    "Next refresh: around %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nächste Aktualisierung: ca. %@" }
+        }
+      }
+    },
+    "Next refresh: time unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nächste Aktualisierung: Zeitpunkt unbekannt" }
+        }
+      }
+    },
+    "Next refresh: due" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nächste Aktualisierung: fällig" }
+        }
+      }
+    },
+    "Rate limit: automatic refresh paused until %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Anfragelimit: Automatische Aktualisierung pausiert bis %@" }
+        }
+      }
+    },
+    "Last successful update: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Letzte erfolgreiche Aktualisierung: %@" }
+        }
+      }
+    },
+    "Last attempt: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Letzter Versuch: %@" }
+        }
+      }
+    },
+    "The provider limited the last request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der Anbieter hat die letzte Anfrage begrenzt." }
+        }
+      }
+    },
+    "Lock Screen credits" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Guthaben auf dem Sperrbildschirm" }
+        }
+      }
+    },
+    "Credit account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Guthabenkonto" }
+        }
+      }
+    },
+    "Off" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Aus" }
+        }
+      }
+    },
+    "Low prepaid balance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Niedriges Prepaid-Guthaben" }
+        }
+      }
+    },
+    "Warn once when a balance falls below its threshold. You can change the threshold in the credit account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Du wirst einmal gewarnt, wenn ein Guthaben unter die festgelegte Schwelle fällt. Du kannst die Schwelle im Guthabenkonto ändern." }
+        }
+      }
+    },
+    "Quiet hours" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Ruhezeit" }
+        }
+      }
+    },
+    "Quiet hours use local time and can run overnight. Usage and balance threshold alerts are skipped, not sent later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Ruhezeiten gelten zur Ortszeit und können über Mitternacht gehen. Warnungen zu Nutzungs- und Guthabenschwellen entfallen und werden nicht nachgeholt." }
+        }
+      }
+    },
+    "Quiet hours start" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Beginn der Ruhezeit" }
+        }
+      }
+    },
+    "Quiet hours end" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Ende der Ruhezeit" }
+        }
+      }
+    },
+    "The times match. Choose a different end time to pause alerts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Start- und Endzeit sind gleich. Wähle eine andere Endzeit, um Hinweise zu pausieren." }
+        }
+      }
+    },
+    "Provider rules" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Anbieterregeln" }
+        }
+      }
+    },
+    "Account rules override provider rules. Quiet hours and the alert types you selected still apply." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Kontoregeln haben Vorrang vor Anbieterregeln. Die Ruhezeit und die ausgewählten Hinweisarten gelten weiterhin." }
+        }
+      }
+    },
+    "Usage accounts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nutzungskonten" }
+        }
+      }
+    },
+    "Use provider rule" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Anbieterregel verwenden" }
+        }
+      }
+    },
+    "Muted in account details. Unmute there to apply this rule." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "In den Kontodetails stummgeschaltet. Hebe die Stummschaltung dort auf, damit diese Regel gilt." }
+        }
+      }
+    },
+    "Credit providers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Guthabenanbieter" }
+        }
+      }
+    },
+    "Allow alerts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Hinweise erlauben" }
+        }
+      }
+    },
+    "Block alerts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Hinweise blockieren" }
+        }
+      }
+    },
+    "Encrypted backup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Verschlüsseltes Backup" }
+        }
+      }
+    },
+    "For iOS only. Includes account details, settings, pins and custom layouts, not keys, tokens or history. Add widgets to the Home or Lock Screen yourself." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nur für iOS. Enthält Kontodetails, Einstellungen, angeheftete Konten und eigene Layouts, aber keine Schlüssel, Tokens oder Verlaufsdaten. Füge Widgets selbst zum Home- oder Sperrbildschirm hinzu." }
+        }
+      }
+    },
+    "Backup password" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup-Passwort" }
+        }
+      }
+    },
+    "Confirm password for export" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Passwort für den Export bestätigen" }
+        }
+      }
+    },
+    "Use 12 to 256 UTF-8 bytes. Keep the password safe. It cannot be recovered. To restore, enter it only once." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Verwende 12 bis 256 UTF-8-Bytes. Bewahre das Passwort sicher auf. Es lässt sich nicht wiederherstellen. Gib es zum Wiederherstellen des Backups nur einmal ein." }
+        }
+      }
+    },
+    "Passwords do not match." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Passwörter stimmen nicht überein." }
+        }
+      }
+    },
+    "Export encrypted backup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Verschlüsseltes Backup exportieren" }
+        }
+      }
+    },
+    "Choose backup to restore" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup zum Wiederherstellen auswählen" }
+        }
+      }
+    },
+    "Processing backup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup wird verarbeitet" }
+        }
+      }
+    },
+    "Backup saved." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup gespeichert." }
+        }
+      }
+    },
+    "Could not save this backup. Check the destination and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Das Backup konnte nicht gespeichert werden. Prüfe den Speicherort und versuche es erneut." }
+        }
+      }
+    },
+    "Could not read this file. Choose an iOS backup you can access." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Datei konnte nicht gelesen werden. Wähle ein iOS-Backup aus, auf das du zugreifen kannst." }
+        }
+      }
+    },
+    "Restore this backup?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Dieses Backup wiederherstellen?" }
+        }
+      }
+    },
+    "Restore" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Wiederherstellen" }
+        }
+      }
+    },
+    "Usage accounts: %lld. Credit accounts: %lld. Layouts: %lld. Settings, including Lock Screen pins, and matching layouts will be replaced. Other accounts stay. Sign in again for added accounts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nutzungskonten: %1$lld. Guthabenkonten: %2$lld. Layouts: %3$lld. Die Einstellungen einschließlich der für den Sperrbildschirm angehefteten Konten sowie übereinstimmende Layouts werden ersetzt. Andere Konten bleiben erhalten. Melde dich bei den hinzugefügten Konten erneut an." }
+        }
+      }
+    },
+    "Could not create the backup. Check your accounts and layouts and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Das Backup konnte nicht erstellt werden. Prüfe deine Konten und Layouts und versuche es erneut." }
+        }
+      }
+    },
+    "Check the password. The backup may also be damaged." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Prüfe das Passwort. Das Backup könnte auch beschädigt sein." }
+        }
+      }
+    },
+    "Choose a complete, supported iOS backup. Nothing was changed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Wähle ein vollständiges, unterstütztes iOS-Backup aus. Es wurde nichts geändert." }
+        }
+      }
+    },
+    "Backup restored. Sign in again or re-enter the same keys for added accounts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup wiederhergestellt. Melde dich bei den hinzugefügten Konten erneut an oder gib die gleichen Schlüssel noch einmal ein." }
+        }
+      }
+    },
+    "Restore was interrupted. Check accounts and layouts before trying again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Wiederherstellung wurde unterbrochen. Prüfe die Konten und Layouts, bevor du es erneut versuchst." }
+        }
+      }
+    },
+    "Could not restore the backup. Check available storage and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Das Backup konnte nicht wiederhergestellt werden. Prüfe den verfügbaren Speicherplatz und versuche es erneut." }
+        }
+      }
+    },
+    "Add the Credits widget to your Lock Screen. Anyone who can see it may see the selected account name and balance." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Füge das Widget „Guthaben“ zum Sperrbildschirm hinzu. Wer den Sperrbildschirm sehen kann, sieht möglicherweise auch den Namen und das Guthaben des ausgewählten Kontos." }
+        }
+      }
+    },
+    "Use a device code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Gerätecode verwenden" }
+        }
+      }
+    },
+    "Could not reach %@ or read its response. Check your connection and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ war nicht erreichbar oder die Antwort konnte nicht gelesen werden. Prüfe deine Verbindung und versuche es erneut." }
+        }
+      }
+    },
+    "Your %@ session expired. Sign in again with the same account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Deine Sitzung bei %@ ist abgelaufen. Melde dich erneut mit demselben Konto an." }
+        }
+      }
+    },
+    "Reconnect %@ in the region where you signed up. Sign in again or use a current Kimi Code key." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Verbinde dich erneut mit %@ in der Region, in der du dich registriert hast. Melde dich erneut an oder verwende einen aktuellen Kimi-Code-Schlüssel." }
+        }
+      }
+    },
+    "%@ rejected the API key. Copy a current key from the provider console and paste it in full." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ hat den API-Schlüssel abgelehnt. Kopiere einen aktuellen Schlüssel aus der Anbieterkonsole und füge ihn vollständig ein." }
+        }
+      }
+    },
+    "%@ rejected the key. Choose the region where you created it (China or International), then paste a current key from that console." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ hat den Schlüssel abgelehnt. Wähle die Region, in der du ihn erstellt hast (China oder International), und füge einen aktuellen Schlüssel aus der dortigen Konsole ein." }
+        }
+      }
+    },
+    "%@ denied access. Check that your plan and account permissions allow usage checks." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ hat den Zugriff verweigert. Prüfe, ob dein Tarif und deine Kontoberechtigungen Nutzungsabfragen erlauben." }
+        }
+      }
+    },
+    "%@ denied access. Check the account region (China or International) and your plan permissions." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ hat den Zugriff verweigert. Prüfe die Kontoregion (China oder International) und die Berechtigungen deines Tarifs." }
+        }
+      }
+    },
+    "CCode denied access. Use a key from a Starter or Pro account for access outside the CCode app." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "CCode hat den Zugriff verweigert. Verwende für den Zugriff außerhalb der CCode-App einen Schlüssel eines Starter- oder Pro-Kontos." }
+        }
+      }
+    },
+    "%@ sign-in was declined. To connect, try again and approve the request in your browser." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Anmeldung bei %@ wurde abgelehnt. Versuche es erneut und bestätige die Anfrage im Browser, um die Verbindung herzustellen." }
+        }
+      }
+    },
+    "%@ requires additional permissions. Review the requested access at sign-in or ask your administrator to allow it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ benötigt weitere Berechtigungen. Prüfe die angeforderten Zugriffsrechte bei der Anmeldung oder bitte deinen Administrator, sie zu gewähren." }
+        }
+      }
+    },
+    "The %@ code expired. Try again to get a new code, then approve it in your browser before it expires." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der Code für %@ ist abgelaufen. Fordere einen neuen Code an und bestätige ihn im Browser, bevor er abläuft." }
+        }
+      }
+    },
+    "%@ sign-in timed out. Try again and finish signing in on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Die Zeit für die Anmeldung bei %@ ist abgelaufen. Versuche es erneut und schließe die Anmeldung auf diesem Gerät ab." }
+        }
+      }
+    },
+    "%@ rejected the key. Paste a current key from the provider console. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%1$@ hat den Schlüssel abgelehnt. Füge einen aktuellen Schlüssel aus der Anbieterkonsole ein. %2$@" }
+        }
+      }
+    },
+    "%@ denied access to the balance. Check your account permissions and key type. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%1$@ hat den Zugriff auf das Guthaben verweigert. Prüfe deine Kontoberechtigungen und den Schlüsseltyp. %2$@" }
+        }
+      }
+    },
+    "The DeepInfra key needs account:read. Grant this permission or create a key with it, then add the balance again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der DeepInfra-Schlüssel benötigt die Berechtigung account:read. Erteile sie oder erstelle einen Schlüssel mit dieser Berechtigung. Füge das Guthaben dann erneut hinzu." }
+        }
+      }
+    },
+    "fal.ai denied access. Use a key with billing:usage:read (the BILLING preset), not an inference key." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "fal.ai hat den Zugriff verweigert. Verwende einen Schlüssel mit billing:usage:read (Voreinstellung BILLING), keinen Inferenzschlüssel." }
+        }
+      }
+    },
+    "No %@ key is saved on this device. Add the balance again with the original key." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Auf diesem Gerät ist kein Schlüssel für %@ gespeichert. Füge das Guthaben mit dem ursprünglichen Schlüssel erneut hinzu." }
+        }
+      }
+    },
+    "No Antigravity project was found. Sign in to the desktop app once, then add the account here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Kein Antigravity-Projekt gefunden. Melde dich einmal in der Desktop-App an und füge das Konto dann hier hinzu." }
+        }
+      }
+    },
+    "No credit account selected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Kein Guthabenkonto ausgewählt" }
+        }
+      }
+    },
+    "Choose a credit account in Settings to show it here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Wähle in den Einstellungen ein Guthabenkonto aus, um es hier anzuzeigen" }
+        }
+      }
+    },
+    "The selected credit account is no longer available" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Das ausgewählte Guthabenkonto ist nicht mehr verfügbar" }
+        }
+      }
+    },
+    "Balance and freshness appear here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Hier siehst du dein Guthaben und wann es zuletzt aktualisiert wurde" }
+        }
+      }
+    },
+    "Credit widget: %@. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Guthaben-Widget: %1$@. %2$@" }
+        }
+      }
+    },
+    "What’s new in %@" : {
+      "comment" : "The placeholder is the installed app version.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Neu in %@" }
+        }
+      }
+    },
+    "Check daily usage trends and forecasts for each limit." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Verfolge deinen täglichen Verbrauch und sieh dir die Prognose für jedes Limit an." }
+        }
+      }
+    },
+    "See when each account refreshes and get help if sign-in fails." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Sieh, wann jedes Konto aktualisiert wird und was bei Anmeldeproblemen hilft." }
+        }
+      }
+    },
+    "Pin a balance to your Lock Screen, set low credit alerts and choose quiet hours." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Hefte ein Guthaben an den Sperrbildschirm, lass dich bei niedrigem Guthaben warnen und lege Ruhezeiten fest." }
+        }
+      }
+    },
+    "Find encrypted backups in Settings, now grouped by topic." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "In den nach Themen geordneten Einstellungen findest du jetzt auch verschlüsselte Backups." }
+        }
+      }
+    },
+    "Backup & privacy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Backup und Datenschutz" }
+        }
+      }
+    },
+    "Widgets" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Widgets" }
+        }
+      }
+    },
+    "Lock Screen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Sperrbildschirm" }
+        }
+      }
+    },
+    "Icons" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Symbole" }
+        }
+      }
+    },
+    "Usage alerts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Nutzungshinweise" }
+        }
+      }
+    },
+    "%@ · prepaid balance is low" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "%@ · Prepaid-Guthaben ist niedrig" }
+        }
+      }
+    },
+    "Last attempt: %@ (failed)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Letzter Versuch: %@ (fehlgeschlagen)" }
+        }
+      }
+    },
+    "Last attempt: %@ (partial)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Letzter Versuch: %@ (teilweise erfolgreich)" }
+        }
+      }
+    },
+    "The key could not be saved on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der Schlüssel konnte auf diesem Gerät nicht gespeichert werden." }
+        }
+      }
     }
   },
   "version" : "1.0"

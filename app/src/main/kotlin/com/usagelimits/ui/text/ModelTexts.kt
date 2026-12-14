@@ -200,13 +200,28 @@ private val STORED_MESSAGES = listOf(
  * (see [STORED_MESSAGES]), otherwise exactly as it came. A status code or diagnostic inside the
  * sentence is carried over as written, because it is a diagnostic and not prose.
  */
-fun storedMessageText(resources: Resources, message: String): String {
+fun storedMessageText(resources: Resources, message: String): String =
+    recognizedMessage(resources, message, includeDetails = true) ?: message
+
+/** Sign-in and account errors must not echo arbitrary provider or transport details. */
+internal fun safeStatusText(resources: Resources, message: String): String? =
+    recognizedMessage(resources, message, includeDetails = false)
+
+private fun recognizedMessage(resources: Resources, message: String, includeDetails: Boolean): String? {
     for (entry in STORED_MESSAGES) {
         val match = entry.pattern.matchEntire(message) ?: continue
+        if (!includeDetails && match.groups.size > 1) {
+            val value = match.groupValues[1].toIntOrNull() ?: return null
+            return when (entry.res) {
+                R.string.stored_server_trouble -> if (value in 500..599) resources.getString(entry.res, value) else null
+                R.string.stored_login_port_in_use -> if (value in 1..65535) resources.getString(entry.res, value) else null
+                else -> null
+            }
+        }
         val args = match.groupValues.drop(1).map { argument -> argument.toIntOrNull() ?: argument }
         return resources.getString(entry.res, *args.toTypedArray<Any>())
     }
-    return message
+    return null
 }
 
 /**

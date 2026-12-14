@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="refresh_by_account">Aktualisierung je Konto</string>
+    <string name="refresh_account_name">%1$s · %2$s</string>
+    <string name="refresh_success">Letzte erfolgreiche Aktualisierung: %1$s</string>
+    <string name="refresh_attempt">Letzter Versuch: %1$s</string>
+    <string name="refresh_attempt_failed">Letzter Versuch: %1$s (fehlgeschlagen)</string>
+    <string name="refresh_attempt_partial">Letzter Versuch: %1$s (teilweise erfolgreich)</string>
+    <string name="refresh_estimated">Nächste Aktualisierung: ca. %1$s</string>
+    <string name="refresh_pending">Nächste Aktualisierung: Zeitpunkt unbekannt</string>
+    <string name="refresh_due">Nächste Aktualisierung: fällig</string>
+    <string name="refresh_cooldown">Anfragelimit: Automatische Aktualisierung pausiert bis %1$s</string>
+    <string name="refresh_previous_limit">Der Anbieter hat die letzte Anfrage begrenzt.</string>
+    <string name="refresh_timing_note">Die Schätzung basiert auf dem letzten Versuch und deinem Aktualisierungsintervall. Android entscheidet, wann im Hintergrund aktualisiert wird.</string>
+</resources>

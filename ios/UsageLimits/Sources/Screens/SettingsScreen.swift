@@ -1,11 +1,6 @@
 import SwiftUI
 import UsageLimitsKit
 
-/// Refresh cadence and which alerts are wanted.
-///
-/// The two low-quota tiers are separate switches rather than one adjustable threshold, because
-/// the point of the second is that an account already warned at 18 % should still say something
-/// at 8 % — a single slider cannot express "warn once, then escalate once".
 struct SettingsScreen: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -23,45 +18,38 @@ struct SettingsScreen: View {
             Form {
                 AppearanceSettings(settings: $store.settings)
 
-                Section(header: LedgerHeader(String(localized: "Refresh"))) {
-                    Picker("Every", selection: $store.settings.syncIntervalMinutes) {
-                        ForEach(intervals, id: \.self) { minutes in
-                            Text(label(for: minutes)).tag(minutes)
-                        }
-                    }
-                    Text("iOS decides when to refresh and may refresh less often.")
-                        .usageFont(.small)
-                        .foregroundStyle(colors.muted)
-                    Text(stalenessNote)
-                        .usageFont(.small)
-                        .foregroundStyle(colors.muted)
-                }
-                .listRowBackground(colors.surface)
-
-                Section(header: LedgerHeader(String(localized: "Notifications"))) {
-                    // Titles follow the display mode; the thresholds do not move. "Below 20% left"
-                    // and "Above 80% used" are one crossing, so the same switch drives both.
-                    Toggle(warningTitle, isOn: $store.settings.notifications.notifyBelow20Percent)
-                    Toggle(criticalTitle, isOn: $store.settings.notifications.notifyBelow10Percent)
-                    Toggle("Limit exhausted", isOn: $store.settings.notifications.notifyOnExhausted)
-                    Toggle("Reset approaching", isOn: $store.settings.notifications.notifyOnResetApproaching)
-                    Toggle(
-                        "Unused reset credit expires soon",
-                        isOn: $store.settings.notifications.notifyOnResetCreditExpiring)
-                    Text("Notify me when an unused Codex reset credit expires within 24 hours. A credit lets you reset an eligible usage limit.")
-                        .usageFont(.small).foregroundStyle(colors.muted)
-                    Toggle("Sign-in expired", isOn: $store.settings.notifications.notifyOnAuthExpired)
-                }
-                .listRowBackground(colors.surface)
-
                 Section {
+                    NavigationLink("Refresh") {
+                        settingsPage { refreshSettings }.navigationTitle("Refresh")
+                    }
+                    .accessibilityIdentifier("settings-refresh")
+                    NavigationLink("Notifications") {
+                        settingsPage { notificationSettings }.navigationTitle("Notifications")
+                    }
+                    .accessibilityIdentifier("settings-notifications")
+                    NavigationLink("Backup & privacy") {
+                        settingsPage { backupSettings }.navigationTitle("Backup & privacy")
+                    }
+                    .accessibilityIdentifier("settings-backup")
+                }
+                .listRowBackground(colors.surface)
+
+                Section(header: LedgerHeader(String(localized: "Widgets"))) {
+                    NavigationLink("Widget layouts") { WidgetPresetsScreen() }
+                    NavigationLink("Lock Screen") {
+                        settingsPage { pinSettings }.navigationTitle("Lock Screen")
+                    }
+                    .accessibilityIdentifier("settings-lock-screen")
+                }
+                .listRowBackground(colors.surface)
+
+                Section(header: LedgerHeader(String(localized: "Icons"))) {
                     providerIconsLink
                     if ClaudeProviderBadge.isClaudeCode(claudeIconChoice) {
                         Toggle("Animate Claude Code icon", isOn: $store.settings.animateClaudeCodeIcon)
                             .accessibilityIdentifier("settings-animate-claude-code-icon")
                     }
                     NavigationLink("App icon") { AppIconScreen() }
-                    NavigationLink("Widget layouts") { WidgetPresetsScreen() }
                 }
                 .listRowBackground(colors.surface)
 
@@ -127,32 +115,6 @@ struct SettingsScreen: View {
                 }
                 .listRowBackground(colors.surface)
 
-                Section(header: LedgerHeader(String(localized: "Pinned accounts"))) {
-                    Toggle("Show pinned accounts", isOn: $store.settings.statusIconsEnabled)
-                    Text("Show up to three pinned usage accounts in the Lock Screen widget.")
-                        .usageFont(.small)
-                        .foregroundStyle(colors.muted)
-                    let pinnedKeys = selectedPinKeys
-                    ForEach(store.accounts, id: \.account.id) { usage in
-                        Toggle(isOn: pinBinding(for: usage.account.pinKey)) {
-                            Text(verbatim: usage.account.label)
-                        }
-                        .disabled(
-                            !store.settings.pinnedAccountKeys.contains(usage.account.pinKey)
-                                && pinnedKeys.count >= PinnedAccounts.limit)
-                    }
-                    Text("\(pinnedKeys.count) of \(PinnedAccounts.limit) pinned")
-                        .usageFont(.small)
-                        .foregroundStyle(colors.muted)
-                }
-                .listRowBackground(colors.surface)
-
-                Section(header: LedgerHeader(String(localized: "Privacy"))) {
-                    Text("Tokens are stored in the keychain and excluded from backups and device transfer. Moving to a new phone means signing in again.")
-                        .usageFont(.small)
-                        .foregroundStyle(colors.muted)
-                }
-                .listRowBackground(colors.surface)
                 Section {
                     Link(destination: URL(string: "https://github.com/ZepiGit")!) {
                         Text(verbatim: "GitHub · ZepiGit")
@@ -171,6 +133,92 @@ struct SettingsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .marketingDemoLabel()
         }
+    }
+
+    private func settingsPage<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Form { content() }
+            .disabled(!store.settingsLoaded)
+            .accessibilityIdentifier("settings-detail-form")
+            .readableWidth()
+            .usageFont(.body)
+            .foregroundStyle(colors.ink)
+            .ledgerList()
+            .navigationBarTitleDisplayMode(.inline)
+            .marketingDemoLabel()
+    }
+
+    @ViewBuilder
+    private var refreshSettings: some View {
+        Section {
+            Picker("Every", selection: $store.settings.syncIntervalMinutes) {
+                ForEach(intervals, id: \.self) { minutes in
+                    Text(label(for: minutes)).tag(minutes)
+                }
+            }
+            Text("iOS decides when to refresh and may refresh less often.")
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+            Text(stalenessNote)
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+        }
+        .listRowBackground(colors.surface)
+        SyncStatusSettings()
+    }
+
+    @ViewBuilder
+    private var notificationSettings: some View {
+        Section(header: LedgerHeader(String(localized: "Usage alerts"))) {
+            // Titles follow the display mode; the thresholds do not move. "Below 20% left"
+            // and "Above 80% used" are one crossing, so the same switch drives both.
+            Toggle(warningTitle, isOn: $store.settings.notifications.notifyBelow20Percent)
+            Toggle(criticalTitle, isOn: $store.settings.notifications.notifyBelow10Percent)
+            Toggle("Limit exhausted", isOn: $store.settings.notifications.notifyOnExhausted)
+            Toggle("Reset approaching", isOn: $store.settings.notifications.notifyOnResetApproaching)
+            Toggle(
+                "Unused reset credit expires soon",
+                isOn: $store.settings.notifications.notifyOnResetCreditExpiring)
+            Text("Notify me when an unused Codex reset credit expires within 24 hours. A credit lets you reset an eligible usage limit.")
+                .usageFont(.small).foregroundStyle(colors.muted)
+            Toggle("Sign-in expired", isOn: $store.settings.notifications.notifyOnAuthExpired)
+        }
+        .listRowBackground(colors.surface)
+        AlertPolicySettings()
+    }
+
+    @ViewBuilder
+    private var pinSettings: some View {
+        Section(header: LedgerHeader(String(localized: "Pinned accounts"))) {
+            Toggle("Show pinned accounts", isOn: $store.settings.statusIconsEnabled)
+            Text("Show up to three pinned usage accounts in the Lock Screen widget.")
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+            let pinnedKeys = selectedPinKeys
+            ForEach(store.accounts, id: \.account.id) { usage in
+                Toggle(isOn: pinBinding(for: usage.account.pinKey)) {
+                    Text(verbatim: usage.account.label)
+                }
+                .disabled(
+                    !store.settings.pinnedAccountKeys.contains(usage.account.pinKey)
+                        && pinnedKeys.count >= PinnedAccounts.limit)
+            }
+            Text("\(pinnedKeys.count) of \(PinnedAccounts.limit) pinned")
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+        }
+        .listRowBackground(colors.surface)
+        CreditPins()
+    }
+
+    @ViewBuilder
+    private var backupSettings: some View {
+        BackupSettings()
+        Section(header: LedgerHeader(String(localized: "Privacy"))) {
+            Text("Tokens are stored in the keychain and excluded from backups and device transfer. Moving to a new phone means signing in again.")
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+        }
+        .listRowBackground(colors.surface)
     }
 
     private var claudeIconChoice: ProviderIconChoice {

@@ -1,0 +1,75 @@
+{
+  "description": "Sequential writes to one account, reopened after each step. Times are epoch milliseconds; retryAfterMs is a duration. keep lists indices in samples, oldest first then by window ID. Only fresh measurements enter history. A correction replaces the same window and instant. Failed attempts age out samples strictly older than eight days, without advancing the measurement. A successful read without a rate limit clears the pause.",
+  "samples": [
+    {"id":"a", "atMs":1000, "resetMs":2000125, "used":0},
+    {"id":"z", "atMs":1000, "resetMs":null, "used":20},
+    {"id":"a", "atMs":1250, "resetMs":2000125, "used":4},
+    {"id":"a", "atMs":1250, "resetMs":2000125, "used":7.5},
+    {"id":"a", "atMs":5000, "resetMs":2000125, "used":60},
+    {"id":"z", "atMs":691205125, "resetMs":null, "used":40}
+  ],
+  "steps": [
+    {
+      "name":"A first failure records only an attempt", "operation":"failure", "atMs":500,
+      "windows":[], "retryAfterMs":null, "measurementMs":null, "cooldownMs":null, "keep":[]
+    },
+    {
+      "name":"Login measures two windows in reverse provider order", "operation":"login", "atMs":1000,
+      "windows":[
+        {"id":"z", "resetMs":null, "used":20, "measured":true},
+        {"id":"a", "resetMs":2000125, "used":0, "measured":true}
+      ],
+      "retryAfterMs":null, "measurementMs":1000, "cooldownMs":null, "keep":[0,1]
+    },
+    {
+      "name":"Two distinct measurements within one second survive a restart", "operation":"ok", "atMs":1250,
+      "windows":[{"id":"a", "resetMs":2000125, "used":4, "measured":true}],
+      "retryAfterMs":null, "measurementMs":1250, "cooldownMs":null, "keep":[0,1,2]
+    },
+    {
+      "name":"Partial correction excludes cached, absent and invalid percentages", "operation":"partial", "atMs":1250,
+      "windows":[
+        {"id":"a", "resetMs":2000125, "used":7.5, "measured":true},
+        {"id":"z", "resetMs":null, "used":20, "measured":false},
+        {"id":"unknown", "resetMs":null, "used":null, "measured":true},
+        {"id":"invalid", "resetMs":null, "used":101, "measured":true}
+      ],
+      "retryAfterMs":1200000, "measurementMs":1250, "cooldownMs":1201250, "keep":[0,1,3]
+    },
+    {
+      "name":"A failed provider result is not a measurement even with a percentage", "operation":"failed", "atMs":2000,
+      "windows":[{"id":"a", "resetMs":2000125, "used":90, "measured":true}],
+      "retryAfterMs":null, "measurementMs":1250, "cooldownMs":1201250, "keep":[0,1,3]
+    },
+    {
+      "name":"A rate-limited attempt replaces the deadline, not the measurement", "operation":"failure", "atMs":3000,
+      "windows":[], "retryAfterMs":1800000, "measurementMs":1250, "cooldownMs":1803000, "keep":[0,1,3]
+    },
+    {
+      "name":"A transport error keeps the pause and does not resample cached windows", "operation":"failure", "atMs":4000,
+      "windows":[], "retryAfterMs":null, "measurementMs":1250, "cooldownMs":1803000, "keep":[0,1,3]
+    },
+    {
+      "name":"A failed empty payload keeps the last successful time", "operation":"failed", "atMs":4500,
+      "windows":[], "retryAfterMs":null, "measurementMs":1250, "cooldownMs":1803000, "keep":[0,1,3]
+    },
+    {
+      "name":"A manual success clears the pause", "operation":"ok", "atMs":5000,
+      "windows":[{"id":"a", "resetMs":2000125, "used":60, "measured":true}],
+      "retryAfterMs":null, "measurementMs":5000, "cooldownMs":null, "keep":[0,1,3,4]
+    },
+    {
+      "name":"The eight-day boundary is inclusive", "operation":"failure", "atMs":691201000,
+      "windows":[], "retryAfterMs":null, "measurementMs":5000, "cooldownMs":null, "keep":[0,1,3,4]
+    },
+    {
+      "name":"A failed attempt prunes only observations before the cutoff", "operation":"failure", "atMs":691201125,
+      "windows":[], "retryAfterMs":null, "measurementMs":5000, "cooldownMs":null, "keep":[3,4]
+    },
+    {
+      "name":"A successful attempt also prunes expired observations", "operation":"ok", "atMs":691205125,
+      "windows":[{"id":"z", "resetMs":null, "used":40, "measured":true}],
+      "retryAfterMs":null, "measurementMs":691205125, "cooldownMs":null, "keep":[5]
+    }
+  ]
+}

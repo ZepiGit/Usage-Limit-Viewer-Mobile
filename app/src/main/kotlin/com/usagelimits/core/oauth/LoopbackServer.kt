@@ -1,5 +1,6 @@
 package com.usagelimits.core.oauth
 
+import com.usagelimits.core.network.LoginCancellationReason
 import com.usagelimits.core.network.ProviderException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -101,7 +102,7 @@ class LoopbackServer(
         while (response == null) {
             ensureActive()
             if (System.nanoTime() - deadline >= 0) {
-                throw ProviderException.LoginCancelled("Login timed out")
+                throw ProviderException.LoginCancelled("Login timed out", LoginCancellationReason.BROWSER_TIMEOUT)
             }
             response = acceptOnce(socket, isExpected)
         }
@@ -251,12 +252,16 @@ class LoopbackServer(
         // The injected words are escaped as well: they come from resources today, but the page is
         // built from strings, and an unescaped one would be a hole the day a translation has a "&".
         val title = escapeHtml(if (ok) texts.signedIn() else texts.signInFailed())
-        // error/error_description are attacker-influenced: any local app can open
-        // http://127.0.0.1:PORT/?error=<img src=x onerror=...> while the listener is up.
-        // Interpolating them raw would execute script at this origin, so they are escaped.
-        val detail = escapeHtml(
-            if (ok) texts.closeThisTab() else result.errorDescription ?: result.error ?: texts.noCodeReturned(),
-        )
+        // Escaping prevents markup, not disclosure. Never echo arbitrary redirect fields.
+        val detail = escapeHtml(when {
+            ok -> texts.closeThisTab()
+            result.error == null -> texts.noCodeReturned()
+            else -> when (result.error) {
+                "access_denied", "invalid_scope", "insufficient_scope", "invalid_request",
+                "unauthorized_client", "unsupported_response_type", "server_error", "temporarily_unavailable" -> result.error
+                else -> "unknown_error"
+            }
+        })
         val html = """
             <!doctype html>
             <html><head><meta charset="utf-8"><title>$title</title>

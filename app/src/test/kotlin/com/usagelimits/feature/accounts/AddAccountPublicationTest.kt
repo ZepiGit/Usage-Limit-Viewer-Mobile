@@ -74,7 +74,22 @@ class AddAccountPublicationTest {
         val vm = viewModel(login = { throw ProviderException.Unauthorized() })
         startKeyLogin(vm)
         val failed = vm.state.first { it is AddAccountState.Failed } as AddAccountState.Failed
-        assertEquals(app.getString(R.string.add_key_rejected), failed.message)
+        assertEquals(app.getString(R.string.auth_key, ProviderId.CLAUDE.displayName), failed.message)
+        assertTrue(failed.viaKey)
+    }
+
+    @Test fun `a denied key shows access guidance and not the server response`() = runBlocking {
+        val vm = viewModel(login = { throw ProviderException.Forbidden("secret in body") })
+        startKeyLogin(vm)
+        val failed = vm.state.first { it is AddAccountState.Failed } as AddAccountState.Failed
+        assertEquals(app.getString(R.string.auth_denied, ProviderId.CLAUDE.displayName), failed.message)
+    }
+
+    @Test fun `failed sign-in never displays a transport diagnostic with a secret`() = runBlocking {
+        val vm = viewModel(login = { throw ProviderException.Offline("Could not connect to https://secret.invalid/?key=secret.") })
+        startKeyLogin(vm)
+        val failed = vm.state.first { it is AddAccountState.Failed } as AddAccountState.Failed
+        assertEquals(app.getString(R.string.auth_unknown, ProviderId.CLAUDE.displayName), failed.message)
     }
 
     @Test fun `submitting a key shows progress while the provider checks it`() = runBlocking {

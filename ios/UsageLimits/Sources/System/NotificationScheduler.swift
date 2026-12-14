@@ -56,9 +56,12 @@ enum NotificationScheduler {
             // Android's rule (silent unless the post carries an alert) applied per post.
             content.sound = event.isStanding ? nil : .default
             content.categoryIdentifier = categoryIdentifier
-            // Opens the account rather than the app's last tab: the alert names one account, so
-            // the tap should land on it.
-            content.userInfo = ["accountId": event.accountId]
+            // A balance has no quota detail. Keep its id out of the usage-account router.
+            if let creditID = event.creditAccountID {
+                content.userInfo = ["creditAccountId": creditID]
+            } else {
+                content.userInfo = ["accountId": event.accountId]
+            }
 
             // No trigger: delivered immediately. These describe something that has already
             // happened, and a quota alert scheduled for later is a quota alert about the past.

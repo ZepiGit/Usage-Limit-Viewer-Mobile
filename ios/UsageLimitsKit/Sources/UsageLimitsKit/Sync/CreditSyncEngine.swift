@@ -75,7 +75,7 @@ public actor CreditSyncEngine {
         do {
             let balances = try await fetch(account)
             try? await repository.record(accountID: account.id, balances: balances, error: nil,
-                at: now(), accountCreatedAt: account.createdAt)
+                at: now(), accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -91,7 +91,7 @@ public actor CreditSyncEngine {
             }
             let message = rateLimitedUntil == nil ? Self.message(for: error) : StoredMessage.rateLimitedPauseMessage
             try? await repository.record(accountID: account.id, balances: nil, error: message,
-                at: time, rateLimitedUntil: rateLimitedUntil, accountCreatedAt: account.createdAt)
+                at: time, rateLimitedUntil: rateLimitedUntil, accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)
         }
     }
 

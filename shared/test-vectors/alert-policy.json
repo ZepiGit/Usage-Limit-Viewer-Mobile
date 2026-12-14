@@ -1,0 +1,114 @@
+{
+  "description": "Usage and prepaid accounts both have id a and provider xai; only prepaid keys carry credit:. Quiet local minutes are [start,end), wrapping midnight; equal endpoints disable quiet hours. Mutes and quiet hours win over account, then provider, then default allow. Each credit episode starts with no state. Times are UTC seconds since epoch; age = now minus fetchedAt. Unless specified, low-credit alerts are on and amounts are USD. Any finite balance strictly below its own monetary threshold starts one account episode. Only a fresh successful reading with measured balances can rearm it. A muted crossing is spent, not deferred. null active means no measurement accepted yet.",
+  "usage": [
+    {"name":"default permits usage", "policy":{}, "now":"2026-01-19T23:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true},
+    {"name":"one second before daytime start", "policy":{"quietHoursEnabled":true,"quietStartMinute":540,"quietEndMinute":600}, "now":"2026-01-19T08:59:59Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true},
+    {"name":"daytime start included", "policy":{"quietHoursEnabled":true,"quietStartMinute":540,"quietEndMinute":600}, "now":"2026-01-19T09:00:00Z", "zone":"UTC", "muted":false, "quiet":true, "allowed":false},
+    {"name":"daytime last minute included", "policy":{"quietHoursEnabled":true,"quietStartMinute":540,"quietEndMinute":600}, "now":"2026-01-19T09:59:59Z", "zone":"UTC", "muted":false, "quiet":true, "allowed":false},
+    {"name":"daytime end excluded", "policy":{"quietHoursEnabled":true,"quietStartMinute":540,"quietEndMinute":600}, "now":"2026-01-19T10:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true},
+    {"name":"22:00 local overnight start beats account opt-in", "policy":{"quietHoursEnabled":true,"accountOverrides":{"a":true}}, "now":"2026-01-19T21:00:00Z", "zone":"Europe/Berlin", "muted":false, "quiet":true, "allowed":false},
+    {"name":"midnight within overnight span", "policy":{"quietHoursEnabled":true}, "now":"2026-01-20T00:00:00Z", "zone":"UTC", "muted":false, "quiet":true, "allowed":false},
+    {"name":"06:59 local overnight", "policy":{"quietHoursEnabled":true}, "now":"2026-01-20T11:59:59Z", "zone":"America/New_York", "muted":false, "quiet":true, "allowed":false},
+    {"name":"07:00 local ends overnight", "policy":{"quietHoursEnabled":true}, "now":"2026-01-20T12:00:00Z", "zone":"America/New_York", "muted":false, "quiet":false, "allowed":true},
+    {"name":"equal endpoints mean no quiet time", "policy":{"quietHoursEnabled":true,"quietStartMinute":0,"quietEndMinute":0}, "now":"2026-01-19T00:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true},
+    {"name":"spring jump reaches 03:15 wall time", "policy":{"quietHoursEnabled":true,"quietStartMinute":180,"quietEndMinute":240}, "now":"2026-03-29T01:15:00Z", "zone":"Europe/Berlin", "muted":false, "quiet":true, "allowed":false},
+    {"name":"first 02:30 during fallback", "policy":{"quietHoursEnabled":true,"quietStartMinute":150,"quietEndMinute":151}, "now":"2026-10-25T00:30:00Z", "zone":"Europe/Berlin", "muted":false, "quiet":true, "allowed":false},
+    {"name":"second 02:30 during fallback", "policy":{"quietHoursEnabled":true,"quietStartMinute":150,"quietEndMinute":151}, "now":"2026-10-25T01:30:00Z", "zone":"Europe/Berlin", "muted":false, "quiet":true, "allowed":false},
+    {"name":"provider blocks inherited usage", "policy":{"providerOverrides":{"xai":false}}, "now":"2026-01-19T14:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":false},
+    {"name":"account allows blocked provider", "policy":{"providerOverrides":{"xai":false},"accountOverrides":{"a":true}}, "now":"2026-01-19T14:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true},
+    {"name":"account blocks allowed provider", "policy":{"providerOverrides":{"xai":true},"accountOverrides":{"a":false}}, "now":"2026-01-19T14:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":false},
+    {"name":"legacy mute cannot be overridden", "policy":{"providerOverrides":{"xai":true},"accountOverrides":{"a":true}}, "now":"2026-01-19T14:00:00Z", "zone":"UTC", "muted":true, "quiet":false, "allowed":false},
+    {"name":"prepaid rules do not mute usage", "policy":{"providerOverrides":{"credit:xai":false},"accountOverrides":{"credit:a":false}}, "now":"2026-01-19T14:00:00Z", "zone":"UTC", "muted":false, "quiet":false, "allowed":true}
+  ],
+  "staleAfterSeconds": 1800,
+  "episodes": [
+    {
+      "name": "unavailable zero neither spends nor rearms a measured crossing",
+      "steps": [
+        {"now":43200,"balances":[{"amount":"0","label":"Unavailable"}],"active":null,"alert":false},
+        {"now":43201,"balances":[{"amount":"0"}],"active":true,"alert":true},
+        {"now":43202,"balances":[{"amount":"0","label":"Unavailable"}],"active":true,"alert":false},
+        {"now":43203,"balances":[{"amount":"0","label":"Unavailable"},{"amount":"9"}],"active":false,"alert":false}
+      ]
+    },
+    {
+      "name": "strict decimal limit even with a cap, duplicate, recovery, new crossing",
+      "threshold": "10.25",
+      "steps": [
+        {"now":43200,"balances":[{"amount":"10.25","total":"1000"}],"active":false,"alert":false},
+        {"now":43201,"balances":[{"amount":"10.2499999999999999","total":"12"}],"active":true,"alert":true},
+        {"now":43201,"balances":[{"amount":"10.2499999999999999"}],"active":true,"alert":false},
+        {"now":43202,"balances":[{"amount":"0"}],"active":true,"alert":false},
+        {"now":43203,"balances":[{"amount":"10.25"}],"active":false,"alert":false},
+        {"now":43204,"balances":[{"amount":"-0.01"}],"active":true,"alert":true}
+      ]
+    },
+    {
+      "name": "only fresh successful finite balances enter an episode",
+      "steps": [
+        {"now":43200,"status":"missing","balances":[],"active":null,"alert":false},
+        {"now":43210,"status":"failed","balances":[{"amount":"1"}],"active":null,"alert":false},
+        {"now":43220,"balances":[{"amount":"0","unlimited":true}],"active":null,"alert":false},
+        {"now":43230,"balances":[],"active":null,"alert":false},
+        {"now":43240,"age":-1,"balances":[{"amount":"0"}],"active":null,"alert":false},
+        {"now":43250,"age":10,"balances":[{"amount":"0","resetsAt":43250}],"active":null,"alert":false},
+        {"now":43260,"age":1800,"balances":[{"amount":"0"}],"active":null,"alert":false},
+        {"now":43270,"age":1799,"balances":[{"amount":"0"}],"active":true,"alert":true},
+        {"now":43300,"age":1800,"balances":[{"amount":"90"}],"active":true,"alert":false},
+        {"now":43310,"status":"failed","balances":[{"amount":"90"}],"active":true,"alert":false},
+        {"now":43320,"balances":[{"amount":"90","unlimited":true}],"active":true,"alert":false},
+        {"now":43330,"balances":[],"active":true,"alert":false},
+        {"now":43340,"status":"missing","balances":[],"active":true,"alert":false},
+        {"now":43350,"balances":[{"amount":"1"}],"active":true,"alert":false}
+      ]
+    },
+    {
+      "name": "one alert across currencies; every measured balance must recover",
+      "steps": [
+        {"now":43200,"balances":[{"amount":"5"},{"amount":"35","currency":"CNY"}],"active":false,"alert":false},
+        {"now":43201,"balances":[{"amount":"50"},{"amount":"34.99","currency":"CNY"}],"active":true,"alert":true},
+        {"now":43202,"balances":[{"amount":"0"},{"amount":"0","currency":"CNY"}],"active":true,"alert":false},
+        {"now":43203,"balances":[{"amount":"35","currency":"CNY"},{"amount":"4.99"}],"active":true,"alert":false},
+        {"now":43204,"balances":[{"amount":"0","unlimited":true},{"amount":"5"}],"active":false,"alert":false},
+        {"now":43205,"balances":[{"amount":"0","unlimited":true},{"amount":"1"}],"active":true,"alert":true}
+      ]
+    },
+    {
+      "name": "disabled, provider-blocked and muted crossings are consumed; overrides do not enable a disabled type",
+      "steps": [
+        {"now":43200,"policy":{"accountOverrides":{"credit:a":true}},"balances":[{"amount":"1"}],"active":true,"alert":false},
+        {"now":43201,"balances":[{"amount":"1"}],"active":true,"alert":false},
+        {"now":43202,"policy":{},"balances":[{"amount":"10"}],"active":false,"alert":false},
+        {"now":43203,"policy":{"notifyOnLowCredit":true,"providerOverrides":{"credit:xai":false}},"balances":[{"amount":"0"}],"active":true,"alert":false},
+        {"now":43204,"balances":[{"amount":"0"}],"active":true,"alert":false},
+        {"now":43205,"policy":{"notifyOnLowCredit":true,"accountOverrides":{"credit:a":false}},"balances":[{"amount":"10"}],"active":false,"alert":false},
+        {"now":43206,"policy":{"notifyOnLowCredit":true,"providerOverrides":{"credit:xai":false},"accountOverrides":{"credit:a":true}},"balances":[{"amount":"1"}],"active":true,"alert":true},
+        {"now":43207,"balances":[{"amount":"20"}],"active":false,"alert":false},
+        {"now":43208,"policy":{"notifyOnLowCredit":true,"providerOverrides":{"credit:xai":true},"accountOverrides":{"credit:a":false}},"balances":[{"amount":"0"}],"active":true,"alert":false},
+        {"now":43209,"balances":[{"amount":"10"}],"active":false,"alert":false},
+        {"now":43210,"policy":{"notifyOnLowCredit":true,"providerOverrides":{"xai":false},"accountOverrides":{"a":false}},"balances":[{"amount":"1"}],"active":true,"alert":true}
+      ]
+    },
+    {
+      "name": "quiet crossing does not replay; next night's recovery rearms a 07:00 alert",
+      "steps": [
+        {"now":79200,"policy":{"notifyOnLowCredit":true,"quietHoursEnabled":true,"accountOverrides":{"credit:a":true}},"balances":[{"amount":"1"}],"active":true,"alert":false},
+        {"now":111600,"policy":{"notifyOnLowCredit":true,"quietHoursEnabled":true},"balances":[{"amount":"1"}],"active":true,"alert":false},
+        {"now":165600,"policy":{"notifyOnLowCredit":true,"quietHoursEnabled":true},"balances":[{"amount":"9"}],"active":false,"alert":false},
+        {"now":198000,"policy":{"notifyOnLowCredit":true,"quietHoursEnabled":true},"balances":[{"amount":"1"}],"active":true,"alert":true}
+      ]
+    },
+    {
+      "name": "out-of-order snapshots cannot rearm or notify; a corrected device clock can",
+      "steps": [
+        {"now":43200,"balances":[{"amount":"9"}],"active":false,"alert":false},
+        {"now":43201,"age":2,"balances":[{"amount":"1"}],"active":false,"alert":false},
+        {"now":43202,"balances":[{"amount":"1"}],"active":true,"alert":true},
+        {"now":43203,"age":2,"balances":[{"amount":"9"}],"active":true,"alert":false},
+        {"now":43204,"balances":[{"amount":"1"}],"active":true,"alert":false},
+        {"now":43100,"balances":[{"amount":"9"}],"active":false,"alert":false},
+        {"now":43101,"balances":[{"amount":"0"}],"active":true,"alert":true}
+      ]
+    }
+  ]
+}

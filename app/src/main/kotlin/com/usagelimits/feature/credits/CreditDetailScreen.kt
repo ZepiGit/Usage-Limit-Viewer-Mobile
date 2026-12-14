@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.usagelimits.R
 import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.ui.components.InkButton
 import com.usagelimits.ui.components.LedgerField
 import com.usagelimits.ui.components.OutlineButton
@@ -44,6 +45,7 @@ fun CreditDetailScreen(
     onRefresh: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    syncIntervalMinutes: Int = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
 ) {
     if (entry == null) {
         Column(modifier.fillMaxSize().background(UsageColors.Ground).padding(16.dp)) {
@@ -66,7 +68,7 @@ fun CreditDetailScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CreditCard(entry, nowMs, staleAfterMs, onRetry = onRefresh)
+        CreditCard(entry, nowMs, staleAfterMs, onRetry = onRefresh, syncIntervalMinutes = syncIntervalMinutes)
 
         UsageCard {
             Text(stringResource(R.string.credit_edit), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)

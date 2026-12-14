@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_session">Your %1$s session expired. Sign in again with the same account.</string>
+    <string name="auth_regional_session">Reconnect %1$s in the region where you signed up. Sign in again or use a current Kimi Code key.</string>
+    <string name="auth_key">%1$s rejected the API key. Copy a current key from the provider console and paste it in full.</string>
+    <string name="auth_regional_key">%1$s rejected the key. Choose the region where you created it (China or International), then paste a current key from that console.</string>
+    <string name="auth_denied">%1$s denied access. Check that your plan and account permissions allow usage checks.</string>
+    <string name="auth_regional_denied">%1$s denied access. Check the account region (China or International) and your plan permissions.</string>
+    <string name="auth_paid_plan">CCode denied access. Use a key from a Starter or Pro account for access outside the CCode app.</string>
+    <string name="auth_approval_denied">%1$s sign-in was declined. To connect, try again and approve the request in your browser.</string>
+    <string name="auth_scope">%1$s requires additional permissions. Review the requested access at sign-in or ask your administrator to allow it.</string>
+    <string name="auth_device_expired">The %1$s code expired. Try again to get a new code, then approve it in your browser before it expires.</string>
+    <string name="auth_browser_timeout">%1$s sign-in timed out. Try again and finish signing in on this device.</string>
+    <string name="auth_credit_key">%1$s rejected the key. Paste a current key from the provider console. %2$s</string>
+    <string name="auth_credit_denied">%1$s denied access to the balance. Check your account permissions and key type. %2$s</string>
+    <string name="auth_account_scope">The DeepInfra key needs account:read. Grant this permission or create a key with it, then add the balance again.</string>
+    <string name="auth_billing_scope">fal.ai denied access. Use a key with billing:usage:read (the BILLING preset), not an inference key.</string>
+    <string name="auth_missing_key">No %1$s key is saved on this device. Add the balance again with the original key.</string>
+    <string name="auth_project">No Antigravity project was found. Sign in to the desktop app once, then add the account here.</string>
+    <string name="auth_unknown">Could not reach %1$s or read its response. Check your connection and try again.</string>
+    <string name="auth_network_unavailable">Network unavailable</string>
+</resources>

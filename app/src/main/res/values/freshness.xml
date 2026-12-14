@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="refresh_by_account">Refresh by account</string>
+    <string name="refresh_account_name">%1$s · %2$s</string>
+    <string name="refresh_success">Last successful update: %1$s</string>
+    <string name="refresh_attempt">Last attempt: %1$s</string>
+    <string name="refresh_attempt_failed">Last attempt: %1$s (failed)</string>
+    <string name="refresh_attempt_partial">Last attempt: %1$s (partial)</string>
+    <string name="refresh_estimated">Next refresh: around %1$s</string>
+    <string name="refresh_pending">Next refresh: time unknown</string>
+    <string name="refresh_due">Next refresh: due</string>
+    <string name="refresh_cooldown">Rate limit: automatic refresh paused until %1$s</string>
+    <string name="refresh_previous_limit">The provider limited the last request.</string>
+    <string name="refresh_timing_note">Estimates use the last attempt and your refresh interval. Android decides when background refreshes run.</string>
+</resources>

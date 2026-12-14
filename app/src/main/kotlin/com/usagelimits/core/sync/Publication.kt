@@ -70,7 +70,8 @@ internal class OutOfAppPublication(
             val now = System.currentTimeMillis()
             WidgetPresentationWorker.scheduleNext(context, WidgetPresentationWorker.nextPresentationBoundary(
                 fetchedAtMs = accounts.mapNotNull { it.snapshot?.fetchedAt } + balances.mapNotNull { it.snapshot?.fetchedAt },
-                resetAtMs = accounts.flatMap { it.snapshot?.windows.orEmpty().mapNotNull { window -> window.resetAt } },
+                resetAtMs = accounts.flatMap { it.snapshot?.windows.orEmpty().mapNotNull { window -> window.resetAt } } +
+                    balances.flatMap { it.snapshot?.balances.orEmpty().mapNotNull { balance -> balance.resetsAt } },
                 staleAfterMs = Severity.staleAfterMs(interval),
                 nowMs = now,
             ), now)
@@ -79,7 +80,9 @@ internal class OutOfAppPublication(
         repaint = { WidgetUpdater.refreshAll(context, settings) },
         scheduleBoundary = scheduleBoundary,
         publishStatusIcons = { restoreDismissed -> statusIcons.publish(restoreDismissed) },
-        publishAlerts = { notifications.publishFor(repository::accountUsageOnce) },
+        publishAlerts = {
+            notifications.publishFor(readCredits = credits::entriesOnce, readAccounts = repository::accountUsageOnce)
+        },
     )
 
     override suspend fun cacheMoved() {

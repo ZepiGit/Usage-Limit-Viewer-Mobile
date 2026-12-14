@@ -27,11 +27,19 @@ public enum CreditSeverity {
     /// The same staleness rule usage uses: an error stays an error, anything older than the
     /// threshold reads stale rather than keeping the colour of its last number.
     public static func aged(
-        base: Severity, fetchedAt: Date?, now: Date, staleAfter: TimeInterval
+        base: Severity, fetchedAt: Date?, now: Date, staleAfter: TimeInterval, resetsAt: Date? = nil
     ) -> Severity {
-        guard let fetchedAt else { return base }
-        if base == .error { return .error }
-        return now.timeIntervalSince(fetchedAt) >= staleAfter ? .stale : base
+        guard base != .error, let boundary = staleDate(fetchedAt: fetchedAt, resetsAt: resetsAt, staleAfter: staleAfter)
+        else { return base }
+        return now >= boundary ? .stale : base
+    }
+
+    /// A reset already covered by the fetch cannot make this reading stale again.
+    static func staleDate(fetchedAt: Date?, resetsAt: Date?, staleAfter: TimeInterval) -> Date? {
+        guard let fetchedAt else { return nil }
+        let expiry = fetchedAt.addingTimeInterval(staleAfter)
+        guard let resetsAt, resetsAt > fetchedAt else { return expiry }
+        return min(resetsAt, expiry)
     }
 }
 
@@ -109,7 +117,19 @@ public struct GlanceCredit: Sendable, Equatable, Identifiable, Codable {
     }
 
     public func severity(at now: Date, staleAfter: TimeInterval) -> Severity {
-        CreditSeverity.aged(base: baseSeverity, fetchedAt: fetchedAt, now: now, staleAfter: staleAfter)
+        CreditSeverity.aged(base: baseSeverity, fetchedAt: fetchedAt, now: now, staleAfter: staleAfter,
+                            resetsAt: headline?.resetsAt)
+    }
+
+    public func staleDate(staleAfter: TimeInterval) -> Date? {
+        CreditSeverity.staleDate(fetchedAt: fetchedAt, resetsAt: headline?.resetsAt, staleAfter: staleAfter)
+    }
+
+    public func pinStatus(at now: Date, staleAfter: TimeInterval) -> CreditPinStatus {
+        PinnedAccounts.creditStatus(
+            amount: headline?.amount, label: headline?.label,
+            unlimited: headline?.unlimited ?? false, failed: statusMessage != nil || baseSeverity == .error,
+            fetchedAt: fetchedAt, resetsAt: headline?.resetsAt, now: now, staleAfter: staleAfter)
     }
 
     /// The balance whose severity is worst, for the one figure a small tile can show.
@@ -122,16 +142,34 @@ public struct GlanceCredit: Sendable, Equatable, Identifiable, Codable {
             CreditSeverity.of($0, lowThreshold: entry.account.lowThreshold(for: $0.currency))
                 > CreditSeverity.of($1, lowThreshold: entry.account.lowThreshold(for: $1.currency))
         }
-        let fetchedAt = entry.snapshot.flatMap { $0.balances.isEmpty ? nil : $0.fetchedAt }
+        let fetchedAt = entry.lastSuccessfulSync
+        // A retained balance still has a numeric severity. Preserve a failed attempt even if
+        // the provider supplied no explanation for it.
+        let failure = entry.snapshot?.error
+            ?? (entry.snapshot?.status == .failed ? "Some billing data could not be updated" : nil)
         self.init(
             id: entry.account.id, title: entry.account.label,
             providerID: entry.account.provider.rawValue, balances: ordered,
-            severity: CreditSeverity.aged(base: base, fetchedAt: fetchedAt, now: now, staleAfter: staleAfter),
-            baseSeverity: base, fetchedAt: fetchedAt, statusMessage: entry.snapshot?.error)
+            severity: CreditSeverity.aged(base: base, fetchedAt: fetchedAt, now: now, staleAfter: staleAfter,
+                                         resetsAt: ordered.first?.resetsAt),
+            baseSeverity: base, fetchedAt: fetchedAt, statusMessage: failure)
     }
 }
 
 public extension GlanceSnapshot {
+    /// A provider's synthetic “Unavailable” zero is not money. Strip it before Home Screen
+    /// ranking and formatting, including for files written before the Lock Screen widget.
+    var homeScreenCredits: GlanceSnapshot {
+        guard credits.contains(where: { $0.headline?.label == "Unavailable" }) else { return self }
+        return with(credits: credits.map { credit in
+            guard credit.headline?.label == "Unavailable" else { return credit }
+            let severity: Severity = credit.statusMessage == nil ? .unknown : .error
+            return GlanceCredit(id: credit.id, title: credit.title, providerID: credit.providerID,
+                balances: [], severity: severity, baseSeverity: severity, fetchedAt: nil,
+                statusMessage: credit.statusMessage)
+        })
+    }
+
     /// The credit accounts worst first, aged at `now`. Ties keep the user's order.
     func creditsByUrgency(at now: Date) -> [GlanceCredit] {
         credits.enumerated().sorted { lhs, rhs in

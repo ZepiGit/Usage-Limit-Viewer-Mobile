@@ -154,6 +154,12 @@ class CheckXcstringsTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("missing key 'Brand new sentence'", out)
 
+    def test_a_missing_date_picker_title_is_reported(self):
+        swift = SWIFT + '\nDatePicker("Quiet hours start", selection: $start, displayedComponents: .hourAndMinute)'
+        status, out = self.run_check(GOOD, swift=swift)
+        self.assertEqual(status, 1, out)
+        self.assertIn("missing key 'Quiet hours start'", out)
+
     def test_a_key_nothing_uses_is_reported(self):
         stale = json.loads(json.dumps(GOOD))
         stale["strings"]["Stale"] = {"localizations": {"de": unit("Veraltet")}}

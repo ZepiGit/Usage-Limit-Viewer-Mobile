@@ -8,8 +8,10 @@ import com.usagelimits.R
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.ProviderRegion
+import com.usagelimits.core.model.SignInGuidance
+import com.usagelimits.feature.accounts.safeAccountMessage
+import com.usagelimits.feature.accounts.text
 import com.usagelimits.providers.credits.CreditError
-import com.usagelimits.ui.text.storedMessageText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,7 +61,9 @@ class AddCreditViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CreditError) {
-                AddCreditState.Failed(storedMessageText(appContext.resources, e.message.orEmpty()))
+                val message = SignInGuidance.credit(provider, e)?.text(appContext.resources, provider.displayName, provider)
+                    ?: safeAccountMessage(appContext.resources, provider.displayName, e.message.orEmpty())
+                AddCreditState.Failed(message)
             } catch (e: Exception) {
                 // Never e.message: it could carry anything. This is the only other way to fail.
                 AddCreditState.Failed(appContext.getString(R.string.credit_error_save))

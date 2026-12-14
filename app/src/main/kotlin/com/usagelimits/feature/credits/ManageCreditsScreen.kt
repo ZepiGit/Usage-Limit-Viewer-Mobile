@@ -24,6 +24,7 @@ internal fun ManageCreditsScreen(
     onAdd: () -> Unit,
     onSelect: (String) -> Unit,
     onRetry: () -> Unit,
+    syncIntervalMinutes: Int,
 ) {
     val motion = UsageMotion.current
     LazyColumn(
@@ -33,6 +34,6 @@ internal fun ManageCreditsScreen(
         item(key = "title") {
             ScreenTitle(stringResource(R.string.credit_manage), action = { AddCreditAction(onAdd) })
         }
-        creditCards(credits, nowMs, staleAfterMs, motion, onSelect, onRetry)
+        creditCards(credits, nowMs, staleAfterMs, motion, onSelect, onRetry, syncIntervalMinutes = syncIntervalMinutes)
     }
 }

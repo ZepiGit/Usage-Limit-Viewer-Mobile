@@ -88,7 +88,6 @@ import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageScope
-import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.model.presentation
@@ -97,8 +96,12 @@ import com.usagelimits.core.model.title
 import com.usagelimits.core.notifications.NotificationEvaluator
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.OverviewLayout
+import com.usagelimits.core.sync.RATE_LIMITED_PAUSE_MESSAGE
+import com.usagelimits.core.sync.RateLimitCooldown
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.feature.UsageUiState
+import com.usagelimits.feature.accounts.signInMessage
+import com.usagelimits.feature.settings.usageSyncStatus
 import com.usagelimits.ui.AppIcons
 import com.usagelimits.core.model.claudeCodeMoodAt
 import com.usagelimits.ui.FigureSlot
@@ -121,7 +124,6 @@ import com.usagelimits.ui.percentSpokenClauseRes
 import com.usagelimits.ui.text.percentFigureText
 import com.usagelimits.ui.text.rememberCountdownTexts
 import com.usagelimits.ui.text.textWithResetStamp
-import com.usagelimits.ui.text.storedMessageText
 import com.usagelimits.ui.text.windowLabelRes
 import com.usagelimits.ui.theme.SeverityPalette
 import com.usagelimits.ui.theme.UsageColors
@@ -199,7 +201,8 @@ fun OverviewScreen(
             }
 
             fun credits() = overviewCredits(
-                state.credits, nowMs, state.staleAfterMs, compactCredits, creditsExpanded, listMotion,
+                state.credits, nowMs, state.staleAfterMs, state.settings.syncIntervalMinutes,
+                compactCredits, creditsExpanded, listMotion,
                 onExpand = { creditsExpanded = true }, onCollapse = { creditsExpanded = false },
                 onAdd = onAddCredit, onManage = onManageCredits, onSelect = onCreditClick, onRetry = onRefresh,
             )
@@ -225,7 +228,7 @@ fun OverviewScreen(
                 item(key = "filters") {
                     FilterChips(filter, projection.attentionCount, onFilterChange, itemMotion(listMotion).padding(top = 4.dp))
                 }
-                accountList(projection.entries, state, nowMs, lines, checkNotNull(columns), listMotion, onRefresh, onAccountClick)
+                accountList(projection.entries, state, nowMs, zone, lines, checkNotNull(columns), listMotion, onRefresh, onAccountClick)
                 item(key = "caption") {
                     Text(stringResource(R.string.overview_headline_caption), itemMotion(listMotion).padding(top = BlockGap),
                         style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
@@ -266,7 +269,7 @@ internal fun OverviewLayoutPreview(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (entry in row) {
                             key(entry.usage.account.localId) {
-                                OverviewDialTile(entry, settings.percentDisplay, nowMs, zone, state.staleAfterMs,
+                                OverviewDialTile(entry, settings, nowMs, zone, state.staleAfterMs,
                                     Modifier.weight(1f), compact = true)
                             }
                         }
@@ -280,7 +283,7 @@ internal fun OverviewLayoutPreview(
         for ((index, entry) in entries.withIndex()) {
             if (index > 0) RuleDivider()
             key(entry.usage.account.localId) {
-                OverviewAccountRow(entry, state, nowMs, lines.getValue(entry.usage.account.localId), columns,
+                OverviewAccountRow(entry, state, nowMs, zone, lines.getValue(entry.usage.account.localId), columns,
                     MaterialTheme.shapes.medium, compact = true)
             }
         }
@@ -302,6 +305,7 @@ private fun LazyListScope.accountList(
     entries: List<OverviewEntry>,
     state: UsageUiState,
     nowMs: Long,
+    zone: ZoneId,
     lines: Map<String, List<WindowLine>>,
     columns: GridColumns,
     listMotion: UsageMotion,
@@ -330,7 +334,7 @@ private fun LazyListScope.accountList(
         Column(itemMotion(listMotion).padding(top = if (first) BlockGap else 0.dp)) {
             if (!first) Box(Modifier.fillMaxWidth().background(UsageColors.Surface).padding(start = 16.dp, end = 12.dp)) { RuleDivider() }
             val id = entry.usage.account.localId
-            OverviewAccountRow(entry, state, nowMs, lines.getValue(id), columns, shape, onRefresh) { onAccountClick(id) }
+            OverviewAccountRow(entry, state, nowMs, zone, lines.getValue(id), columns, shape, onRefresh) { onAccountClick(id) }
         }
     }
 }
@@ -523,6 +527,7 @@ private fun OverviewAccountRow(
     entry: OverviewEntry,
     state: UsageUiState,
     nowMs: Long,
+    zone: ZoneId,
     lines: List<WindowLine>,
     columns: GridColumns,
     shape: Shape,
@@ -572,13 +577,13 @@ private fun OverviewAccountRow(
         }
         Column(Modifier.padding(start = if (compact) 28.dp else 38.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!compact) {
-                // The age of the reading belongs in detail, not on the List row (package 016).
                 Text(usage.account.maskedEmail ?: usage.account.label,
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val message = storedStatusMessage(usage, nowMs, hasWindows = windows.isNotEmpty())
             if (windows.isEmpty()) {
-                Text(snapshot?.errorMessage?.let { storedMessageText(it) } ?: stringResource(R.string.overview_no_usage_data),
+                Text(message ?: stringResource(R.string.overview_no_usage_data),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             } else {
                 WindowGrid(lines, columns)
@@ -587,10 +592,7 @@ private fun OverviewAccountRow(
                 Text(stringResource(R.string.overview_sign_in_expired),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.NegativeText)
             }
-            // A failed, partial or paused reading keeps the message it was stored with, worded by
-            // its status; the expired line above already says what the sign-in message would.
-            val message = if (windows.isNotEmpty()) storedStatusMessage(snapshot, hasWindows = true) else null
-            if (message != null) {
+            if (windows.isNotEmpty() && message != null) {
                 Text(message, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             if (!snapshot?.restrictedWindows.isNullOrEmpty()) {
@@ -605,6 +607,10 @@ private fun OverviewAccountRow(
             val credits = snapshot?.heldResetCredits ?: 0
             if (credits > 0) {
                 Text("${stringResource(R.string.reset_credits_title)} · ${stringResource(R.string.reset_credits_available_count, credits)}",
+                    style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+            }
+            if (!compact) {
+                Text(usageSyncStatus(usage, nowMs, state.settings.syncIntervalMinutes, zone),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             if (snapshot?.status == SnapshotStatus.FAILED && !expired && onRetry != null) {
@@ -896,11 +902,18 @@ internal fun resetStamp(window: UsageWindow?, validity: ReadingValidity, nowMs: 
 }
 
 @Composable
-internal fun storedStatusMessage(snapshot: UsageSnapshot?, hasWindows: Boolean): String? {
-    val stored = snapshot?.errorMessage ?: return null
+internal fun usageErrorMessage(usage: AccountUsage, stored: String, nowMs: Long): String =
+    if (stored == RATE_LIMITED_PAUSE_MESSAGE &&
+        !RateLimitCooldown.shouldSkip(true, { nowMs }) { usage.backgroundNotBefore }
+    ) stringResource(R.string.refresh_previous_limit) else signInMessage(usage.account.provider, stored)
+
+@Composable
+internal fun storedStatusMessage(usage: AccountUsage, nowMs: Long, hasWindows: Boolean): String? {
+    val snapshot = usage.snapshot ?: return null
+    val stored = snapshot.errorMessage ?: return null
     if (snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED &&
         stored == NotificationEvaluator.SIGN_IN_EXPIRED_MESSAGE) return null
-    val text = storedMessageText(stored)
+    val text = usageErrorMessage(usage, stored, nowMs)
     return when (snapshot.status) {
         SnapshotStatus.PARTIAL -> stringResource(R.string.error_partial_update, text)
         SnapshotStatus.FAILED -> if (hasWindows) stringResource(R.string.error_showing_last_known, text) else text

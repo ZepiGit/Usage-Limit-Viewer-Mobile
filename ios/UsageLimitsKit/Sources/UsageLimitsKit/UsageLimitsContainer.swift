@@ -19,7 +19,7 @@ public actor UsageLimitsContainer {
     public let creditRepository: CreditRepository
     private let creditEngine: CreditSyncEngine
     private let creditProviders: [CreditProviderID: any CreditProvider]
-    private let credentials: any CredentialStore
+    let credentials: any CredentialStore
     private let engine: SyncEngine
     private let http: UsageHTTPClient
     private let logins: [ProviderID: any DeviceLoginProvider]
@@ -28,7 +28,7 @@ public actor UsageLimitsContainer {
     private let providers: [String: any SyncProvider]
     private let settingsStore: SettingsStore
     private let ledger: NotificationLedger
-    private let containerDirectory: URL
+    let containerDirectory: URL
     private let now: @Sendable () -> Date
 
     /// The one-time install check, kept so concurrent callers join it rather than repeat it.
@@ -45,7 +45,7 @@ public actor UsageLimitsContainer {
         transport: any HTTPTransport = URLSessionTransport(),
         now: @Sendable @escaping () -> Date = { Date() }
     ) {
-        let repository = AccountRepository(directory: directory)
+        let repository = AccountRepository(directory: directory, now: now)
         let http = UsageHTTPClient(transport: transport, now: now)
 
         self.containerDirectory = directory
@@ -111,6 +111,7 @@ public actor UsageLimitsContainer {
     /// rather than re-reading and racing it.
     @discardableResult
     public func refresh(automatic: Bool = false) async throws -> [AccountUsage] {
+        try await recoverInterruptedBackup()
         let accounts = await repository.accounts()
 
         // An empty account list is not an error and not a reason to skip the publish: the
@@ -251,7 +252,7 @@ public actor UsageLimitsContainer {
             displayName: nil,
             plan: usage.plan,
             attributes: regional)
-        return try await store(profile: profile, credentials: credentials, provider: provider)
+        return try await store(profile: profile, credentials: credentials, provider: provider, initialUsage: usage)
     }
 
     /// A stable, one-way identity for a pasted key.
@@ -277,7 +278,8 @@ public actor UsageLimitsContainer {
     private func store(
         profile: ProviderProfile,
         credentials: OAuthCredentials,
-        provider: ProviderID
+        provider: ProviderID,
+        initialUsage: UsageResult? = nil
     ) async throws -> ProviderAccount {
         let identifier = "\(provider.rawValue):\(profile.externalAccountID)"
         try await self.credentials.save(credentials, reference: identifier)
@@ -297,7 +299,12 @@ public actor UsageLimitsContainer {
             lastSuccessfulSync: existing?.lastSuccessfulSync,
             attributes: profile.attributes)
 
-        try await add(account)
+        if let initialUsage {
+            try await repository.upsert(account, initialUsage: initialUsage, at: now())
+            await publishCurrent(await repository.usage())
+        } else {
+            try await add(account)
+        }
         return account
     }
 
@@ -460,6 +467,11 @@ public actor UsageLimitsContainer {
         // Throws if the key is unusable, which is the point of doing it first.
         let balances = try await client.fetchBalances(key: trimmed, attributes: attributes)
 
+        // Keep the network check outside the queue, but decide whether this is a reconnect
+        // inside it: a deletion can complete while the provider is answering.
+        await acquireDelivery()
+        defer { releaseDelivery() }
+        try Task.checkCancellation()
         let computed = CreditAccount.accountID(
             provider: provider, key: trimmed, region: provider.hasRegion ? (region ?? .intl) : .intl,
             teamID: attributes[CreditAccount.teamIDKey])
@@ -479,8 +491,9 @@ public actor UsageLimitsContainer {
         if lowThreshold == nil, let storedThreshold = existing?.attributes[CreditAccount.lowThresholdKey] {
             attributes[CreditAccount.lowThresholdKey] = storedThreshold
         }
-        // The last point before anything is written: an add the user cancelled while the key was
-        // being checked must not leave the key or the account behind.
+        // A crash after deleting the row may have left an id-based override. Do not make a
+        // new account visible until that override is gone. Reconnects keep their settings.
+        if existing == nil { try await settingsStore.forgetCredit(id) }
         try Task.checkCancellation()
         try await credentials.save(
             OAuthCredentials(accessToken: trimmed, refreshToken: nil, idToken: nil, expiresAt: nil, providerData: [:]),
@@ -489,19 +502,22 @@ public actor UsageLimitsContainer {
             id: id, provider: provider,
             label: label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? existing?.label ?? provider.displayName,
             credentialReference: reference, attributes: attributes, createdAt: existing?.createdAt ?? now())
+        let placed: CreditAccount
         do {
-            try await creditRepository.upsert(
+            placed = try await creditRepository.upsert(
                 account, snapshot: CreditSnapshot(accountID: id, balances: balances, fetchedAt: now()))
         } catch {
             if existing == nil { try? await credentials.delete(reference: reference) }
             throw error
         }
         await publishCurrent(await repository.usage())
-        return account
+        return placed
     }
 
     /// Renames an account and sets its own low-balance figure (nil restores the default).
     public func updateCreditAccount(id: String, label: String, lowThreshold: Decimal?) async throws {
+        await acquireDelivery()
+        defer { releaseDelivery() }
         guard let account = try await checkedCredits().first(where: { $0.id == id })?.account else { return }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? account.provider.displayName
         try await creditRepository.upsert(account.with(label: name, lowThreshold: lowThreshold.flatMap { $0 > 0 ? $0 : nil }))
@@ -511,11 +527,25 @@ public actor UsageLimitsContainer {
     /// Forgets a credit account. The key goes first: a failure leaves the row visible and
     /// retryable, where the other order could strand a key nothing references.
     public func removeCreditAccount(id: String) async throws {
+        await acquireDelivery()
+        defer { releaseDelivery() }
         if let account = try await checkedCredits().first(where: { $0.id == id })?.account {
             try await credentials.delete(reference: account.credentialReference)
         }
         try await creditRepository.remove(id: id)
+        try? await settingsStore.forgetCredit(id)
+        try? await ledger.forget(accountID: "credit:\(id)")
         await publishCurrent(await repository.usage())
+    }
+
+    /// The app also applies this to pending edits, so a later save cannot reinstate the pin or rule.
+    public static func forgettingCredit(_ accountID: String, in settings: AppSettings) -> AppSettings {
+        var kept = settings
+        if PinnedAccounts.creditKey(kept.lockScreenCreditKey, belongsTo: accountID) {
+            kept.lockScreenCreditKey = nil
+        }
+        kept.notifications.alertPolicy.accountOverrides["credit:\(accountID)"] = nil
+        return kept
     }
 
     // MARK: - Settings
@@ -556,6 +586,12 @@ public actor UsageLimitsContainer {
     public func pendingNotifications(
         texts: any NotificationTexts = EnglishNotificationTexts()
     ) async throws -> [NotificationEvaluator.Event] {
+        await acquireDelivery()
+        defer { releaseDelivery() }
+        return try await claimNotifications(texts: texts)
+    }
+
+    private func claimNotifications(texts: any NotificationTexts) async throws -> [NotificationEvaluator.Event] {
         // One ledger step, not evaluate-then-save-then-claim from here. Split across three
         // calls, a failed first write left the ledger's cache advanced and its file not, and
         // the retry read the snapshot as a replay: the transition was consumed and its alert
@@ -566,15 +602,43 @@ public actor UsageLimitsContainer {
         // consumed by a stronger one — and the claim is what stops it arriving later as a
         // stale alert the moment that setting is switched back on.
         let accounts = await repository.usage().map(AccountSummary.init)
-        // One read, so the thresholds and the wording come from the same settings value.
+        // An unreadable credit register must neither re-arm low balances nor block usage alerts.
+        let credits = try? await checkedCredits()
         let settings = await settingsStore.settings()
         return try await ledger.evaluateAndClaim(
             accounts: accounts, settings: settings.notifications,
-            percentDisplay: settings.percentDisplay, texts: texts)
+            percentDisplay: settings.percentDisplay, texts: texts,
+            credits: credits, staleAfter: settings.staleAfter)
     }
 
-    /// The delivery in progress, so the next one claims only after it has posted.
-    private var delivery: Task<Void, any Error>?
+    // A credit mutation must wait through the post, not just the claim. As in SyncEngine,
+    // pass ownership straight to the next waiter across actor suspension points.
+    private var deliveryBusy = false
+    private var deliveryWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireDelivery() async {
+        if deliveryBusy {
+            await withCheckedContinuation { deliveryWaiters.append($0) }
+        } else {
+            deliveryBusy = true
+        }
+    }
+
+    private func releaseDelivery() {
+        if deliveryWaiters.isEmpty {
+            deliveryBusy = false
+        } else {
+            deliveryWaiters.removeFirst().resume()
+        }
+    }
+
+    func withNotificationDelivery<T: Sendable>(
+        _ operation: @escaping @Sendable (isolated UsageLimitsContainer) async throws -> T
+    ) async throws -> T {
+        await acquireDelivery()
+        defer { releaseDelivery() }
+        return try await operation(self)
+    }
 
     /// Claims what is pending and hands it to `post`, one delivery at a time.
     ///
@@ -596,23 +660,15 @@ public actor UsageLimitsContainer {
         texts: any NotificationTexts = EnglishNotificationTexts(),
         post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
     ) async throws {
-        let previous = delivery
-        let step = Task {
-            _ = await previous?.result
-            // The ledger checks cancellation as it claims. A batch it has claimed is posted all
-            // the same, so it is not lost between the claim and the post, and the cancellation is
-            // reported after it.
-            let pending = try await pendingNotifications(texts: texts)
-            let refused = await post(pending)
-            try? await ledger.confirm(pending.filter { !refused.contains($0) })
-            try Task.checkCancellation()
-        }
-        delivery = step
-        try await withTaskCancellationHandler {
-            try await step.value
-        } onCancel: {
-            step.cancel()
-        }
+        await acquireDelivery()
+        defer { releaseDelivery() }
+        let pending = try await claimNotifications(texts: texts)
+        // A ledger write can straddle the start of quiet hours. Edges remain spent;
+        // unposted standing findings are not confirmed.
+        let policy = await settingsStore.settings().notifications.alertPolicy
+        let refused = policy.isQuiet(at: now()) ? pending : await post(pending)
+        try? await ledger.confirm(pending.filter { !refused.contains($0) })
+        try Task.checkCancellation()
     }
 
     /// Adds an account or reconnects one. Whether it is new is decided inside the repository's
@@ -668,6 +724,7 @@ public actor UsageLimitsContainer {
         var kept = settings
         kept.pinnedAccountKeys.removeAll { $0 == pinKey }
         kept.notifications.mutedAccountIDs.remove(accountID)
+        kept.notifications.alertPolicy.accountOverrides[accountID] = nil
         return kept
     }
 
@@ -698,6 +755,7 @@ public actor UsageLimitsContainer {
     /// The marker is written after the purge succeeds, never before, so a cleanup interrupted
     /// half way is retried on the next launch rather than recorded as done.
     public func prepareForUse() async throws {
+        try await recoverInterruptedBackup()
         if let preparation { return try await preparation.value }
         let task = Task<Void, any Error> { [containerDirectory, credentials, repository] in
             let marker = containerDirectory.appendingPathComponent(Self.installMarkerName)
@@ -770,18 +828,28 @@ public actor UsageLimitsContainer {
             case .unreadable: return
             }
         }
-        publish(current, credits: credits, settings: settings, at: time)
+        // Cached balances can survive an unreadable register. An unverified account instance
+        // must not be put on the Lock Screen.
+        let lockScreenCreditID = entries.flatMap {
+            PinnedAccounts.resolveCredit(key: settings.lockScreenCreditKey, credits: $0)
+        }
+        publish(current, credits: credits, lockScreenCreditID: lockScreenCreditID, settings: settings, at: time)
     }
 
     /// Publishes the register order; widget scopes select from it at their entry date.
     /// Best-effort: failing to update a tile must never fail the refresh the user is watching.
-    private func publish(_ usage: [AccountUsage], credits: [GlanceCredit], settings: AppSettings, at time: Date) {
+    private func publish(
+        _ usage: [AccountUsage], credits: [GlanceCredit], lockScreenCreditID: String?,
+        settings: AppSettings, at time: Date
+    ) {
         try? GlanceSnapshotCodec.write(
             GlanceModel.build(
                 usage, now: time, scope: .allAccounts, staleAfter: settings.staleAfter,
                 providerIcons: settings.providerIcons, percentDisplay: settings.percentDisplay,
                 statusIconsEnabled: settings.statusIconsEnabled,
-                pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: usage.map(\.account)))
+                pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: usage.map(\.account)),
+                lockScreenCreditID: lockScreenCreditID,
+                lockScreenCreditUnavailable: settings.lockScreenCreditKey != nil && lockScreenCreditID == nil)
                 .with(credits: credits),
             toDirectory: containerDirectory)
 
@@ -795,6 +863,14 @@ public actor UsageLimitsContainer {
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+    }
+}
+
+private extension SettingsStore {
+    func forgetCredit(_ id: String) throws {
+        let current = settings()
+        let kept = UsageLimitsContainer.forgettingCredit(id, in: current)
+        if kept != current { try save(kept) }
     }
 }
 

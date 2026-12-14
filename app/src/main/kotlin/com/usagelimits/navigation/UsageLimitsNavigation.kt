@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.usagelimits.R
 import com.usagelimits.core.di.AppContainer
+import com.usagelimits.core.model.creditAccountId
 import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.feature.UsageViewModel
 import com.usagelimits.feature.credits.AddCreditScreen
@@ -106,7 +107,7 @@ internal sealed class Destination(val route: String) {
     data object AddCredit : Destination("add-credit")
     data object ManageCredits : Destination("manage-credits")
     data object CreditDetail : Destination("credit/{creditId}") {
-        fun of(creditId: String) = "credit/$creditId"
+        fun of(creditId: String) = "credit/${android.net.Uri.encode(creditId)}"
     }
     data object AccountDetail : Destination("account/{accountId}") {
         fun of(accountId: String) = "account/$accountId"
@@ -373,8 +374,13 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
     // own detail state with a way back. A usage alert or a whole-widget tap opens Overview, over
     // whatever was showing. Each request is handled once.
     val route = (request as? ExternalRequest.OpenAccount)?.let {
-        AccountRoute.resolve(it.accountId, state.accounts.map { usage -> usage.account.localId }.takeIf { state.loaded },
-            unreadable = state.accountStorageUnreadable)
+        val creditId = creditAccountId(it.accountId)
+        if (creditId != null) {
+            AccountRoute.resolve(creditId, if (state.loaded) state.credits.map { entry -> entry.id } else null)
+        } else {
+            AccountRoute.resolve(it.accountId, if (state.loaded) state.accounts.map { usage -> usage.account.localId } else null,
+                unreadable = state.accountStorageUnreadable)
+        }
     }
     // The graph exists once the NavHost inside the scaffold has composed: on a cold start the
     // request waits for the host's first back stack entry before it navigates or is confirmed.
@@ -397,7 +403,9 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     is AccountRoute.Unavailable -> target.accountId
                     is AccountRoute.StorageError -> target.accountId
                 }
-                navController.navigate(Destination.AccountDetail.of(accountId)) {
+                val destination = if (creditAccountId(request.accountId) != null) Destination.CreditDetail.of(accountId)
+                    else Destination.AccountDetail.of(accountId)
+                navController.navigate(destination) {
                     popUpTo(navController.graph.findStartDestination().id)
                     launchSingleTop = true
                 }
@@ -485,6 +493,8 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     onTextFontChange = viewModel::setTextFont,
                     onFigureFontChange = viewModel::setFigureFont,
                     onStatusIconsChange = viewModel::setStatusIcons,
+                    onShowCreditPinsOnLockScreenChange = viewModel::setShowCreditPinsOnLockScreen,
+                    onAlertPolicyChange = viewModel::updateAlertPolicy,
                     onPinnedChange = viewModel::setPinned,
                     onNotifyBelow20 = viewModel::setNotifyBelow20,
                     onNotifyBelow10 = viewModel::setNotifyBelow10,
@@ -510,6 +520,7 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     credits = state.credits,
                     nowMs = nowMs,
                     staleAfterMs = state.staleAfterMs,
+                    syncIntervalMinutes = state.settings.syncIntervalMinutes,
                     onAdd = { navController.navigate(Destination.AddCredit.route) },
                     onSelect = { navController.navigate(Destination.CreditDetail.of(it)) },
                     onRetry = viewModel::refresh,
@@ -575,6 +586,7 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     entry = state.credits.firstOrNull { it.id == creditId },
                     nowMs = nowMs,
                     staleAfterMs = state.staleAfterMs,
+                    syncIntervalMinutes = state.settings.syncIntervalMinutes,
                     onSave = { label, threshold ->
                         creditId?.let { viewModel.updateCredit(it, label, threshold) }
                         navController.popBackStack()

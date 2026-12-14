@@ -100,6 +100,12 @@ final class LoopbackRedirectTests: XCTestCase {
         XCTAssertFalse(message.contains("script"))
     }
 
+    func testUnknownCallbackErrorCannotEchoSecretsOnTheBrowserPage() {
+        let outcome = interpret(get("/callback?error=secret-code&error_description=secret-detail&state=\(state)"))
+        XCTAssertEqual(outcome, .rejected("The provider refused the sign-in (unknown_error)."))
+        XCTAssertFalse(LoopbackRedirect.pageResponse(for: outcome).contains("secret"))
+    }
+
     func testAProviderErrorWithoutStateIsIgnored() {
         // Deliberate, and the trade-off is real enough to write down.
         //

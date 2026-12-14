@@ -75,7 +75,7 @@ class SnapshotWriteRaceTest {
     /** Stands in for SQLite: rejects any insert whose parent account row is gone. */
     private class FkCheckingSnapshotDao(
         private val accounts: Map<String, AccountEntity>,
-    ) : UsageSnapshotDao {
+    ) : SnapshotDaoWithHistory() {
         val rows = mutableMapOf<String, UsageSnapshotEntity>()
 
         override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(rows.values.toList())

@@ -3,6 +3,7 @@ package com.usagelimits.providers.antigravity
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SignInGuidance
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.network.ProviderEndpoints.Antigravity
@@ -31,11 +32,15 @@ class AntigravityProviderTest {
         ] }
     """
 
-    private fun provider(replies: List<Pair<Int, String>>, requests: MutableList<String>) = AntigravityProvider(
+    private fun provider(replies: List<Pair<Int, String>>, requests: MutableList<String>? = null) = AntigravityProvider(
         HttpClient(OkHttpClient.Builder().addInterceptor { chain ->
             val url = chain.request().url.toString()
-            requests += url
-            val (code, body) = replies[Antigravity.QUOTA_URLS.indexOf(url)]
+            requests?.add(url)
+            val (code, body) = when (url) {
+                Antigravity.USERINFO_ENDPOINT -> 200 to """{"id":"synthetic"}"""
+                in Antigravity.LOAD_CODE_ASSIST_URLS -> replies[Antigravity.LOAD_CODE_ASSIST_URLS.indexOf(url)]
+                else -> replies[Antigravity.QUOTA_URLS.indexOf(url)]
+            }
             if (code == 0) throw IOException("synthetic transport failure")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(code).message("synthetic").body(body.toResponseBody(HttpClient.JSON_MEDIA_TYPE)).build()
@@ -74,6 +79,41 @@ class AntigravityProviderTest {
         assertEquals(listOf(Antigravity.USERINFO_ENDPOINT, Antigravity.LOAD_CODE_ASSIST_URLS.first()) +
             Antigravity.QUOTA_URLS, requests)
         assertEquals(listOf("gemini-5h", "gemini-weekly"), result.windows.map { it.id })
+    }
+
+    @Test
+    fun `a projectless answer survives a failed host in either order`() = runTest {
+        val empty = 200 to "{}"
+        for (code in listOf(0, 503, 401)) {
+            val failure = code to "{}"
+            for (replies in listOf(listOf(empty, failure), listOf(failure, empty))) {
+                try {
+                    provider(replies).fetchProfile(credentials)
+                    fail("Expected a missing project for $replies")
+                } catch (error: ProviderException) {
+                    assertEquals(replies.toString(), SignInGuidance.PROJECT,
+                        SignInGuidance.login(ProviderId.ANTIGRAVITY, error, pastedKey = false))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a later project wins over an empty host`() = runTest {
+        val profile = provider(listOf(200 to "{}", 200 to """{"projectId":"synthetic-project"}"""))
+            .fetchProfile(credentials)
+        assertEquals(account.attributes, profile.attributes)
+    }
+
+    @Test
+    fun `invalid and rejected responses do not suggest provisioning a project`() = runTest {
+        try {
+            provider(listOf(200 to "[]", 401 to "{}")).fetchProfile(credentials)
+            fail("Expected the last host's rejection")
+        } catch (error: ProviderException) {
+            assertEquals(SignInGuidance.SESSION,
+                SignInGuidance.login(ProviderId.ANTIGRAVITY, error, pastedKey = false))
+        }
     }
 
     @Test

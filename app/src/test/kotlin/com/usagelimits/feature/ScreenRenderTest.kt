@@ -175,6 +175,63 @@ class ScreenRenderTest {
         compose.onNodeWithText("Error", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    @Test
+    @Config(qualifiers = "en-rGB-w393dp-h1600dp")
+    fun `overview keeps successful data separate from a failed attempt and drops the pause at its deadline`() {
+        val at = mutableStateOf(36_000_000L) // 10:00 UTC
+        val layout = mutableStateOf(OverviewLayout.LIST)
+        val cached = pausedAntigravity()
+        val usage = cached.copy(
+            account = cached.account.copy(lastSuccessfulSync = 32_400_000L),
+            snapshot = cached.snapshot!!.copy(status = SnapshotStatus.FAILED, fetchedAt = 32_400_000L,
+                lastAttemptAt = 36_000_000L),
+            backgroundNotBefore = 36_900_000L,
+        )
+        render {
+            OverviewScreen(
+                state = UsageUiState(accounts = listOf(usage), settings = AppSettings(
+                    overviewLayout = layout.value, syncIntervalMinutes = 5)),
+                nowMs = at.value, zone = java.time.ZoneOffset.UTC,
+                onRefresh = {}, onAccountClick = {}, onAddAccount = {}, onPercentDisplayChange = {},
+            )
+        }
+        val lines = "Last successful update: 09:00\nLast attempt: 10:00 (failed)\nNext refresh: around 10:15\n" +
+            "Rate limit: automatic refresh paused until 10:15"
+        compose.onNodeWithText(lines, useUnmergedTree = true).assertIsDisplayed()
+        compose.runOnIdle { layout.value = OverviewLayout.DIALS }
+        compose.onNode(hasContentDescription(lines, substring = true)).assertIsDisplayed()
+        compose.runOnIdle { at.value = 36_900_000L }
+        compose.onNode(hasContentDescription("Next refresh: due", substring = true)).assertIsDisplayed()
+        compose.onNode(hasContentDescription("paused", substring = true)).assertDoesNotExist()
+        compose.onNode(hasContentDescription("The provider limited the last request.", substring = true)).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w393dp-h1600dp")
+    fun `a first failure is an attempt but not an update on overview or in settings`() {
+        val failed = usage(status = SnapshotStatus.FAILED).let {
+            it.copy(account = it.account.copy(lastSuccessfulSync = null),
+                snapshot = it.snapshot!!.copy(windows = emptyList(), errorMessage = pauseNotice))
+        }
+        val settings = mutableStateOf(false)
+        render {
+            if (settings.value) {
+                com.usagelimits.feature.settings.SyncStatusSettings(state(failed), now)
+            } else {
+                OverviewScreen(state(failed), now, onRefresh = {}, onAccountClick = {}, onAddAccount = {},
+                    onPercentDisplayChange = {})
+            }
+        }
+        val history = "Last successful update: Never\nLast attempt: "
+        compose.onNodeWithText(history, substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Last attempt: Never", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("paused", substring = true).assertDoesNotExist()
+        compose.runOnIdle { settings.value = true }
+        compose.onNodeWithText(history, substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Last attempt: Never", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Next refresh: around", substring = true).assertIsDisplayed()
+    }
+
     // C1, loading and a filter without matches: OverviewEmptyStatesTest, in English and German.
 
     @Test
@@ -747,7 +804,7 @@ class ScreenRenderTest {
     private val pauseNotice = "Rate limited. Automatic refresh is paused. Refresh manually to try now."
 
     private fun pausedAntigravity() = usage(provider = ProviderId.ANTIGRAVITY).let {
-        it.copy(snapshot = it.snapshot!!.copy(errorMessage = pauseNotice))
+        it.copy(snapshot = it.snapshot!!.copy(errorMessage = pauseNotice), backgroundNotBefore = now + 900_000)
     }
 
     private val creditBase get() = ApplicationProvider.getApplicationContext<Context>()

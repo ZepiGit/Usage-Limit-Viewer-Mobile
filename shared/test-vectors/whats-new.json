@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {"name":"fresh installation", "previous":null, "current":889, "legacyUpgrade":false, "show":false, "stored":889},
+    {"name":"update from a version without a marker", "previous":null, "current":889, "legacyUpgrade":true, "show":true, "stored":889},
+    {"name":"second opening after upgrade", "previous":889, "current":889, "legacyUpgrade":true, "show":false, "stored":889},
+    {"name":"same build on a fresh install", "previous":889, "current":889, "legacyUpgrade":false, "show":false, "stored":889},
+    {"name":"next release", "previous":889, "current":890, "legacyUpgrade":false, "show":true, "stored":890},
+    {"name":"skipped a release", "previous":889, "current":891, "legacyUpgrade":true, "show":true, "stored":891},
+    {"name":"downgrade does not reset the marker", "previous":891, "current":889, "legacyUpgrade":true, "show":false, "stored":891}
+  ]
+}

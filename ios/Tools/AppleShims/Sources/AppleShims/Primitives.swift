@@ -366,6 +366,17 @@ public struct Picker<SelectionValue>: View {
     public var body: some View { ShimLeaf() }
 }
 
+public struct DatePickerComponents: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+    public static let hourAndMinute = Self(rawValue: 1 << 1)
+}
+
+public struct DatePicker: View {
+    public init(_ title: String, selection: Binding<Date>, displayedComponents: DatePickerComponents) {}
+    public var body: some View { ShimLeaf() }
+}
+
 public struct Menu: View {
     public init(@ViewBuilder content: () -> any View, @ViewBuilder label: () -> any View) {}
     public init(_ title: String, @ViewBuilder content: () -> any View) {}
@@ -624,6 +635,12 @@ public struct ToolbarItemPlacement {
 
 public enum TextSelectability { case enabled, disabled }
 
+public struct RedactionReasons: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let privacy = Self(rawValue: 1 << 1)
+}
+
 public protocol EnvironmentKey {
     associatedtype Value
     static var defaultValue: Value { get }
@@ -639,6 +656,8 @@ public struct EnvironmentValues {
     public var openURL = OpenURLAction()
     public var dynamicTypeSize: DynamicTypeSize = .large
     public var locale: Locale = .current
+    public var timeZone: TimeZone = .current
+    public var redactionReasons: RedactionReasons { [] }
     public var colorScheme: ColorScheme = .dark
     public var scenePhase: ScenePhase = .active
     public var widgetFamily: WidgetFamilyPlaceholder = .systemSmall

@@ -1,0 +1,7 @@
+<resources>
+    <string name="notification_low_prepaid_balance">%1$s · Prepaid-Guthaben ist niedrig</string>
+    <plurals name="notification_combined_title">
+        <item quantity="one">%1$d Warnung</item>
+        <item quantity="other">%1$d Warnungen</item>
+    </plurals>
+</resources>

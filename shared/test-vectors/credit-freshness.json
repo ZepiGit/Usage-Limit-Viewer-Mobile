@@ -1,0 +1,13 @@
+{
+  "description": "Sequential reads of one credit account. Times are epoch milliseconds. Null amount means a failed attempt (tested as both missing and empty results); the first row has no attempt. Only a balance dates a success, even when zero. A failure retains the previous amount, timestamp and any cooldown. A successful read clears the cooldown.",
+  "vectors": [
+    {"name":"not read", "at":null, "amount":null, "limitUntil":null, "success":null, "balance":null, "cooldown":null},
+    {"name":"first failure", "at":10000, "amount":null, "limitUntil":null, "success":null, "balance":null, "cooldown":null},
+    {"name":"rate limited before first reading", "at":20000, "amount":null, "limitUntil":80000, "success":null, "balance":null, "cooldown":80000},
+    {"name":"manual refresh reads zero", "at":30000, "amount":0, "limitUntil":null, "success":30000, "balance":0, "cooldown":null},
+    {"name":"rate limited after reading", "at":40000, "amount":null, "limitUntil":90000, "success":30000, "balance":0, "cooldown":90000},
+    {"name":"manual retry fails during cooldown", "at":50000, "amount":null, "limitUntil":null, "success":30000, "balance":0, "cooldown":90000},
+    {"name":"new reading replaces zero", "at":60000, "amount":7, "limitUntil":null, "success":60000, "balance":7, "cooldown":null},
+    {"name":"failed attempt retains nonzero reading", "at":70000, "amount":null, "limitUntil":null, "success":60000, "balance":7, "cooldown":null}
+  ]
+}

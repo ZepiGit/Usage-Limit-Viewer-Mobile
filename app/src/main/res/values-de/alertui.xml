@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alertui_quiet_hours">Ruhezeiten</string>
+    <string name="alertui_quiet_help">Ruhezeiten gelten zur Ortszeit und können über Mitternacht gehen. Warnungen zu Nutzungs- und Guthabenschwellen entfallen und werden nicht nachgeholt.</string>
+    <string name="alertui_quiet_start">Beginn der Ruhezeit</string>
+    <string name="alertui_quiet_end">Ende der Ruhezeit</string>
+    <string name="alertui_same_time">Die Uhrzeiten sind gleich. Wähle eine andere Endzeit, um Warnungen zu pausieren.</string>
+    <string name="alertui_low_credit">Niedriges Guthaben</string>
+    <string name="alertui_low_help">Einmal warnen, wenn das Guthaben unter den Schwellenwert fällt. Du kannst ihn im Guthabenkonto ändern.</string>
+    <string name="alertui_providers">Anbieterregeln</string>
+    <string name="alertui_usage_providers">Nutzungsanbieter</string>
+    <string name="alertui_credit_providers">Guthabenanbieter</string>
+    <string name="alertui_usage_accounts">Nutzungskonten</string>
+    <string name="alertui_credit_accounts">Guthabenkonten</string>
+    <string name="alertui_rules_help">Kontoregeln haben Vorrang vor Anbieterregeln. Ruhezeiten und die ausgewählten Warnungsarten gelten weiterhin.</string>
+    <string name="alertui_default">Standard</string>
+    <string name="alertui_inherit">Anbieterregel verwenden</string>
+    <string name="alertui_allow">Warnungen erlauben</string>
+    <string name="alertui_block">Warnungen blockieren</string>
+    <string name="alertui_muted">In den Kontodetails stummgeschaltet. Hebe dort die Stummschaltung auf, damit diese Regel gilt.</string>
+    <string name="alertui_account">%1$s · %2$s</string>
+</resources>

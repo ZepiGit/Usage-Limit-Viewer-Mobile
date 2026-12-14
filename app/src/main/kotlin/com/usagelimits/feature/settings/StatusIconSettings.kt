@@ -13,7 +13,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.usagelimits.R
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.MAX_PINNED_ACCOUNTS
+import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.model.title
 import com.usagelimits.ui.components.OutlineButton
 import com.usagelimits.ui.components.RuleDivider
@@ -22,7 +24,8 @@ import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.theme.UsageColors
 
 /**
- * The "Status bar icons" section: the switch, then a pin toggle for each usage account.
+ * Status bar icons share one limit across usage and credit accounts. Showing pinned balances
+ * on the lock screen requires an additional opt-in.
  *
  * State in, events out: [onEnabledChange] reports the switch, [onPinnedChange] one account and
  * whether it should be pinned; the change is applied to the stored pins when its turn comes. The
@@ -30,8 +33,7 @@ import com.usagelimits.ui.theme.UsageColors
  *
  * [pendingPins] are changes made but not stored yet, while earlier changes are still published.
  * The toggles show them at once and count them against the limit, so a toggle does not spring
- * back under the finger and a fourth pin cannot be tapped while three are waiting. Only usage accounts are offered;
- * credit balances have no percentage and live in their own list, so they never reach [accounts].
+ * back under the finger and a fourth pin cannot be tapped while three are waiting.
  *
  * At most [MAX_PINNED_ACCOUNTS] can be pinned. With that many pinned, the section says so and the
  * toggles of the other accounts are disabled, so a fourth pin is refused here, before it is
@@ -50,6 +52,9 @@ internal fun StatusIconSettings(
     pinnedAccountIds: List<String>,
     pendingPins: Map<String, Boolean>,
     accounts: List<AccountUsage>,
+    credits: List<CreditEntry>,
+    showCreditPinsOnLockScreen: Boolean,
+    onShowCreditPinsOnLockScreenChange: (Boolean) -> Unit,
     permission: NotificationPermissionState,
     onEnabledChange: (Boolean) -> Unit,
     onPinnedChange: (accountId: String, pinned: Boolean) -> Unit,
@@ -87,9 +92,13 @@ internal fun StatusIconSettings(
         if (enabled) {
             // Pins of accounts that are gone do not count against the limit or show here; changes
             // still waiting to be stored do.
-            val present = accounts.map { it.account.localId }.toSet()
-            val pinned = (pinnedAccountIds.filter { it in present } + pendingPins.filterValues { it }.keys)
-                .distinct().filter { it in present && pendingPins[it] != false }
+            val pinned = buildSet<String> {
+                fun include(id: String) {
+                    if (pendingPins[id] ?: (id in pinnedAccountIds)) add(id)
+                }
+                accounts.forEach { include(it.account.localId) }
+                credits.forEach { include(creditPinId(it.id)) }
+            }
             val full = pinned.size >= MAX_PINNED_ACCOUNTS
             RuleDivider()
             Text(
@@ -103,7 +112,7 @@ internal fun StatusIconSettings(
                 style = MaterialTheme.typography.bodyMedium,
                 color = UsageColors.Muted,
             )
-            if (accounts.isEmpty()) {
+            if (accounts.isEmpty() && credits.isEmpty()) {
                 Text(
                     stringResource(R.string.settings_status_icons_no_accounts),
                     style = MaterialTheme.typography.bodyMedium,
@@ -111,20 +120,28 @@ internal fun StatusIconSettings(
                 )
             }
             accounts.forEach { usage ->
-                val id = usage.account.localId
-                val isPinned = id in pinned
+                val account = usage.account
+                PinRow(account.label, account.title(), account.label, account.localId in pinned, full) {
+                    onPinnedChange(account.localId, it)
+                }
+            }
+            if (credits.isNotEmpty()) {
+                RuleDivider()
+                val kind = stringResource(R.string.androidpins_settings_credit_balance)
+                credits.forEach { entry ->
+                    val id = creditPinId(entry.id)
+                    val label = entry.account.label
+                    val provider = entry.account.provider.displayName
+                    PinRow(label, "$provider · $kind", "$label · $provider · $kind", id in pinned, full) {
+                        onPinnedChange(id, it)
+                    }
+                }
+                RuleDivider()
                 ToggleRow(
-                    title = usage.account.label,
-                    subtitle = usage.account.title(),
-                    checked = isPinned,
-                    onChange = { pin -> onPinnedChange(id, pin) },
-                    // A disabled fourth switch says why, so a screen reader does not just hear "dimmed".
-                    description = if (full && !isPinned) {
-                        stringResource(R.string.settings_status_icons_pin_full, usage.account.label, MAX_PINNED_ACCOUNTS)
-                    } else {
-                        stringResource(R.string.settings_status_icons_pin, usage.account.label)
-                    },
-                    enabled = isPinned || !full,
+                    title = stringResource(R.string.androidpins_lock_screen_title),
+                    subtitle = stringResource(R.string.androidpins_lock_screen_subtitle),
+                    checked = showCreditPinsOnLockScreen,
+                    onChange = onShowCreditPinsOnLockScreenChange,
                 )
             }
         }
@@ -135,4 +152,27 @@ internal fun StatusIconSettings(
             color = UsageColors.Faint,
         )
     }
+}
+
+@Composable
+private fun PinRow(
+    label: String,
+    subtitle: String,
+    spokenLabel: String,
+    pinned: Boolean,
+    full: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    ToggleRow(
+        title = label,
+        subtitle = subtitle,
+        checked = pinned,
+        onChange = onChange,
+        description = if (full && !pinned) {
+            stringResource(R.string.settings_status_icons_pin_full, spokenLabel, MAX_PINNED_ACCOUNTS)
+        } else {
+            stringResource(R.string.settings_status_icons_pin, spokenLabel)
+        },
+        enabled = pinned || !full,
+    )
 }

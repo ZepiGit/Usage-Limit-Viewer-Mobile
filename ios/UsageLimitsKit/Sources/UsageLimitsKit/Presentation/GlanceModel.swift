@@ -296,6 +296,9 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     public let percentDisplay: PercentDisplay
     public let statusIconsEnabled: Bool
     public let pinnedAccountIDs: [String]
+    public let lockScreenCreditID: String?
+    /// A pin exists, but its account instance could not be verified for the Lock Screen.
+    public let lockScreenCreditUnavailable: Bool
 
     public init(
         accounts: [GlanceAccount],
@@ -309,8 +312,12 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         credits: [GlanceCredit] = [],
         percentDisplay: PercentDisplay,
         statusIconsEnabled: Bool,
-        pinnedAccountIDs: [String]
+        pinnedAccountIDs: [String],
+        lockScreenCreditID: String? = nil,
+        lockScreenCreditUnavailable: Bool = false
     ) {
+        self.lockScreenCreditUnavailable = lockScreenCreditUnavailable
+        self.lockScreenCreditID = lockScreenCreditUnavailable ? nil : lockScreenCreditID
         self.statusIconsEnabled = statusIconsEnabled
         self.pinnedAccountIDs = pinnedAccountIDs
         self.percentDisplay = percentDisplay
@@ -330,7 +337,8 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         // Keep the shared snapshot readable by app and widget builds from before the rename.
         case summaryLineShort = "headlineShort"
         case summaryLineLong = "headlineLong"
-        case staleAfter, credits, percentDisplay, statusIconsEnabled, pinnedAccountIDs
+        case staleAfter, credits, percentDisplay, statusIconsEnabled, pinnedAccountIDs, lockScreenCreditID
+        case lockScreenCreditUnavailable
     }
 
     /// Lenient on `staleAfter` and `percentDisplay`, which older files do not have. The
@@ -352,6 +360,9 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         credits = try c.decodeIfPresent([GlanceCredit].self, forKey: .credits) ?? []
         statusIconsEnabled = try c.decodeIfPresent(Bool.self, forKey: .statusIconsEnabled) ?? false
         pinnedAccountIDs = try c.decodeIfPresent([String].self, forKey: .pinnedAccountIDs) ?? []
+        lockScreenCreditUnavailable = try c.decodeIfPresent(Bool.self, forKey: .lockScreenCreditUnavailable) ?? false
+        let creditID = try c.decodeIfPresent(String.self, forKey: .lockScreenCreditID)
+        lockScreenCreditID = lockScreenCreditUnavailable ? nil : creditID
         percentDisplay = PercentDisplay.fromLoose(
             raw: try c.decodeIfPresent(String.self, forKey: .percentDisplay))
     }
@@ -383,7 +394,8 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
             nextResetAt: nextResetAt, overallSeverity: overallSeverity,
             summaryLineShort: summaryLineShort, summaryLineLong: summaryLineLong,
             staleAfter: staleAfter, credits: credits, percentDisplay: percentDisplay,
-            statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs)
+            statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
+            lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
 
     /// The instants after `date` at which this snapshot's presentation changes on its own:
@@ -407,10 +419,21 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
 public struct AccountUsage: Sendable, Equatable {
     public let account: ProviderAccount
     public let snapshot: UsageSnapshot?
+    public let automaticSyncNotBefore: TimeInterval?
 
-    public init(account: ProviderAccount, snapshot: UsageSnapshot?) {
+    public init(account: ProviderAccount, snapshot: UsageSnapshot?, automaticSyncNotBefore: TimeInterval? = nil) {
         self.account = account
         self.snapshot = snapshot
+        self.automaticSyncNotBefore = automaticSyncNotBefore
+    }
+
+    /// Legacy failed snapshots can retain a real measurement even without a recorded success date.
+    public var measurementAt: Date? {
+        guard let snapshot else { return nil }
+        if !snapshot.failed { return snapshot.fetchedAt }
+        if let success = account.lastSuccessfulSync { return success }
+        return !snapshot.windows.isEmpty || !snapshot.resetCredits.isEmpty || snapshot.resetCreditCount != nil
+            ? snapshot.fetchedAt : nil
     }
 }
 
@@ -456,7 +479,9 @@ public enum GlanceModel {
         providerIcons: [String: String] = [:],
         percentDisplay: PercentDisplay = .left,
         statusIconsEnabled: Bool = false,
-        pinnedAccountIDs: [String] = []
+        pinnedAccountIDs: [String] = [],
+        lockScreenCreditID: String? = nil,
+        lockScreenCreditUnavailable: Bool = false
     ) -> GlanceSnapshot {
         let selected: [AccountUsage]
         switch scope {
@@ -478,7 +503,8 @@ public enum GlanceModel {
                 accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
                 overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
                 staleAfter: staleAfter, percentDisplay: percentDisplay,
-                statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs)
+                statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
+                lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
         }
 
         let accounts = selected.map { glanceAccount($0, now: now, staleAfter: staleAfter, providerIcons: providerIcons) }
@@ -524,7 +550,8 @@ public enum GlanceModel {
             summaryLineLong: lead?.rows.first { $0.category != .fiveHour },
             staleAfter: staleAfter,
             percentDisplay: percentDisplay,
-            statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs)
+            statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
+            lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
 
     /// Worst first, with the tightest number breaking a tie — coarsely.

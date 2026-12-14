@@ -60,8 +60,11 @@ public enum DeviceLoginError: Error, LocalizedError, Equatable {
     /// The user did not approve before the code expired.
     case expired
 
-    /// The user declined, or the provider refused the grant.
+    /// The provider explicitly denied approval or the requested scope.
     case declined(String)
+
+    /// The grant failed without establishing that the user declined.
+    case grantFailed
 
     /// This provider cannot be signed into from this platform. Carries the reason, because the
     /// user is owed one.
@@ -75,6 +78,8 @@ public enum DeviceLoginError: Error, LocalizedError, Equatable {
             return "The sign-in code expired before it was approved."
         case .declined(let reason):
             return "The provider refused the sign-in (\(reason))."
+        case .grantFailed:
+            return "The sign-in could not be read."
         case .unsupportedOnThisPlatform(let reason):
             return reason
         }
@@ -394,7 +399,7 @@ public struct XaiDeviceLogin: DeviceLoginProvider {
             try Task.checkCancellation()
 
             let reply = try await DeviceTokenPoll.reply(
-                httpClient, url: tokenEndpoint, headers: headers, body: body)
+                httpClient, provider: providerID, url: tokenEndpoint, headers: headers, body: body)
             if case .throttled(let retryAfter) = reply {
                 try await waitForPoll(DeviceTokenPoll.throttledWait(
                     retryAfter: retryAfter, interval: &interval,
@@ -403,22 +408,8 @@ public struct XaiDeviceLogin: DeviceLoginProvider {
             }
 
             if case .payload(let payload) = reply {
-                switch JSONSupport.string(payload, "error") {
-                case nil:
-                    return try TokenExchange.credentials(
-                        from: payload, endpoint: "xai device token", now: now())
-                case "authorization_pending":
-                    break
-                case "slow_down":
-                    // The five seconds RFC 8628 §3.5 specifies, added to every poll from here on.
-                    interval += 5
-                case "expired_token":
-                    throw DeviceLoginError.expired
-                case "access_denied":
-                    throw DeviceLoginError.declined("the sign-in was declined")
-                case _?:
-                    throw DeviceLoginError.declined("the device grant was refused")
-                }
+                return try TokenExchange.credentials(
+                    from: payload, endpoint: "xai device token", now: now())
             }
 
             try await waitForPoll(DeviceLoginTiming.pollWait(
@@ -565,7 +556,8 @@ public struct KimiDeviceLogin: DeviceLoginProvider {
             try Task.checkCancellation()
 
             let reply = try await DeviceTokenPoll.reply(
-                httpClient, url: ProviderEndpoints.Kimi.urls(region).tokenURL, headers: headers, body: body)
+                httpClient, provider: providerID, url: ProviderEndpoints.Kimi.urls(region).tokenURL,
+                headers: headers, body: body)
             if case .throttled(let retryAfter) = reply {
                 try await waitForPoll(DeviceTokenPoll.throttledWait(
                     retryAfter: retryAfter, interval: &interval,
@@ -574,26 +566,13 @@ public struct KimiDeviceLogin: DeviceLoginProvider {
             }
 
             if case .payload(let payload) = reply {
-                switch JSONSupport.string(payload, "error") {
-                case nil:
-                    let issued = try TokenExchange.credentials(
-                        from: payload, endpoint: "kimi device token", now: now())
-                    // Recorded with the tokens: a refresh sees nothing else of the account.
-                    return OAuthCredentials(
-                        accessToken: issued.accessToken, refreshToken: issued.refreshToken,
-                        idToken: issued.idToken, expiresAt: issued.expiresAt, scope: issued.scope,
-                        providerData: [ProviderRegion.key: region.rawValue])
-                case "authorization_pending":
-                    break
-                case "slow_down":
-                    interval += 5
-                case "expired_token":
-                    throw DeviceLoginError.expired
-                case "access_denied":
-                    throw DeviceLoginError.declined("the sign-in was declined")
-                case _?:
-                    throw DeviceLoginError.declined("the device grant was refused")
-                }
+                let issued = try TokenExchange.credentials(
+                    from: payload, endpoint: "kimi device token", now: now())
+                // Recorded with the tokens: a refresh sees nothing else of the account.
+                return OAuthCredentials(
+                    accessToken: issued.accessToken, refreshToken: issued.refreshToken,
+                    idToken: issued.idToken, expiresAt: issued.expiresAt, scope: issued.scope,
+                    providerData: [ProviderRegion.key: region.rawValue])
             }
 
             try await waitForPoll(DeviceLoginTiming.pollWait(
@@ -694,6 +673,7 @@ public struct MetaDeviceLogin: DeviceLoginProvider {
             try Task.checkCancellation()
             let reply = try await DeviceTokenPoll.reply(
                 httpClient,
+                provider: providerID,
                 url: ProviderEndpoints.Meta.deviceTokenURL,
                 headers: headers,
                 body: body)
@@ -704,37 +684,24 @@ public struct MetaDeviceLogin: DeviceLoginProvider {
                 continue
             }
             if case .payload(let payload) = reply {
-                switch JSONSupport.string(payload, "error", "error_code", "errorCode") {
-                case nil:
-                    let dca = try TokenExchange.credentials(
-                        from: payload, endpoint: "meta device token", now: now())
-                    // The key call is part of the login, not a lazy first refresh. If the key
-                    // endpoint is briefly unavailable, retaining the DCA token still leaves a
-                    // valid credential that the next refresh can mint.
-                    do {
-                        return try await MetaClient(httpClient: httpClient, now: now)
-                            .mintAPIKey(credentials: dca)
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        return OAuthCredentials(
-                            accessToken: dca.accessToken,
-                            refreshToken: nil,
-                            idToken: dca.idToken,
-                            expiresAt: dca.expiresAt,
-                            scope: dca.scope,
-                            providerData: ["dca_token": dca.accessToken])
-                    }
-                case "authorization_pending":
-                    break
-                case "slow_down":
-                    interval += 5
-                case "expired_token":
-                    throw DeviceLoginError.expired
-                case "access_denied":
-                    throw DeviceLoginError.declined("the sign-in was declined")
-                case _?:
-                    throw DeviceLoginError.declined("the device grant was refused")
+                let dca = try TokenExchange.credentials(
+                    from: payload, endpoint: "meta device token", now: now())
+                // The key call is part of the login, not a lazy first refresh. If the key
+                // endpoint is briefly unavailable, retaining the DCA token still leaves a
+                // valid credential that the next refresh can mint.
+                do {
+                    return try await MetaClient(httpClient: httpClient, now: now)
+                        .mintAPIKey(credentials: dca)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    return OAuthCredentials(
+                        accessToken: dca.accessToken,
+                        refreshToken: nil,
+                        idToken: dca.idToken,
+                        expiresAt: dca.expiresAt,
+                        scope: dca.scope,
+                        providerData: ["dca_token": dca.accessToken])
                 }
             }
             try await waitForPoll(DeviceLoginTiming.pollWait(
@@ -817,17 +784,16 @@ enum DeviceTokenPoll {
 
     /// What one poll of a device token endpoint produced.
     enum Reply {
-        /// A JSON body to read: the tokens, or an RFC 8628 error code.
+        /// A successful response for the provider's token decoder.
         case payload([String: Any])
-        /// A 5xx or a dropped connection: nothing to read, so poll again after the interval.
+        /// Approval pending, a 5xx or a dropped connection: poll again after the interval.
         case nothing
-        /// HTTP 429, with the server's Retry-After when it sent one. RFC 8628 has no status
-        /// for this; it asks for what `slow_down` asks for, so it must not end the sign-in.
+        /// RFC 8628 `slow_down` or HTTP 429, with Retry-After when the server sent one.
         case throttled(retryAfter: TimeInterval?)
     }
 
     static func reply(
-        _ client: UsageHTTPClient, url: String, headers: [String: String], body: Data
+        _ client: UsageHTTPClient, provider: ProviderID, url: String, headers: [String: String], body: Data
     ) async throws -> Reply {
         let text: String
         let failedStatus: Bool
@@ -845,13 +811,25 @@ enum DeviceTokenPoll {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw DeviceLoginError.declined("the device endpoint refused the request")
+            throw DeviceLoginError.grantFailed
         }
         let payload = try ProviderHTTP.decodeObject(text, endpoint: "device token")
-        if failedStatus && JSONSupport.string(payload, "error") == nil {
-            throw DeviceLoginError.malformedResponse("device error response had no error code")
+        let code = provider == .meta
+            ? JSONSupport.string(payload, "error", "error_code", "errorCode")
+            : JSONSupport.string(payload, "error")
+        switch code {
+        case nil:
+            guard !failedStatus else {
+                throw DeviceLoginError.malformedResponse("device error response had no error code")
+            }
+            return .payload(payload)
+        case "authorization_pending": return .nothing
+        case "slow_down": return .throttled(retryAfter: nil)
+        case "expired_token": throw DeviceLoginError.expired
+        case "invalid_scope", "insufficient_scope": throw DeviceLoginError.declined("insufficient_scope")
+        case "access_denied": throw DeviceLoginError.declined("the sign-in was declined")
+        default: throw DeviceLoginError.grantFailed
         }
-        return .payload(payload)
     }
 
     /// How long to wait after a 429, given what is left of the device code's lifetime.

@@ -11,6 +11,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -294,6 +297,88 @@ class NotificationPermissionSettingsTest {
     }
 
     @Test
+    fun `reminders stay editable behind their disclosure when Android blocks notifications`() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        var approaching: Boolean? = null
+        render(AppSettings(notifyOnResetApproaching = false), onNotifyResetApproaching = { approaching = it })
+        val reminders = "Reset and sign-in reminders"
+        scrollTo(reminders)
+        val disclosure = compose.onNodeWithText(reminders)
+        val collapsed = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
+        disclosure.assertIsDisplayed().assert(hasClickAction())
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .assert(collapsed).performClick()
+        disclosure.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        scrollTo("Reset approaching")
+        compose.onNodeWithContentDescription("Reset approaching").assertIsEnabled().performClick()
+        assertEquals(true, approaching)
+        scrollTo(reminders)
+        disclosure.performClick().assert(collapsed)
+        compose.onNodeWithContentDescription("Reset approaching").assertDoesNotExist()
+    }
+
+    @Test
+    fun `overview thresholds and backup disclose their own settings`() {
+        render()
+        scrollTo("Overview")
+        val overview = compose.onNodeWithText("Overview")
+        overview.performClick()
+        overview.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNodeWithText("Layout").assertDoesNotExist()
+        overview.performClick()
+        scrollTo("Layout")
+        compose.onNodeWithText("Layout").assertIsDisplayed()
+
+        scrollTo("Thresholds")
+        compose.onNodeWithText("Thresholds").performClick()
+        val note = "Status is derived from the percentage still available."
+        scrollTo(note)
+        compose.onNodeWithText(note).assertIsDisplayed()
+
+        scrollTo("Backup and restore")
+        compose.onNodeWithText("Backup and restore").performClick()
+        for (action in listOf("Create backup", "Open backup")) {
+            scrollTo(action)
+            compose.onNodeWithText(action).assertIsDisplayed().assert(hasClickAction())
+        }
+    }
+
+    @Test
+    fun `alert rules expose quiet hours and both kinds of provider rules`() {
+        render()
+        scrollTo("Quiet hours and alert rules")
+        compose.onNodeWithText("Quiet hours and alert rules").performClick()
+        scrollTo("Quiet hours")
+        compose.onNodeWithContentDescription("Quiet hours").assertIsEnabled()
+        scrollTo("Provider rules")
+        val providers = compose.onNodeWithText("Provider rules")
+        providers.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        providers.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        for (heading in listOf("Usage providers", "Credit providers")) {
+            scrollTo(heading)
+            compose.onNodeWithText(heading).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `diagnostics reread battery optimisation when returning from Android settings`() {
+        val power = shadowOf(compose.activity.getSystemService(android.os.PowerManager::class.java))
+        power.setIgnoringBatteryOptimizations(app.packageName, false)
+        render()
+        scrollTo("Diagnostics")
+        compose.onNodeWithText("Diagnostics").performClick()
+        scrollTo("Battery optimisation")
+        val battery = compose.onNode(hasText("Battery optimisation"))
+        battery.assertIsDisplayed().assert(hasText("On (refresh may be deferred)"))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        power.setIgnoringBatteryOptimizations(app.packageName, true)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        battery.assertIsDisplayed().assert(hasText("Off"))
+    }
+
+    @Test
     fun `returning from system settings rereads both grants and revocations`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         render(AppSettings(notificationPermissionHandled = true))
@@ -307,8 +392,8 @@ class NotificationPermissionSettingsTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("Notifications allowed").assertIsDisplayed().assert(
-            androidx.compose.ui.test.SemanticsMatcher.expectValue(
-                androidx.compose.ui.semantics.SemanticsProperties.LiveRegion,
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.LiveRegion,
                 androidx.compose.ui.semantics.LiveRegionMode.Polite,
             ),
         )
@@ -466,6 +551,7 @@ class NotificationPermissionSettingsTest {
     private fun render(
         settings: AppSettings = AppSettings(),
         onNotifyBelow20: (Boolean) -> Unit = {},
+        onNotifyResetApproaching: (Boolean) -> Unit = {},
         onNotificationPermissionHandled: () -> Unit = {},
     ) {
         boundary("render.setContent") {
@@ -480,7 +566,7 @@ class NotificationPermissionSettingsTest {
                         onNotifyExhausted = {},
                         onNotifyResetCredit = {},
                         onNotifyAuthExpired = {},
-                        onNotifyResetApproaching = {},
+                        onNotifyResetApproaching = onNotifyResetApproaching,
                         onNotifyCreditExpiring = {},
                         onShowTier = {},
                         onOverviewLayoutChange = {},

@@ -186,7 +186,7 @@ class DevinProvider(
         }
 
         response.error?.let { error ->
-            throw ProviderException.LoginCancelled(response.errorDescription ?: error)
+            throw ProviderException.LoginCancelled.refused(error)
         }
         val returnedState = response.state
             ?: throw ProviderException.LoginCancelled("Redirect carried no state")

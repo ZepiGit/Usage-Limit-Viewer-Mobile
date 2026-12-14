@@ -5,7 +5,7 @@ import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.database.AccountDao
 import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.UsageRepository
-import com.usagelimits.core.database.UsageSnapshotDao
+import com.usagelimits.core.database.SnapshotDaoWithHistory
 import com.usagelimits.core.database.UsageSnapshotEntity
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
@@ -50,7 +50,7 @@ class CancelledSyncTest {
         override suspend fun nextSortOrder(): Int = 0
     }
 
-    private class RecordingSnapshotDao : UsageSnapshotDao {
+    private class RecordingSnapshotDao : SnapshotDaoWithHistory() {
         val written = mutableListOf<UsageSnapshotEntity>()
 
         override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(emptyList())

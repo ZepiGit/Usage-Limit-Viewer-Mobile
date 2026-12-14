@@ -123,7 +123,7 @@ class ClaudeProvider(
         }
 
         response.error?.let { error ->
-            throw ProviderException.LoginCancelled(response.errorDescription ?: error)
+            throw ProviderException.LoginCancelled.refused(error)
         }
         val rawCode = response.code
             ?: throw ProviderException.LoginCancelled("No authorization code was returned")

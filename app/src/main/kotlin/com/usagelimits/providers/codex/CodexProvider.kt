@@ -187,7 +187,7 @@ class CodexProvider(
         }
 
         response.error?.let { error ->
-            throw ProviderException.LoginCancelled(response.errorDescription ?: error)
+            throw ProviderException.LoginCancelled.refused(error)
         }
         // The CSRF control for the whole flow: the state the browser brought back has to be
         // the one this instance generated, checked before the code is looked at. OpenAI may
@@ -269,7 +269,7 @@ class CodexProvider(
                 delay(throttled.waitMs)
             }
         }
-        throw ProviderException.LoginCancelled("Device login expired before it was approved")
+        throw ProviderException.LoginCancelled.deviceExpired()
     }
 
     // Internal so the one-time-grant rule on this exchange can be tested directly; the only

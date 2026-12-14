@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import androidx.core.graphics.PathParser
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withSave
@@ -41,11 +42,26 @@ object StatusIconRenderer {
     private const val GRID_HEIGHT = 24f
 
     /** The repository accepts known providers only; the shared glyph file requires every one. */
-    fun render(provider: ProviderId, icon: StatusIcon, density: Float): Bitmap {
+    fun render(provider: ProviderId, icon: StatusIcon, density: Float): Bitmap =
+        render(icon, density) { ink -> drawPath(glyphs.getValue(provider), ink) }
+
+    /** Credit marks are transparent artwork. Keep money and currency together in the shade. */
+    internal fun renderCredit(mark: Drawable, icon: StatusIcon, density: Float): Bitmap =
+        render(icon, density) {
+            mark.mutate().setTint(Color.WHITE)
+            mark.setBounds(0, 0, mark.intrinsicWidth, mark.intrinsicHeight)
+            val scale = 24f / maxOf(mark.intrinsicWidth, mark.intrinsicHeight)
+            translate(12f, 12f)
+            scale(scale, scale)
+            translate(-mark.intrinsicWidth / 2f, -mark.intrinsicHeight / 2f)
+            mark.draw(this)
+        }
+
+    private inline fun render(icon: StatusIcon, density: Float, glyph: Canvas.(Paint) -> Unit): Bitmap {
         val bitmap = createBitmap((WIDTH_DP * density).roundToInt(), (HEIGHT_DP * density).roundToInt())
         val canvas = Canvas(bitmap)
         canvas.scale(bitmap.width / GRID_WIDTH, bitmap.height / GRID_HEIGHT)
-        draw(canvas, glyphs.getValue(provider), icon)
+        draw(canvas, icon, glyph)
         return bitmap
     }
 
@@ -54,11 +70,20 @@ object StatusIconRenderer {
      * along the bottom rows that nothing else touches. A full allowance has no content and draws
      * the glyph alone, centred and larger; its underline sits under the glyph.
      */
-    private fun draw(canvas: Canvas, glyph: Path, icon: StatusIcon) {
+    private inline fun draw(canvas: Canvas, icon: StatusIcon, glyph: Canvas.(Paint) -> Unit) {
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         // Two units between glyph and digits: at status bar size that is the one pixel of gap
         // that keeps a wide glyph (Claude's arms, Meta's rings) from touching the first digit.
-        val glyphBox = RectF(0.5f, 4.5f, 15.5f, 19.5f)
+        val glyphBox = if (icon.content == StatusIconContent.None) {
+            RectF(GRID_WIDTH / 2 - 9f, 3f, GRID_WIDTH / 2 + 9f, 21f)
+        } else {
+            RectF(0.5f, 4.5f, 15.5f, 19.5f)
+        }
+        canvas.withSave {
+            translate(glyphBox.left, glyphBox.top)
+            scale(glyphBox.width() / 24f, glyphBox.height() / 24f)
+            glyph(ink)
+        }
         val content = RectF(17.5f, 2f, 35.5f, 21f)
         val underlineTop = 22f
         val underlineBottom = 23.5f
@@ -66,17 +91,13 @@ object StatusIconRenderer {
 
         when (val shown = icon.content) {
             StatusIconContent.None -> {
-                val alone = RectF(GRID_WIDTH / 2 - 9f, 3f, GRID_WIDTH / 2 + 9f, 21f)
-                drawGlyph(canvas, glyph, alone, ink)
-                if (icon.outdated) canvas.drawRect(alone.left, underlineTop, alone.right, underlineBottom, ink)
+                if (icon.outdated) canvas.drawRect(glyphBox.left, underlineTop, glyphBox.right, underlineBottom, ink)
             }
             is StatusIconContent.Figure -> {
-                drawGlyph(canvas, glyph, glyphBox, ink)
                 val drawn = drawDigits(canvas, shown.value.toString(), content, ink)
                 if (icon.outdated) canvas.drawRect(drawn.left, underlineTop, drawn.right, underlineBottom, ink)
             }
             StatusIconContent.Exhausted -> {
-                drawGlyph(canvas, glyph, glyphBox, ink)
                 // A crossed circle: nothing left, whichever side the figures count.
                 ink.style = Paint.Style.STROKE
                 ink.strokeWidth = 2.6f
@@ -85,13 +106,11 @@ object StatusIconRenderer {
                 ink.style = Paint.Style.FILL
             }
             StatusIconContent.Error -> {
-                drawGlyph(canvas, glyph, glyphBox, ink)
                 // "!" as shapes rather than a font glyph, so its weight matches the digits'.
                 canvas.drawRoundRect(RectF(centre - 1.6f, 2f, centre + 1.6f, 15f), 1f, 1f, ink)
                 canvas.drawCircle(centre, 19f, 1.9f, ink)
             }
             StatusIconContent.Unknown -> {
-                drawGlyph(canvas, glyph, glyphBox, ink)
                 canvas.drawRoundRect(RectF(centre - 6f, 10.2f, centre + 6f, 13.4f), 0.8f, 0.8f, ink)
             }
         }
@@ -116,15 +135,6 @@ object StatusIconRenderer {
             drawText(text, -box.left.toFloat(), -box.top.toFloat(), ink)
         }
         return RectF(left, bounds.top, left + width, bounds.bottom)
-    }
-
-    /** A glyph authored on a 24-unit square, fitted into [bounds]. */
-    private fun drawGlyph(canvas: Canvas, glyph: Path, bounds: RectF, ink: Paint) {
-        canvas.withSave {
-            translate(bounds.left, bounds.top)
-            scale(bounds.width() / 24f, bounds.height() / 24f)
-            drawPath(glyph, ink)
-        }
     }
 
     /**

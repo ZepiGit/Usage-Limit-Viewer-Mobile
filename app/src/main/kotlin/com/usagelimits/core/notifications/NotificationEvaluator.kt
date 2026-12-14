@@ -9,6 +9,7 @@ import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.time.Countdown
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /**
@@ -137,6 +138,7 @@ object NotificationEvaluator {
         states: Map<String, AccountState>,
         nowMs: Long,
         texts: NotificationTexts = EnglishNotificationTexts,
+        zone: ZoneId = ZoneId.systemDefault(),
     ): Outcome {
         // Seeded with every state we were given, not only the accounts in this sync. A provider
         // that returns a partial response would otherwise drop an account's state, restart its
@@ -145,13 +147,17 @@ object NotificationEvaluator {
         val newStates = LinkedHashMap(states)
         val events = mutableListOf<Event>()
         val standing = mutableListOf<String>()
+        val quiet = settings.alertPolicy.isQuiet(nowMs, zone)
+        val suppressed = mutableSetOf<String>()
 
         for (usage in accounts) {
             val id = usage.account.localId
             // Silenced by the user. State still advances below — suppressing the events but
             // freezing the state would make un-silencing an account replay whatever episode it
             // was in when it went quiet, which is a notification about the past.
-            val muted = id in settings.mutedAccountIds
+            val muted = quiet || id in settings.mutedAccountIds ||
+                !settings.alertPolicy.allows(usage.account.provider.id, id)
+            if (muted) suppressed += id
             // Read from the state being BUILT, not from the input map.
             //
             // Nothing enforces that one evaluation sees an account only once, and reading the
@@ -223,11 +229,13 @@ object NotificationEvaluator {
         // NEXT rather than a threshold crossed while the user had asked not to hear about it.
         // Dropping the events left those keys unclaimed; the first sync after unmuting then
         // found them, with text, and announced a dip from hours or days ago.
-        return Outcome(
-            newStates.values.toList(),
-            events.map { if (it.accountId in settings.mutedAccountIds) it.copy(line = "") else it },
-            standing,
-        )
+        if (suppressed.isNotEmpty()) {
+            for (index in events.indices) {
+                val event = events[index]
+                if (event.accountId in suppressed && event.line.isNotEmpty()) events[index] = event.copy(line = "")
+            }
+        }
+        return Outcome(newStates.values.toList(), events, standing)
     }
 
     private fun evaluateAccount(

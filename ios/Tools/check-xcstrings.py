@@ -18,7 +18,7 @@ Checks, each of which makes the exit status 1:
       by some literal. Missing keys and unused keys are both reported.
 
 Which literals count (d). The first argument of Text(...), Button(...), Label(...), Toggle(...),
-Section(...), Picker(...), NavigationLink(...), Link(...), TextField(...), SecureField(...),
+Section(...), Picker(...), DatePicker(...), NavigationLink(...), Link(...), TextField(...), SecureField(...),
 Menu(...), of the modifiers .navigationTitle,
 .accessibilityLabel, .accessibilityHint, .accessibilityValue, .alert, .confirmationDialog and
 .accessibilityAction(named:), of String(localized: ...) and of LocalizedStringKey(...), when it is
@@ -69,7 +69,7 @@ PLACEHOLDER = re.compile(r"%%|%(?:\d+\$)?(?:hh|h|ll|l|z|t|j|q|L)?[@diouxXeEfFgGa
 
 # Names whose first literal argument SwiftUI looks up in the catalog, written as `Name(`.
 CONSTRUCTORS = [
-    "Text", "Button", "Label", "Toggle", "Section", "Picker", "NavigationLink", "Link",
+    "Text", "Button", "Label", "Toggle", "Section", "Picker", "DatePicker", "NavigationLink", "Link",
     "TextField", "SecureField", "Menu", "LocalizedStringKey", "IntentDescription",
 ]
 # Modifiers, written as `.name(`.

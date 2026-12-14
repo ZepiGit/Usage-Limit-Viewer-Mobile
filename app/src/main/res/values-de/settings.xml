@@ -1,0 +1,8 @@
+<resources>
+    <string name="settings_reminders">Reset- und Anmeldehinweise</string>
+    <string name="settings_alert_rules">Ruhezeiten und Benachrichtigungsregeln</string>
+    <string name="settings_backup_restore">Sichern und wiederherstellen</string>
+    <string name="settings_expanded">Ausgeklappt</string>
+    <string name="settings_collapsed">Eingeklappt</string>
+    <string name="settings_diag_finished">Letzte Synchronisierung beendet</string>
+</resources>

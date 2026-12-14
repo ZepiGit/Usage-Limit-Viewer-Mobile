@@ -1467,10 +1467,16 @@ class Smoke:
             return True
         return False
 
-    def launch(self, name, package=PACKAGE, tab="Overview", *, baseline_update=None):
+    def launch(self, name, package=PACKAGE, tab="Overview", *, baseline_update=None, upgraded_version=None):
         activity = self.adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
         assert activity.startswith(package + "/"), activity
         self.text(name + "-launch.txt", self.adb("shell", "am", "start", "-W", "-n", activity))
+        if upgraded_version is not None:
+            title = f"What’s new in {upgraded_version}"
+            dialog = self.wait_for(name + "-news", lambda root:
+                matches(root, title, package) and self.control(root, package, label="Got it") is not None)
+            self.capture(name + "-news")
+            self.tap(self.control(dialog, package, label="Got it"))
         self.wait_for(name, lambda root:
             (baseline_update is None or not self.skip_update_offer(root, name, baseline_update))
             and navigation_target(root, tab, package) is not None)
@@ -1620,11 +1626,11 @@ class Smoke:
                           f"{report['animatorScaleRestored']!r} after {MOTION_RESTORE_ATTEMPTS} attempts.")
         return report
 
-    def seed_credit_only(self, name, apk, locale):
+    def seed_credit_only(self, name, locale):
         """Replace only the throwaway debug app's usage fixture with one local synthetic credit account."""
+        # seed_list installed this build. Reinstalling after clearing its data would mimic an upgrade.
         self.adb("shell", "am", "force-stop", DEBUG_PACKAGE)
         self.adb("shell", "pm", "clear", DEBUG_PACKAGE)
-        self.adb("install", "-r", str(apk), timeout=180)
         self.adb("shell", "pm", "grant", DEBUG_PACKAGE, "android.permission.POST_NOTIFICATIONS")
         self.adb("shell", "cmd", "locale", "set-app-locales", DEBUG_PACKAGE, "--locales", locale, "--user", "0")
         token, state = receiver_command(
@@ -1723,9 +1729,9 @@ class Smoke:
         self.verify_segment_press("segment-credit-region", DEBUG_PACKAGE,
                                   "China (moonshot.cn, CNY)", "International (moonshot.ai, USD)", horizontal=True)
 
-    def credit_steps(self, apk):
+    def credit_steps(self):
         """Check the credit-only debug fixture in EN and DE after the usage evidence lane is complete."""
-        self.seed_credit_only("credits-en", apk, "en-US")
+        self.seed_credit_only("credits-en", "en-US")
         self.launch("credits-en-start", DEBUG_PACKAGE)
         self.wait_for("credits-en-overview", lambda root: selected_tab(root, "Overview", DEBUG_PACKAGE)
                       and bool(matches(root, "Synthetic credit", DEBUG_PACKAGE)))
@@ -2692,7 +2698,7 @@ def main():
         smoke.adb("pull", installed_paths[0].removeprefix("package:"), str(installed_apk))
         assert digest(installed_apk) == new["sha256"], "Installed APK differs from CI artifact"
         installed_apk.unlink()
-        smoke.launch("current-start")
+        smoke.launch("current-start", upgraded_version=new["versionName"])
         smoke.wait_for("current-three-tabs", three_tabs)
         for tab, marker in [("Overview", EMPTY_OVERVIEW), ("Resets", "No upcoming resets"), ("Settings", "Appearance")]:
             smoke.navigate(tab, marker, "current-" + tab.lower())
@@ -2724,7 +2730,7 @@ def main():
         # Preserve the existing optional motion capture after the seeded List, then isolate the credit fixture.
         smoke.capture_motion("motion", DEBUG_PACKAGE)
         try:
-            seeded.update(smoke.credit_steps(args.debug_apk))
+            seeded.update(smoke.credit_steps())
         except Exception:
             smoke.diagnostics("credit-failure-")
             try:

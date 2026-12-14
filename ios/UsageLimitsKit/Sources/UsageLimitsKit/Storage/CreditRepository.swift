@@ -1,5 +1,15 @@
 import Foundation
 
+extension CreditAccount {
+    /// A restore can move and rename a live credit account, never repoint its key to another balance.
+    func restoring(label: String, threshold: String?, sortOrder: Int) -> CreditAccount {
+        var attributes = self.attributes
+        attributes[Self.lowThresholdKey] = threshold
+        return CreditAccount(id: id, provider: provider, label: label, credentialReference: credentialReference,
+                             attributes: attributes, sortOrder: sortOrder, createdAt: createdAt, instanceID: instanceID)
+    }
+}
+
 /// The credit accounts and the last balance read for each, in `credits.json` beside
 /// `accounts.json` in the shared container.
 ///
@@ -77,7 +87,9 @@ public actor CreditRepository {
     }
 
     private func orderedEntries() -> [CreditEntry] {
-        ordered().map { CreditEntry(account: $0.account, snapshot: $0.snapshot) }
+        ordered().map {
+            CreditEntry(account: $0.account, snapshot: $0.snapshot, automaticSyncNotBefore: $0.automaticSyncNotBefore)
+        }
     }
 
     public func accounts() -> [CreditAccount] {
@@ -92,17 +104,35 @@ public actor CreditRepository {
     // MARK: Writing
 
     /// Adds or replaces an account. The snapshot survives a re-save unless one is given.
-    public func upsert(_ account: CreditAccount, snapshot: CreditSnapshot? = nil) throws {
+    @discardableResult
+    public func upsert(_ account: CreditAccount, snapshot: CreditSnapshot? = nil) throws -> CreditAccount {
         try requireLoaded()
         var updated = records
-        let sortOrder = updated[account.id]?.account.sortOrder ?? ((updated.values.map(\.account.sortOrder).max() ?? -1) + 1)
+        let existing = records[account.id]
+        let sortOrder = existing?.account.sortOrder ?? ((records.values.map(\.account.sortOrder).max() ?? -1) + 1)
         let placed = CreditAccount(
             id: account.id, provider: account.provider, label: account.label,
             credentialReference: account.credentialReference, attributes: account.attributes,
-            sortOrder: sortOrder, createdAt: updated[account.id]?.account.createdAt ?? account.createdAt)
+            sortOrder: sortOrder, createdAt: existing?.account.createdAt ?? account.createdAt,
+            instanceID: existing == nil ? UUID().uuidString : existing?.account.instanceID)
         updated[account.id] = Stored(
-            account: placed, snapshot: snapshot ?? updated[account.id]?.snapshot,
-            automaticSyncNotBefore: snapshot == nil ? updated[account.id]?.automaticSyncNotBefore : nil)
+            account: placed, snapshot: snapshot ?? existing?.snapshot,
+            automaticSyncNotBefore: snapshot == nil ? existing?.automaticSyncNotBefore : nil)
+        try persist(updated)
+        return placed
+    }
+
+    /// Restore metadata without overwriting a balance or cooldown refreshed since the backup was opened.
+    func restoreMetadata(_ accounts: [CreditAccount], replacing original: [CreditAccount]) throws {
+        try requireLoaded()
+        guard ordered().map(\.account) == original else { throw AccountStoreError.corrupt }
+        var updated: [String: Stored] = [:]
+        for account in accounts {
+            guard updated[account.id] == nil else { throw AccountStoreError.corrupt }
+            var stored = records[account.id] ?? Stored(account: account, snapshot: nil)
+            stored.account = account
+            updated[account.id] = stored
+        }
         try persist(updated)
     }
 
@@ -117,13 +147,14 @@ public actor CreditRepository {
     /// and only adds the error: yesterday's number marked stale beats an empty card.
     public func record(
         accountID: String, balances: [CreditBalance]?, error: String?, at time: Date,
-        rateLimitedUntil: TimeInterval? = nil, accountCreatedAt: Date? = nil
+        rateLimitedUntil: TimeInterval? = nil, accountCreatedAt: Date? = nil, accountInstanceID: String? = nil
     ) throws {
         try requireLoaded()
         var updated = records
         guard var stored = updated[accountID],
-              accountCreatedAt == nil || stored.account.createdAt == accountCreatedAt else { return }
-        if let balances {
+              accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
+                && stored.account.instanceID == accountInstanceID) else { return }
+        if let balances, !balances.isEmpty {
             stored.automaticSyncNotBefore = nil
             stored.snapshot = CreditSnapshot(accountID: accountID, balances: balances, fetchedAt: time)
         } else {

@@ -44,7 +44,7 @@ class OrphanSnapshotTest {
     }
 
     /** Stands in for SQLite: rejects any insert whose parent account row is gone. */
-    private class FakeSnapshotDao(private val accounts: Map<String, AccountEntity>) : UsageSnapshotDao {
+    private class FakeSnapshotDao(private val accounts: Map<String, AccountEntity>) : SnapshotDaoWithHistory() {
         val rows = mutableMapOf<String, UsageSnapshotEntity>()
         var upsertAttempts = 0
 

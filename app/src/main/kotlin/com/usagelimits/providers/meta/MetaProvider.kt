@@ -237,15 +237,13 @@ class MetaProvider(
                     delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
-                ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->
-                    throw ProviderException.LoginCancelled(
-                        "Meta device login was not completed ($error)",
-                    )
+                ERROR_EXPIRED_TOKEN -> throw ProviderException.LoginCancelled.deviceExpired()
+                ERROR_ACCESS_DENIED, "invalid_scope", "insufficient_scope" -> throw ProviderException.LoginCancelled.refused(error)
 
                 else -> throw ProviderException.Unexpected("Meta device authorization was refused")
             }
         }
-        throw ProviderException.LoginCancelled("Meta device login expired before it was approved")
+        throw ProviderException.LoginCancelled.deviceExpired()
     }
 
     /** Mints the API key once, immediately after the DCA token is issued. */

@@ -1,0 +1,7 @@
+<resources>
+    <string name="notification_low_prepaid_balance">%1$s · prepaid balance is low</string>
+    <plurals name="notification_combined_title">
+        <item quantity="one">%1$d alert</item>
+        <item quantity="other">%1$d alerts</item>
+    </plurals>
+</resources>

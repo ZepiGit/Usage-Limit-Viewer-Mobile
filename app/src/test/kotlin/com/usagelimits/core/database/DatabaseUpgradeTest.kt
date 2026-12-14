@@ -81,9 +81,11 @@ class DatabaseUpgradeTest {
                     "INSERT INTO accounts(localId, provider, externalAccountId, email, credentialReference, createdAt, attributesJson, sortOrder) " +
                         "VALUES('kept-$version', 'codex', 'ext-$version', 'kept@example.com', 'ref-$version', 1, '{}', 0)",
                 )
+                // A failed read from before lastAttemptAt still carried the previous measurement.
+                val status = if (version < 10) "FAILED" else "OK"
                 db.execSQL(
                     "INSERT INTO usage_snapshots(accountId, fetchedAt, status, windowsJson, resetCreditsJson) " +
-                        "VALUES('kept-$version', 2, 'OK', '[]', '[]')",
+                        """VALUES('kept-$version', 2, '$status', '[{"id":"weekly","label":"Weekly","category":"WEEKLY","usedPercent":35}]', '[]')""",
                 )
                 db.execSQL(
                     "INSERT INTO widget_configs(appWidgetId, scope, accountId, provider, updatedAt) " +
@@ -112,9 +114,14 @@ class DatabaseUpgradeTest {
                 assertTrue("version $version lost its snapshot", snapshot != null)
                 assertEquals(2L, snapshot!!.fetchedAt)
                 assertNull("legacy attempt time was not recorded", snapshot.lastAttemptAt)
-                val repository = UsageRepository(upgraded.accountDao(), upgraded.usageSnapshotDao())
-                assertEquals(2L, repository.snapshot("kept-$version")!!.lastAttemptAt)
+                val repository = UsageRepository(upgraded.accountDao(), upgraded.usageSnapshotDao(), nowMs = { 2L })
+                val reading = checkNotNull(repository.snapshot("kept-$version"))
+                assertEquals(2L, reading.lastAttemptAt)
+                assertEquals(35.0, reading.windows.single().usedPercent!!, 0.0)
+                assertEquals(2L, repository.accountUsageOnce().single().measurementAt)
                 assertNull(repository.backgroundNotBefore("kept-$version"))
+                assertTrue("legacy snapshots must not invent a history", repository.history("kept-$version").isEmpty())
+                assertEquals(listOf(7), upgraded.widgetConfigDao().getAll().map { it.appWidgetId })
                 if (version >= 11) {
                     val credit = CreditRepository(upgraded.creditDao())
                     val balance = checkNotNull(credit.snapshot("credit-kept"))

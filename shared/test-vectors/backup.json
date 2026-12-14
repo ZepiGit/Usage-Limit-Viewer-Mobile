@@ -1,0 +1,23 @@
+{
+  "description": "Both platforms validate backup version 1. Passwords must not be blank and must occupy 12 to 256 UTF-8 bytes. Labels must not be blank, must occupy at most 256 UTF-8 bytes and must contain no ASCII controls (including DEL). A supplied credit threshold is a positive plain decimal of at most 170 bytes, representable exactly by the platform. Files and platform settings are not interchangeable.",
+  "cases": [
+    {"name":"shortest ASCII password and fractional threshold","version":1,"password":"abcdefghijkl","label":"Work","threshold":"0.001","valid":true},
+    {"name":"Unicode password measured in bytes and integer threshold","version":1,"password":"äöüäöü","label":"Büro","threshold":"1000000000000","valid":true},
+    {"name":"unknown format version","version":2,"password":"abcdefghijkl","label":"Work","threshold":"5","valid":false},
+    {"name":"password one byte short","version":1,"password":"abcdefghijk","label":"Work","threshold":"5","valid":false},
+    {"name":"blank password","version":1,"password":"            ","label":"Work","threshold":"5","valid":false},
+    {"name":"blank label","version":1,"password":"abcdefghijkl","label":"   ","threshold":"5","valid":false},
+    {"name":"label with a newline","version":1,"password":"abcdefghijkl","label":"Work\nOther","threshold":"5","valid":false},
+    {"name":"label with DEL","version":1,"password":"abcdefghijkl","label":"Work\u007f","threshold":"5","valid":false},
+    {"name":"large threshold from an existing account","version":1,"password":"abcdefghijkl","label":"Work","threshold":"1000000000000.01","valid":true},
+    {"name":"zero is not a custom threshold","version":1,"password":"abcdefghijkl","label":"Work","threshold":"0","valid":false},
+    {"name":"negative threshold","version":1,"password":"abcdefghijkl","label":"Work","threshold":"-5","valid":false},
+    {"name":"unbounded exponent","version":1,"password":"abcdefghijkl","label":"Work","threshold":"1e999999999","valid":false},
+    {"name":"threshold with no integer part","version":1,"password":"abcdefghijkl","label":"Work","threshold":".10","valid":false},
+    {"name":"long fractional threshold","version":1,"password":"abcdefghijkl","label":"Work","threshold":"0.1234567890123456789012345678901","valid":true},
+    {"name":"longest plain decimal","version":1,"password":"abcdefghijkl","label":"Work","threshold":"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","valid":true},
+    {"name":"oversized decimal","version":1,"password":"abcdefghijkl","label":"Work","threshold":"000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","valid":false},
+    {"name":"label exceeds UTF-8 byte limit","version":1,"password":"abcdefghijkl","label":"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345ü","threshold":"5","valid":false},
+    {"name":"password exceeds byte limit","version":1,"password":"01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456","label":"Work","threshold":"5","valid":false}
+  ]
+}

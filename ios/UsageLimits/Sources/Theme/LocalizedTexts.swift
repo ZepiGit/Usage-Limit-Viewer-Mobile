@@ -74,6 +74,10 @@ struct LocalizedNotificationTexts: NotificationTexts {
         return String(localized: "\(name) · \(amount)")
     }
 
+    func lowCredit(name: String) -> String {
+        String(localized: "\(name) · prepaid balance is low")
+    }
+
     func needsReconnect(name: String) -> String {
         String(localized: "\(name) needs to be reconnected")
     }

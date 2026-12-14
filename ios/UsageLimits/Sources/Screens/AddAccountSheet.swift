@@ -32,7 +32,7 @@ struct AddAccountSheet: View {
         case awaitingKey(ProviderID)
         /// Kimi and Z.ai run a China and an international service; keys do not cross.
         case choosingRegion(ProviderID)
-        case failed(ProviderID, String)
+        case failed(ProviderID, String, LoginStyle)
     }
 
     @ReducesMotion private var reduceMotion
@@ -138,8 +138,8 @@ struct AddAccountSheet: View {
                         awaitingKey(provider)
                     case .choosingRegion(let provider):
                         choosingRegion(provider)
-                    case .failed(let provider, let message):
-                        failure(provider, message)
+                    case .failed(let provider, let message, let style):
+                        failure(provider, message, style)
                     }
                 }
                 .id(stageIdentity(visibleStage))
@@ -395,7 +395,7 @@ struct AddAccountSheet: View {
                     .foregroundStyle(colors.faint)
             }
 
-            TextField("API key", text: $pastedKey)
+            SecureField("API key", text: $pastedKey)
                 .ledgerField()
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -415,7 +415,7 @@ struct AddAccountSheet: View {
         }
     }
 
-    private func failure(_ provider: ProviderID, _ message: String) -> some View {
+    private func failure(_ provider: ProviderID, _ message: String, _ style: LoginStyle) -> some View {
         UsageCard {
             HStack(spacing: 8) {
                 Circle().fill(colors.negative).frame(width: 8, height: 8)
@@ -424,19 +424,27 @@ struct AddAccountSheet: View {
                     .usageFont(.section)
                     .foregroundStyle(colors.ink)
             }
-            Text(verbatim: DisplayText.stored(message))
+            Text(verbatim: message)
                 .usageFont(.body)
                 .foregroundStyle(colors.muted)
-            HStack(spacing: 10) {
-                Button("Try again") { start(provider) }
-                    .buttonStyle(InkButtonStyle())
-                if DeviceLoginSupport.acceptsPastedKey(provider) {
-                    Button("Use an API key") {
-                        login?.cancel()
-                        stage = .awaitingKey(provider)
-                    }
-                    .buttonStyle(OutlineButtonStyle())
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { start(provider, style: style) }
+                .buttonStyle(InkButtonStyle(fullWidth: true))
+            if DeviceLoginSupport.acceptsPastedKey(provider) {
+                if style == .pastedKey {
+                    Button("Use a device code") { start(provider, style: .deviceCode) }
+                        .buttonStyle(OutlineButtonStyle(fullWidth: true))
+                } else {
+                    Button("Use an API key") { stage = .awaitingKey(provider) }
+                        .buttonStyle(OutlineButtonStyle(fullWidth: true))
                 }
+            }
+            ForEach(ProviderRegion.options(for: provider), id: \.self) { option in
+                Button(DisplayText.regionLabel(option, for: provider)) {
+                    region = option
+                    start(provider, style: style)
+                }
+                .buttonStyle(OutlineButtonStyle(fullWidth: true))
             }
         }
     }
@@ -470,12 +478,13 @@ struct AddAccountSheet: View {
 
     private func submitKey(_ provider: ProviderID) {
         let key = pastedKey
+        pastedKey = ""
         login?.cancel()
         stage = .starting(provider)
 
         login = Task {
             guard let container = UsageStore.sharedContainer else {
-                stage = .failed(provider, String(localized: "This build cannot reach its shared storage."))
+                stage = .failed(provider, String(localized: "This build cannot reach its shared storage."), .pastedKey)
                 return
             }
             do {
@@ -486,22 +495,24 @@ struct AddAccountSheet: View {
             } catch is CancellationError {
                 // The sheet was closed.
             } catch {
-                stage = .failed(provider, error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                stage = .failed(provider, loginMessage(provider, error, pastedKey: true), .pastedKey)
             }
         }
     }
 
-    private func start(_ provider: ProviderID) {
+    private func start(_ provider: ProviderID, style: LoginStyle? = nil) {
         login?.cancel()
         stage = .starting(provider)
 
         login = Task {
+            var attempt = style ?? DeviceLoginSupport.style(for: provider)
             guard let container = UsageStore.sharedContainer else {
-                stage = .failed(provider, String(localized: "This build cannot reach its shared storage."))
+                stage = .failed(provider, String(localized: "This build cannot reach its shared storage."), attempt)
                 return
             }
             do {
-                switch DeviceLoginSupport.style(for: provider) {
+                switch attempt {
                 case .deviceCode:
                     let challenge = try await container.beginLogin(provider: provider, region: region)
                     stage = .waiting(provider, challenge)
@@ -528,6 +539,7 @@ struct AddAccountSheet: View {
                         // The CLI's port is taken, and Codex alone has a second way in: its
                         // device flow needs no port at all, at the price of a code to carry
                         // into the browser — the step the browser flow exists to remove.
+                        attempt = .deviceCode
                         let fallback = try await container.beginLogin(provider: provider)
                         stage = .waiting(provider, fallback)
                         _ = try await container.completeLogin(
@@ -545,7 +557,8 @@ struct AddAccountSheet: View {
                 // task belongs to a closed sheet or an older attempt instead.
                 if !Task.isCancelled { stage = .choosing }
             } catch {
-                stage = .failed(provider, error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                stage = .failed(provider, loginMessage(provider, error, pastedKey: false), attempt)
             }
         }
     }
@@ -612,6 +625,108 @@ struct AddAccountSheet: View {
         }
     }
     #endif
+}
+
+private func loginMessage(_ provider: ProviderID, _ error: any Error, pastedKey: Bool) -> String {
+    if let guidance = SignInGuidance.login(provider, error: error, pastedKey: pastedKey) {
+        return guidance.text(provider.displayName)
+    }
+    switch error {
+    case ProviderError.rateLimited, HTTPError.rateLimited:
+        return String(localized: "Rate limited. Try again later.")
+    case LoopbackListener.ListenError.portUnavailable(let port):
+        return String(localized: "Port \(Int(port)) is in use, so the sign-in cannot be received. Close whatever is using it and try again.")
+    case OAuthCallbackError.missingCode:
+        return String(localized: "The sign-in came back without an authorisation code.")
+    case LoopbackListener.ListenError.refused(let message):
+        return safeStatusText(message, provider: provider.displayName)
+    default:
+        return unreadableResponse(provider.displayName)
+    }
+}
+
+/// The snapshot may also carry a restriction and a quota warning after the failure.
+func signInMessage(_ provider: ProviderID?, _ message: String) -> String {
+    let parts = StoredMessage.parts(of: message)
+    let first = parts[0]
+    var line: String
+    if let provider, let guidance = SignInGuidance.stored(provider, message: first) {
+        line = guidance.text(provider.displayName)
+    } else {
+        line = safeStatusText(first, provider: provider?.displayName)
+    }
+    for warning in parts.dropFirst() {
+        switch StoredMessage.classify(warning) {
+        case .restricted?, .providerBlockDespiteQuota?: line += " · " + DisplayText.stored(warning)
+        default: continue
+        }
+    }
+    return line
+}
+
+func signInMessage(_ provider: CreditProviderID, _ message: String) -> String {
+    SignInGuidance.stored(provider, message: message)?.text(provider.displayName, credit: provider)
+        ?? safeStatusText(message, provider: provider.displayName)
+}
+
+private func unreadableResponse(_ name: String) -> String {
+    String(localized: "Could not reach \(name) or read its response. Check your connection and try again.")
+}
+
+/// Never fall through to an arbitrary stored diagnostic, including details inside a known sentence.
+private func safeStatusText(_ message: String, provider: String?) -> String {
+    switch StoredMessage.classify(message) {
+    case .signInExpired?, .accessDenied?, .someUsageUnreadable?, .someBillingNotUpdated?,
+         .billingRejectedAuthentication?, .providerBlockDespiteQuota?, .restricted?, .rateLimited(nil)?,
+         .rateLimitRequest?, .noCredentials?, .signInWithoutCode?, .signInUnreadable?, .signInCodeExpired?,
+         .signInTimedOut?, .antigravityProjectMissing?, .noKeyEntered?, .xaiNoPrepaidBalance?,
+         .xaiTeamRequired?, .vercelTeamRequired?, .keyLacksAccountScope?, .providerUnreachable?, .keyUnreadable?:
+        return DisplayText.stored(message)
+    default: return provider.map(unreadableResponse) ?? String(localized: "Something went wrong")
+    }
+}
+
+extension SignInGuidance {
+    func text(_ name: String, credit: CreditProviderID? = nil) -> String {
+        switch self {
+        case .session:
+            return String(localized: "Your \(name) session expired. Sign in again with the same account.")
+        case .regionalSession:
+            return String(localized: "Reconnect \(name) in the region where you signed up. Sign in again or use a current Kimi Code key.")
+        case .key:
+            return String(localized: "\(name) rejected the API key. Copy a current key from the provider console and paste it in full.")
+        case .regionalKey:
+            return String(localized: "\(name) rejected the key. Choose the region where you created it (China or International), then paste a current key from that console.")
+        case .accessDenied:
+            return String(localized: "\(name) denied access. Check that your plan and account permissions allow usage checks.")
+        case .regionalDenied:
+            return String(localized: "\(name) denied access. Check the account region (China or International) and your plan permissions.")
+        case .paidPlan:
+            return String(localized: "CCode denied access. Use a key from a Starter or Pro account for access outside the CCode app.")
+        case .approvalDenied:
+            return String(localized: "\(name) sign-in was declined. To connect, try again and approve the request in your browser.")
+        case .scope:
+            return String(localized: "\(name) requires additional permissions. Review the requested access at sign-in or ask your administrator to allow it.")
+        case .deviceExpired:
+            return String(localized: "The \(name) code expired. Try again to get a new code, then approve it in your browser before it expires.")
+        case .browserTimeout:
+            return String(localized: "\(name) sign-in timed out. Try again and finish signing in on this device.")
+        case .creditKey:
+            let hint = credit.map(DisplayText.creditKeyHint) ?? ""
+            return String(localized: "\(name) rejected the key. Paste a current key from the provider console. \(hint)")
+        case .creditDenied:
+            let hint = credit.map(DisplayText.creditKeyHint) ?? ""
+            return String(localized: "\(name) denied access to the balance. Check your account permissions and key type. \(hint)")
+        case .accountScope:
+            return String(localized: "The DeepInfra key needs account:read. Grant this permission or create a key with it, then add the balance again.")
+        case .billingScope:
+            return String(localized: "fal.ai denied access. Use a key with billing:usage:read (the BILLING preset), not an inference key.")
+        case .missingKey:
+            return String(localized: "No \(name) key is saved on this device. Add the balance again with the original key.")
+        case .project:
+            return String(localized: "No Antigravity project was found. Sign in to the desktop app once, then add the account here.")
+        }
+    }
 }
 
 // PlainButtonStyle can fade the enabled state independently of the card's fade.

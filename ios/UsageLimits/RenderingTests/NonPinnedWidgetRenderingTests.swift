@@ -248,6 +248,118 @@ final class NonPinnedWidgetRenderingTests: XCTestCase {
         }
     }
 
+    func testCreditHomeFamiliesRerankAllBalancesRegardlessOfLockScreenSelection() throws {
+        let reset = now.addingTimeInterval(30)
+        let urgent = GlanceCredit(id: "urgent", title: "Urgent", providerID: "openrouter",
+            balances: [CreditBalance(currency: "USD", amount: 0, resetsAt: reset)],
+            severity: .exhausted, baseSeverity: .exhausted, fetchedAt: now, statusMessage: nil)
+        let selected = GlanceCredit(id: "selected", title: "Work", providerID: "openrouter",
+            balances: [CreditBalance(currency: "USD", amount: 35)], severity: .healthy,
+            baseSeverity: .healthy, fetchedAt: now.addingTimeInterval(-60), statusMessage: nil)
+        for id in [nil, selected.id, "deleted"] {
+            let load = creditLoad([selected, urgent], selected: id)
+            for (_, family, _) in families {
+                let timeline = CreditsSource(load: load, family: family).entries(from: now)
+                XCTAssertEqual(timeline.map(\.date), [now, reset, now.addingTimeInterval(staleAfter - 60)])
+                let first = try XCTUnwrap(timeline.first)
+                XCTAssertEqual(first.credits.map(\.id), [urgent.id, selected.id])
+                XCTAssertEqual(first.updatedAt, now, "a usage timestamp must not date a balance")
+                let afterReset = try XCTUnwrap(timeline.first { $0.date == reset })
+                XCTAssertEqual(afterReset.credits.map(\.id), [selected.id, urgent.id])
+            }
+        }
+    }
+
+    func testCreditAccessoriesOnlyRenderTheSelectedAccountAndHideItUnderPrivacyRedaction() throws {
+        let reset = now.addingTimeInterval(45)
+        let selected = GlanceCredit(id: "selected", title: "Work", providerID: "openrouter",
+            balances: [CreditBalance(currency: "USD", amount: Decimal(318) / 100, resetsAt: reset)],
+            severity: .low, baseSeverity: .low, fetchedAt: now, statusMessage: nil)
+        let other = GlanceCredit(id: "other", title: "Personal", providerID: "deepseek",
+            balances: [CreditBalance(currency: "USD", amount: 0)], severity: .exhausted,
+            baseSeverity: .exhausted, fetchedAt: now.addingTimeInterval(-staleAfter + 5), statusMessage: nil)
+        let load = creditLoad([other, selected], selected: selected.id)
+        for (family, size) in [(WidgetFamily.accessoryRectangular, CGSize(width: 160, height: 72)),
+                               (.accessoryCircular, CGSize(width: 72, height: 72)),
+                               (.accessoryInline, CGSize(width: 234, height: 26))] {
+            let timeline = CreditsSource(load: load, family: family).entries(from: now)
+            XCTAssertEqual(timeline.map(\.date), [now, reset], "only the selected balance changes this surface")
+            let first = try XCTUnwrap(timeline.first)
+            XCTAssertTrue(first.credits.isEmpty)
+            let reading = try XCTUnwrap(first.accessory)
+            XCTAssertEqual(reading.title, "Work")
+            XCTAssertEqual(reading.value, selected.headlineText)
+            XCTAssertFalse(reading.spoken.contains("Personal"))
+            let last = try XCTUnwrap(timeline.last)
+            XCTAssertEqual(last.accessory?.value, SeverityPalette.label(.stale))
+            let view = CreditsAccessoryView(family: family, entry: first)
+            let visible = try render(view, size: size)
+            let updated = try render(CreditsAccessoryView(family: family, entry: last), size: size)
+            XCTAssertNotEqual(visible.pngData(), updated.pngData(), "reset must change the visible reading")
+            let hidden = try render(view.redacted(reason: .privacy), size: size)
+            let locked = CreditsSource(load: .unreadable, family: family).entry(at: now)
+            let lockedView = CreditsAccessoryView(family: family, entry: locked)
+            let expected = try render(lockedView.redacted(reason: .privacy), size: size)
+            XCTAssertEqual(hidden.pngData(), expected.pngData(), "redaction must replace the whole reading")
+            XCTAssertNotEqual(visible.pngData(), hidden.pngData())
+            let missing = CreditsSource(load: creditLoad([other], selected: selected.id), family: family).entry(at: now)
+            let off = CreditsSource(load: creditLoad([other], selected: nil), family: family).entry(at: now)
+            XCTAssertEqual(missing.state, .unavailable)
+            XCTAssertEqual(off.state, .notSelected)
+            XCTAssertNil(missing.accessory)
+            XCTAssertNil(off.accessory)
+            XCTAssertEqual(locked.state, .locked)
+            XCTAssertEqual(CreditsSource(load: .corrupt, family: family).entry(at: now).state, .unreadable)
+        }
+    }
+
+    func testUnverifiedPinNeverShowsCachedMoneyOnAnAccessory() {
+        let cached = GlanceCredit(id: "cached", title: "Private", providerID: "openrouter",
+            balances: [CreditBalance(currency: "USD", amount: 35)], severity: .healthy,
+            baseSeverity: .healthy, fetchedAt: now, statusMessage: nil)
+        let snapshot = GlanceModel.build([], now: now, scope: .allAccounts, lockScreenCreditUnavailable: true)
+        for credits in [[cached], []] {
+            let load = GlanceSnapshotCodec.CreditsLoad.loaded(snapshot.with(credits: credits))
+            for family in [WidgetFamily.accessoryInline, .accessoryCircular, .accessoryRectangular] {
+                let entry = CreditsSource(load: load, family: family).entry(at: now)
+                XCTAssertEqual(entry.state, .unavailable)
+                XCTAssertNil(entry.accessory)
+                XCTAssertNil(entry.updatedAt)
+                XCTAssertTrue(entry.credits.isEmpty)
+            }
+            let home = CreditsSource(load: load, family: .systemSmall).entry(at: now)
+            XCTAssertEqual(home.state, credits.isEmpty ? .noCredits : .ready)
+            XCTAssertEqual(home.credits, credits)
+        }
+    }
+
+    func testCreditAccessoryDoesNotQuoteErrorsOrPresentSpendAndUnavailableZeroAsMoneyLeft() throws {
+        func reading(_ balance: CreditBalance, failure: String? = nil) throws -> CreditAccessoryReading {
+            let credit = GlanceCredit(id: "selected", title: "Work", providerID: "openrouter",
+                balances: [balance], severity: .healthy, baseSeverity: .healthy, fetchedAt: now, statusMessage: failure)
+            let source = CreditsSource(load: creditLoad([credit], selected: credit.id), family: .accessoryRectangular)
+            return try XCTUnwrap(source.entry(at: now).accessory)
+        }
+        let unlimited = try reading(CreditBalance(currency: "USD", amount: 14, unlimited: true))
+        XCTAssertEqual(unlimited.value, String(localized: "No limit"))
+        let spent = CreditFormat.string(14, currency: "USD")
+        XCTAssertEqual(unlimited.detail, String(localized: "\(spent) spent this month"))
+        let unavailable = try reading(CreditBalance(currency: "USD", amount: 0, label: "Unavailable"))
+        XCTAssertEqual(unavailable.value, String(localized: "Unavailable"))
+        XCTAssertFalse(unavailable.spoken.contains("0"))
+        let failed = try reading(CreditBalance(currency: "USD", amount: 31), failure: "private error detail")
+        XCTAssertEqual(failed.value, String(localized: "Update error"))
+        XCTAssertFalse(failed.spoken.contains("private"))
+        XCTAssertFalse(failed.compact.contains("31"))
+    }
+
+    private func creditLoad(_ credits: [GlanceCredit], selected: String?) -> GlanceSnapshotCodec.CreditsLoad {
+        .loaded(GlanceSnapshot(accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
+            overallSeverity: .unknown, summaryLineShort: nil, summaryLineLong: nil, staleAfter: staleAfter,
+            credits: credits, percentDisplay: .left, statusIconsEnabled: false, pinnedAccountIDs: [],
+            lockScreenCreditID: selected))
+    }
+
     func testSmallCreditsKeepAmountAndStatusWithinNativeBoundsAtLargeType() throws {
         for typeSize in [DynamicTypeSize.large, .accessibility5] {
             let image = try render(CreditsSmallView(entry: creditEntry()), size: CGSize(width: 158, height: 158), typeSize: typeSize)

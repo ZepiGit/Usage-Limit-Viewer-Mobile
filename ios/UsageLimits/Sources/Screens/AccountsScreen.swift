@@ -18,6 +18,10 @@ struct AccountDetailScreen: View {
                 if !unavailable, let usage = store.accounts.first(where: { $0.account.id == accountID }) {
                     AccountSummaryCard(usage: usage, now: store.now, onDisconnected: onDisconnected)
                         .id(usage.account.id)
+                    if let snapshot = usage.snapshot, !snapshot.windows.isEmpty {
+                        UsageHistory(accountID: usage.account.id, snapshot: snapshot)
+                            .id("history:\(usage.account.id)")
+                    }
                 } else if !store.hasLoaded {
                     AccountSkeletonCard()
                 } else if store.registerUnreadable {
@@ -175,10 +179,12 @@ private struct AccountSummaryCard: View {
                 // The failure is shown on the account it belongs to, beside the numbers it
                 // could not update — the one place a user can act on it. A sign-in that has
                 // expired is answered from the menu, not by trying again.
-                let isPausedReading: Bool = if snapshot?.status == .ok,
+                let paused = RefreshEstimate.activeCooldown(until: usage.automaticSyncNotBefore, now: now) != nil
+                let isPausedReading: Bool = if paused, snapshot?.status == .ok,
                     case .rateLimited? = StoredMessage.classify(message) { true } else { false }
                 NoticeLine(
-                    message: message, dot: isPausedReading ? colors.warning : colors.negative,
+                    message: usageStatusMessage(message, provider: usage.account.provider, paused: paused),
+                    dot: isPausedReading ? colors.warning : colors.negative,
                     retry: isPausedReading || snapshot?.connectionStatus == .reconnectRequired
                         ? nil : { Task { await store.refresh() } })
             }

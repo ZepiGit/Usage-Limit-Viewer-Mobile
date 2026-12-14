@@ -45,6 +45,9 @@ public struct AppSettings: Sendable, Equatable, Codable {
     /// Whether quota figures count down what is left or up what has been used.
     public var percentDisplay: PercentDisplay
     public var statusIconsEnabled: Bool
+    /// The selected credit account for the dedicated Lock Screen widget. Nil is the privacy-safe
+    /// default: the widget shows no balance until the user explicitly chooses an account.
+    public var lockScreenCreditKey: String?
     /// The pinned accounts, each by `ProviderAccount.pinKey`: the account instance the pin was
     /// made for, so a pin whose removal never reached this file cannot select the same account
     /// added again. `PinnedAccounts.resolve` turns them into account ids.
@@ -70,6 +73,7 @@ public struct AppSettings: Sendable, Equatable, Codable {
         appearanceFigureFont: AppearanceFigureFont = .robotoMono,
         percentDisplay: PercentDisplay = .left,
         statusIconsEnabled: Bool = false,
+        lockScreenCreditKey: String? = nil,
         pinnedAccountKeys: [String] = []
     ) {
         self.syncIntervalMinutes = max(syncIntervalMinutes, AppSettings.minimumSyncIntervalMinutes)
@@ -88,6 +92,7 @@ public struct AppSettings: Sendable, Equatable, Codable {
         self.appearanceFigureFont = appearanceFigureFont
         self.percentDisplay = percentDisplay
         self.statusIconsEnabled = statusIconsEnabled
+        self.lockScreenCreditKey = lockScreenCreditKey
         self.pinnedAccountKeys = pinnedAccountKeys
     }
 
@@ -123,6 +128,7 @@ public struct AppSettings: Sendable, Equatable, Codable {
             percentDisplay: PercentDisplay.fromLoose(
                 raw: try container.decodeIfPresent(String.self, forKey: .percentDisplay)),
             statusIconsEnabled: try container.decodeIfPresent(Bool.self, forKey: .statusIconsEnabled) ?? false,
+            lockScreenCreditKey: try? container.decode(String.self, forKey: .lockScreenCreditKey),
             pinnedAccountKeys: try container.decodeIfPresent([String].self, forKey: .pinnedAccountKeys) ?? [])
     }
 

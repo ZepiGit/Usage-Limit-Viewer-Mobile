@@ -9,7 +9,7 @@ import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.AccountDao
 import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.UsageRepository
-import com.usagelimits.core.database.UsageSnapshotDao
+import com.usagelimits.core.database.SnapshotDaoWithHistory
 import com.usagelimits.core.database.UsageSnapshotEntity
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.ProviderAccount
@@ -161,7 +161,7 @@ class SignInPortInUseTest {
         override suspend fun nextSortOrder(): Int = 0
     }
 
-    private class NoSnapshotDao : UsageSnapshotDao {
+    private class NoSnapshotDao : SnapshotDaoWithHistory() {
         override fun observeAll(): Flow<List<UsageSnapshotEntity>> = flowOf(emptyList())
         override suspend fun getAll(): List<UsageSnapshotEntity> = emptyList()
         override suspend fun getForAccount(accountId: String): UsageSnapshotEntity? = null

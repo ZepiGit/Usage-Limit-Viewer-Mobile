@@ -1,10 +1,7 @@
 import Foundation
 
-/// The accounts the user has connected, and the last usage read for each.
-///
-/// A JSON file rather than a database, because this holds a handful of records with no queries
-/// worth indexing — and because the widget process already reads a file from the same shared
-/// container, so there is one storage story rather than two.
+/// Connected accounts, their latest usage and a bounded history of measured windows.
+/// Each reading and its history are committed in the same atomic file replacement.
 ///
 /// It holds **no token material of any kind**. An account carries a `credentialReference`, which
 /// names an entry in the keychain; the tokens themselves never enter this file. That separation
@@ -26,9 +23,46 @@ public actor AccountRepository {
 
         var automaticSyncNotBefore: TimeInterval? = nil
         var pendingResetConfirmationAt: Date? = nil
+        // Missing on upgrades. Only new measurements belong in history, not cached windows.
+        var samples: [UsageSample]? = nil
+
+        mutating func record(_ result: UsageResult, at time: Date) {
+            let previous = snapshot
+            let reading = UsageSnapshot(
+                accountID: account.id,
+                fetchedAt: time,
+                status: result.status,
+                windows: result.windows,
+                resetCredits: result.resetCredits,
+                resetCreditCount: result.resetCreditCount,
+                applicableResetCreditCount: result.applicableResetCreditCount,
+                errorMessage: result.errorMessage,
+                connectionStatus: result.connectionStatus)
+            snapshot = reading
+            if account.provider == .claude, pendingResetConfirmationAt == nil,
+               !reading.confirmedResetWindowIDs(previous: previous).isEmpty {
+                pendingResetConfirmationAt = time
+            }
+            if let rateLimit = result.rateLimit {
+                automaticSyncNotBefore = RateLimitCooldown.deadline(from: time, retryAfter: rateLimit.retryAfter)
+            } else if !reading.failed {
+                automaticSyncNotBefore = nil
+            }
+            if !reading.failed {
+                account = account.withSync(plan: result.plan ?? account.plan, lastSuccessfulSync: time)
+            }
+            retainHistory(adding: UsageTrends.samples(snapshot: reading), at: time)
+        }
+
+        mutating func retainHistory(adding new: [UsageSample] = [], at time: Date) {
+            guard samples != nil || !new.isEmpty else { return }
+            let kept = UsageTrends.retained(samples: (samples ?? []) + new, now: time)
+            samples = kept.isEmpty ? nil : kept
+        }
     }
 
     private let fileURL: URL
+    private let now: @Sendable () -> Date
     private var records: [String: Stored] = [:]
     private var isLoaded = false
     /// Set while the file exists and could not be read or decoded. Cleared by a successful load.
@@ -44,8 +78,10 @@ public actor AccountRepository {
     /// exists — the install check does — cannot spell it differently.
     public static let fileName = "accounts.json"
 
-    public init(directory: URL, fileName: String = AccountRepository.fileName) {
+    public init(directory: URL, fileName: String = AccountRepository.fileName,
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.fileURL = directory.appendingPathComponent(fileName)
+        self.now = now
     }
 
     /// Load the account register once successfully; retry unreadable or corrupt files.
@@ -102,7 +138,15 @@ public actor AccountRepository {
     }
 
     private func orderedUsage() -> [AccountUsage] {
-        ordered().map { AccountUsage(account: $0.account, snapshot: $0.snapshot) }
+        ordered().map {
+            AccountUsage(account: $0.account, snapshot: $0.snapshot, automaticSyncNotBefore: $0.automaticSyncNotBefore)
+        }
+    }
+
+    public func history(accountID: String) throws -> [UsageSample] {
+        try requireLoaded()
+        guard let samples = records[accountID]?.samples else { return [] }
+        return UsageTrends.retained(samples: samples, now: now())
     }
 
     func automaticSyncNotBefore(accountID: String) -> TimeInterval? {
@@ -132,26 +176,46 @@ public actor AccountRepository {
     /// An insertion gets a fresh `instanceID`; a re-save keeps the stored one (a row from
     /// before instances existed keeps none). A pin names that instance, so a pin left behind
     /// for an earlier instance of the same account cannot select the new one.
-    public func upsert(_ account: ProviderAccount) throws {
+    public func upsert(_ account: ProviderAccount, initialUsage: UsageResult? = nil, at time: Date? = nil) throws {
         try requireLoaded()
-        // The snapshot is kept across an account being re-saved. Re-authenticating an account
-        // updates its tokens, not its quota, and blanking the numbers would make a successful
-        // sign-in look like a regression.
         var updated = records
-        let instanceID: String?
+        var stored: Stored
         if let existing = records[account.id] {
-            instanceID = existing.account.instanceID
+            stored = existing
+            stored.account = account.with(instanceID: existing.account.instanceID)
+            if let success = existing.account.lastSuccessfulSync, success != account.lastSuccessfulSync {
+                stored.account = stored.account.withSync(plan: account.plan, lastSuccessfulSync: success)
+            }
         } else {
-            instanceID = UUID().uuidString
+            stored = Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
         }
-        // The snapshot AND the place in the list survive a re-save: re-authenticating an
-        // account changes its tokens, not where the user put it.
-        updated[account.id] = Stored(
-            account: account.with(instanceID: instanceID),
-            snapshot: records[account.id]?.snapshot,
-            sortOrder: records[account.id]?.sortOrder,
-            automaticSyncNotBefore: records[account.id]?.automaticSyncNotBefore,
-            pendingResetConfirmationAt: records[account.id]?.pendingResetConfirmationAt)
+        // A pasted key has already returned a reading. Commit it with the login, not in a second write.
+        if let initialUsage { stored.record(initialUsage, at: time ?? now()) }
+        updated[account.id] = stored
+        try persist(updated)
+    }
+
+    /// Restore metadata and order without replacing locally measured usage or cooldowns.
+    func restoreMetadata(_ accounts: [ProviderAccount], replacing original: [ProviderAccount]) throws {
+        try requireLoaded()
+        let matches = ordered().elementsEqual(original) { stored, expected in
+            let live = stored.account
+            guard let sync = live.lastSuccessfulSync else { return live == expected }
+            return live == expected.withSync(plan: live.plan, lastSuccessfulSync: sync)
+        }
+        guard matches else { throw AccountStoreError.corrupt }
+        var updated: [String: Stored] = [:]
+        for (index, account) in accounts.enumerated() {
+            guard updated[account.id] == nil else { throw AccountStoreError.corrupt }
+            if var stored = records[account.id] {
+                // Restore only moves a live account. A refresh may have updated its plan and sync date.
+                stored.sortOrder = index
+                updated[account.id] = stored
+            } else {
+                let inserted = account.with(instanceID: account.instanceID ?? UUID().uuidString)
+                updated[account.id] = Stored(account: inserted, snapshot: nil, sortOrder: index)
+            }
+        }
         try persist(updated)
     }
 
@@ -177,34 +241,7 @@ public actor AccountRepository {
             guard var stored = updated[accountID],
                   accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
                     && stored.account.instanceID == accountInstanceID) else { return }
-            let previous = stored.snapshot
-            stored.snapshot = UsageSnapshot(
-                accountID: accountID,
-                fetchedAt: time,
-                status: result.status,
-                windows: result.windows,
-                resetCredits: result.resetCredits,
-                resetCreditCount: result.resetCreditCount,
-                // Carried through rather than dropped. The client goes to the trouble of reading
-                // this off the one source that reports it; losing it here would leave the redeem
-                // control gated on the held count, which is the exact bug that reading it was
-                // meant to fix.
-                applicableResetCreditCount: result.applicableResetCreditCount,
-                errorMessage: result.errorMessage,
-                connectionStatus: result.connectionStatus)
-            if stored.account.provider == .claude, stored.pendingResetConfirmationAt == nil,
-               let snapshot = stored.snapshot,
-               !snapshot.confirmedResetWindowIDs(previous: previous).isEmpty {
-                stored.pendingResetConfirmationAt = time
-            }
-            if let rateLimit = result.rateLimit {
-                stored.automaticSyncNotBefore = RateLimitCooldown.deadline(from: time, retryAfter: rateLimit.retryAfter)
-            } else if result.status != .failed {
-                stored.automaticSyncNotBefore = nil
-            }
-            if let plan = result.plan, plan != stored.account.plan {
-                stored.account = stored.account.withPlan(plan)
-            }
+            stored.record(result, at: time)
             updated[accountID] = stored
 
         case .failure(let accountID, let message), .rateLimited(let accountID, let message, _):
@@ -229,6 +266,7 @@ public actor AccountRepository {
                 errorMessage: message,
                 connectionStatus: Self.connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
                 lastAttemptAt: time)
+            stored.retainHistory(at: time)
             updated[accountID] = stored
         }
 
@@ -292,16 +330,12 @@ public actor AccountRepository {
     /// There is deliberately no suspension point between the write and the commit, so no other
     /// call on this actor can observe the interval between them.
     private func persist(_ updated: [String: Stored]) throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-
         let ordered = updated.values.sorted { Self.sortKey($0) < Self.sortKey($1) }
 
         // Atomic, because the widget process can be reading the same container while this
         // writes. A half-written file decodes to nothing, and a list that empties itself
         // occasionally is worse than one that lags.
-        try encoder
+        try SnapshotJSON.encoder()
             .encode(ordered)
             .write(to: fileURL, options: ContainerFile.writingOptions)
 
@@ -329,9 +363,7 @@ public actor AccountRepository {
                 : .empty
         }
 
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let stored = try? decoder.decode([Stored].self, from: data) else {
+        guard let stored = try? SnapshotJSON.decoder().decode([Stored].self, from: data) else {
             // Deliberately NOT empty. Undecodable content is a register this build cannot
             // read, not an absence of accounts, and the difference decides whether the next
             // write preserves it or destroys it.
@@ -373,8 +405,7 @@ public struct RepositorySink: SyncSink {
 }
 
 private extension ProviderAccount {
-    /// The provider's own name for the plan, once a sync has reported one.
-    func withPlan(_ plan: String) -> ProviderAccount {
+    func withSync(plan: String?, lastSuccessfulSync: Date) -> ProviderAccount {
         ProviderAccount(
             id: id,
             provider: provider,

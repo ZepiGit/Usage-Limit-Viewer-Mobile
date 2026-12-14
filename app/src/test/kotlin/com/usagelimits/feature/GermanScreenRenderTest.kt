@@ -101,7 +101,8 @@ class GermanScreenRenderTest {
         )
         render {
             OverviewScreen(
-                state = UsageUiState(accounts = listOf(usage.copy(snapshot = snapshot)), settings = AppSettings()),
+                state = UsageUiState(accounts = listOf(usage.copy(snapshot = snapshot, backgroundNotBefore = now + 900_000)),
+                    settings = AppSettings()),
                 nowMs = now, onRefresh = {}, onAccountClick = {}, onAddAccount = {},
                 onPercentDisplayChange = {},
             )
@@ -109,6 +110,8 @@ class GermanScreenRenderTest {
         val notice = "Zu viele Anfragen. Die automatische Aktualisierung pausiert. Aktualisiere manuell, um es jetzt erneut zu versuchen."
         scrollTo(notice)
         assertShown(notice, substring = true)
+        assertShown("Anfragelimit: Automatische Aktualisierung pausiert bis", substring = true)
+        assertShown("Letzter Versuch:", substring = true)
         assertEquals(1, compose.onAllNodesWithContentDescription("73 % übrig", substring = true).fetchSemanticsNodes().size)
     }
 

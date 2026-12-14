@@ -13,9 +13,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.usagelimits.core.model.PercentDisplay
+import com.usagelimits.core.notifications.AlertPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 
 /** The stored names are independent of the labels in Settings. */
 enum class OverviewLayout { LIST, DIALS }
@@ -82,6 +84,8 @@ data class AppSettings(
     val overviewShowCredits: Boolean = true,
     /** Whether Claude's two Claude Code icons move; on by default (CH-3). */
     val animateClaudeCodeIcon: Boolean = true,
+    val alertPolicy: AlertPolicy = AlertPolicy(),
+    val showCreditPinsOnLockScreen: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_SYNC_INTERVAL_MINUTES = 30
@@ -220,6 +224,56 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
 
     suspend fun setAnimateClaudeCodeIcon(animate: Boolean) = edit { it[Keys.ANIMATE_CLAUDE_CODE_ICON] = animate }
 
+    /** Apply each control's edit to the latest policy, even when two taps precede the next emission. */
+    suspend fun updateAlertPolicy(change: (AlertPolicy) -> AlertPolicy) = edit { prefs ->
+        prefs[Keys.ALERT_POLICY] = change(prefs.alertPolicy()).stored()
+    }
+
+    suspend fun setShowCreditPinsOnLockScreen(enabled: Boolean) = edit {
+        it[Keys.SHOW_CREDIT_PINS_ON_LOCK_SCREEN] = enabled
+    }
+
+    /** The key is already scoped: a raw usage ID or `credit:` followed by the credit ID. */
+    suspend fun forgetAccount(id: String) = edit { prefs ->
+        val pins = prefs.pinnedIds()
+        if (id in pins) prefs[Keys.PINNED_ACCOUNTS] = pins.filterNot { it == id }.joinToString(PINNED_SEPARATOR)
+        prefs[Keys.MUTED_ACCOUNTS]?.let { if (id in it) prefs[Keys.MUTED_ACCOUNTS] = it - id }
+        val policy = prefs.alertPolicy()
+        if (id in policy.accountOverrides) {
+            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = policy.accountOverrides - id).stored()
+        }
+    }
+
+    /** Restore preferences together, leaving device permissions, diagnostics and update state alone. */
+    suspend fun restore(settings: AppSettings) = edit { prefs ->
+        prefs[Keys.SYNC_INTERVAL] = settings.syncIntervalMinutes.coerceAtLeast(AppSettings.MIN_SYNC_INTERVAL_MINUTES)
+        prefs[Keys.NOTIFY_BELOW_20] = settings.notifyBelow20Percent
+        prefs[Keys.NOTIFY_BELOW_10] = settings.notifyBelow10Percent
+        prefs[Keys.NOTIFY_EXHAUSTED] = settings.notifyOnExhausted
+        prefs[Keys.NOTIFY_CREDIT] = settings.notifyOnResetCreditAvailable
+        prefs[Keys.NOTIFY_AUTH] = settings.notifyOnAuthExpired
+        prefs[Keys.NOTIFY_RESET_APPROACHING] = settings.notifyOnResetApproaching
+        prefs[Keys.RESET_LEAD_MINUTES] = settings.resetApproachingMinutes
+        prefs[Keys.NOTIFY_CREDIT_EXPIRING] = settings.notifyOnResetCreditExpiring
+        prefs[Keys.CREDIT_LEAD_MINUTES] = settings.resetCreditExpiryLeadMinutes
+        prefs[Keys.SHOW_TIER] = settings.showSubscriptionTier
+        prefs[Keys.PROVIDER_ICONS] = settings.providerIcons.map { (id, icon) -> "$id:$icon" }.toSet()
+        prefs[Keys.MUTED_ACCOUNTS] = settings.mutedAccountIds
+        prefs[Keys.PERCENT_DISPLAY] = settings.percentDisplay.name
+        prefs[Keys.STATUS_ICONS_ENABLED] = settings.statusIconsEnabled
+        prefs[Keys.PINNED_ACCOUNTS] = settings.pinnedAccountIds.distinct().joinToString(PINNED_SEPARATOR)
+        prefs[Keys.APP_THEME] = settings.appTheme.name
+        prefs[Keys.TEXT_FONT] = settings.textFont.name
+        prefs[Keys.FIGURE_FONT] = settings.figureFont.name
+        prefs[Keys.OVERVIEW_LAYOUT] = settings.overviewLayout.name
+        prefs[Keys.OVERVIEW_CREDIT_LAYOUT] = settings.overviewCreditLayout.name
+        prefs[Keys.OVERVIEW_SHOW_FIRST] = settings.overviewShowFirst.name
+        prefs[Keys.OVERVIEW_SHOW_CREDITS] = settings.overviewShowCredits
+        prefs[Keys.ANIMATE_CLAUDE_CODE_ICON] = settings.animateClaudeCodeIcon
+        prefs[Keys.SHOW_CREDIT_PINS_ON_LOCK_SCREEN] = settings.showCreditPinsOnLockScreen
+        prefs[Keys.ALERT_POLICY] = settings.alertPolicy.stored()
+    }
+
     /**
      * Counts the figures down (LEFT) or up (USED). Widgets observe this like every other setting;
      * the ViewModel additionally refreshes them so cold compositions repaint at once.
@@ -281,7 +335,7 @@ internal fun Preferences.toSettings() = AppSettings(
     providerIcons = this[Keys.PROVIDER_ICONS].orEmpty().filter { ":" in it }.associate { it.substringBefore(':') to it.substringAfter(':') },
     percentDisplay = PercentDisplay.fromNameOrNull(this[Keys.PERCENT_DISPLAY]) ?: PercentDisplay.LEFT,
     statusIconsEnabled = this[Keys.STATUS_ICONS_ENABLED] ?: false,
-    pinnedAccountIds = this[Keys.PINNED_ACCOUNTS].orEmpty().split(PINNED_SEPARATOR).filter { it.isNotBlank() },
+    pinnedAccountIds = pinnedIds(),
     appTheme = AppTheme.fromStored(this[Keys.APP_THEME]),
     textFont = this[Keys.TEXT_FONT].let { name -> TextFont.entries.firstOrNull { it.name == name } } ?: TextFont.ROBOTO,
     figureFont = this[Keys.FIGURE_FONT].let { name -> FigureFont.entries.firstOrNull { it.name == name } } ?: FigureFont.ROBOTO_MONO,
@@ -296,6 +350,8 @@ internal fun Preferences.toSettings() = AppSettings(
     } ?: OverviewShowFirst.USAGE_PROVIDERS,
     overviewShowCredits = this[Keys.OVERVIEW_SHOW_CREDITS] ?: true,
     animateClaudeCodeIcon = this[Keys.ANIMATE_CLAUDE_CODE_ICON] ?: true,
+    alertPolicy = alertPolicy(),
+    showCreditPinsOnLockScreen = this[Keys.SHOW_CREDIT_PINS_ON_LOCK_SCREEN] ?: false,
 )
 
 /**
@@ -303,6 +359,22 @@ internal fun Preferences.toSettings() = AppSettings(
  * Account ids are UUIDs and never contain a line break.
  */
 private const val PINNED_SEPARATOR = "\n"
+
+private fun Preferences.pinnedIds() =
+    this[Keys.PINNED_ACCOUNTS].orEmpty().split(PINNED_SEPARATOR).filter { it.isNotBlank() }
+
+private val policyJson = Json { ignoreUnknownKeys = true }
+
+private fun AlertPolicy.stored() = policyJson.encodeToString(AlertPolicy.serializer(), this)
+
+private fun Preferences.alertPolicy(): AlertPolicy {
+    val raw = this[Keys.ALERT_POLICY] ?: return AlertPolicy()
+    return try {
+        policyJson.decodeFromString(AlertPolicy.serializer(), raw)
+    } catch (_: IllegalArgumentException) {
+        AlertPolicy()
+    }
+}
 
 internal fun Preferences.toDiagnostics() = SyncDiagnostics(
     lastSyncAttemptAt = this[Keys.LAST_SYNC_ATTEMPT],
@@ -337,6 +409,8 @@ private object Keys {
     val OVERVIEW_SHOW_FIRST = stringPreferencesKey("overview_show_first")
     val OVERVIEW_SHOW_CREDITS = booleanPreferencesKey("overview_show_credits")
     val ANIMATE_CLAUDE_CODE_ICON = booleanPreferencesKey("animate_claude_code_icon")
+    val SHOW_CREDIT_PINS_ON_LOCK_SCREEN = booleanPreferencesKey("show_credit_pins_on_lock_screen")
+    val ALERT_POLICY = stringPreferencesKey("alert_policy")
     val MUTED_ACCOUNTS = stringSetPreferencesKey("muted_account_ids")
     val PERCENT_DISPLAY = stringPreferencesKey("percent_display")
     val STATUS_ICON_ELIGIBILITY = booleanPreferencesKey("status_icon_eligibility")

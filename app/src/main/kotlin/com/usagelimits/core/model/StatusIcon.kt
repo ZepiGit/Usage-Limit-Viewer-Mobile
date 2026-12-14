@@ -58,21 +58,61 @@ fun statusIcon(headline: WindowPresentation?, validity: ReadingValidity, needsRe
     return StatusIcon(content, outdated)
 }
 
+internal enum class CreditPinStatus { FAILED, UNKNOWN, STALE, UNLIMITED, EXHAUSTED, BALANCE }
+
+/** A provider may signal unavailability with a synthetic zero. Never present it as a balance. */
+internal class CreditPin(entry: CreditEntry, nowMs: Long, staleAfterMs: Long) {
+    val balance = CreditSeverity.worstFirst(entry).firstOrNull()?.takeUnless { it.label == "Unavailable" }
+    val severity = balance?.let { CreditSeverity.of(it, entry.account.lowThreshold(it.currency)) } ?: Severity.UNKNOWN
+    val resetAt = balance?.resetsAt?.takeIf { reset -> entry.snapshot?.let { it.fetchedAt < reset } == true }
+    val status: CreditPinStatus
+
+    init {
+        val snapshot = entry.snapshot
+        status = when {
+            snapshot?.status == CreditStatus.FAILED -> CreditPinStatus.FAILED
+            snapshot == null || balance == null -> CreditPinStatus.UNKNOWN
+            CreditSeverity.aged(severity, snapshot.fetchedAt, nowMs, staleAfterMs) == Severity.STALE -> CreditPinStatus.STALE
+            resetAt != null && resetAt <= nowMs -> CreditPinStatus.STALE
+            balance.unlimited -> CreditPinStatus.UNLIMITED
+            severity == Severity.EXHAUSTED -> CreditPinStatus.EXHAUSTED
+            else -> CreditPinStatus.BALANCE
+        }
+    }
+}
+
 /** How many accounts can be pinned at once. */
 const val MAX_PINNED_ACCOUNTS = 3
 
+private const val CREDIT_PIN_PREFIX = "credit:"
+
+/** Android status notifications share one selection; usage ids keep their original spelling. */
+fun creditPinId(id: String): String = CREDIT_PIN_PREFIX + id
+
+fun creditAccountId(pinId: String): String? =
+    if (pinId.startsWith(CREDIT_PIN_PREFIX)) pinId.substring(CREDIT_PIN_PREFIX.length).ifBlank { null } else null
+
 /**
- * The effectively pinned account ids, in the app's account order.
- *
- * Nothing while the feature is not [enabled]. Otherwise the [pinned] ids that name one of the
- * [usageAccountIds] (given in the app's account order), ordered by that list rather than by pin
- * order, at most [MAX_PINNED_ACCOUNTS]. A credit account never appears among usage accounts, so
- * its id cannot qualify; an id whose account is gone is simply not found. Settings refuses a
- * fourth pin; the cut here is a defence against a stored list that holds one anyway.
- * `PinnedAccountsVectorsTest` proves this against `shared/test-vectors/pinned-accounts.json`.
+ * Usage accounts first, then Android credit pins, each in account order rather than pin order.
+ * Only prefixed credit ids qualify; the shared usage-only vectors still exclude raw credit ids.
  */
-fun pinnedAccountIds(enabled: Boolean, pinned: List<String>, usageAccountIds: List<String>): List<String> {
-    if (!enabled) return emptyList()
-    val wanted = pinned.toHashSet()
-    return usageAccountIds.filter { it in wanted }.distinct().take(MAX_PINNED_ACCOUNTS)
+fun pinnedAccountIds(
+    enabled: Boolean,
+    pinned: List<String>,
+    usageAccountIds: List<String>,
+    creditAccountIds: List<String> = emptyList(),
+): List<String> {
+    if (!enabled || pinned.isEmpty()) return emptyList()
+    val wanted = pinned.toMutableSet()
+    return buildList {
+        for (id in usageAccountIds) {
+            if (wanted.remove(id)) add(id)
+            if (size == MAX_PINNED_ACCOUNTS) return@buildList
+        }
+        for (id in creditAccountIds) {
+            val key = creditPinId(id)
+            if (wanted.remove(key)) add(key)
+            if (size == MAX_PINNED_ACCOUNTS) return@buildList
+        }
+    }
 }

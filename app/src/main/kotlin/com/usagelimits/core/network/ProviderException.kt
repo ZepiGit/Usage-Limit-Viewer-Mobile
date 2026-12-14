@@ -2,6 +2,8 @@ package com.usagelimits.core.network
 
 internal const val RATE_LIMITED_REQUEST_MESSAGE = "Rate limited. Try again later."
 
+enum class LoginCancellationReason { DENIED, CODE_EXPIRED, BROWSER_TIMEOUT, MISSING_SCOPE, OTHER }
+
 /** Failures the sync layer and UI can react to differently. */
 sealed class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause) {
 
@@ -35,8 +37,25 @@ sealed class ProviderException(message: String, cause: Throwable? = null) : Exce
     class MalformedPayload(message: String, cause: Throwable? = null) :
         ProviderException(message, cause)
 
-    /** The user dismissed or denied the login. */
-    class LoginCancelled(message: String = "Login cancelled") : ProviderException(message)
+    class LoginCancelled(
+        message: String = "Login cancelled",
+        val reason: LoginCancellationReason = LoginCancellationReason.OTHER,
+    ) : ProviderException(message) {
+        companion object {
+            fun deviceExpired() = LoginCancelled(
+                "Device login expired before it was approved", LoginCancellationReason.CODE_EXPIRED,
+            )
+
+            fun refused(code: String) = LoginCancelled(
+                "Sign-in refused",
+                when (code) {
+                    "access_denied" -> LoginCancellationReason.DENIED
+                    "invalid_scope", "insufficient_scope" -> LoginCancellationReason.MISSING_SCOPE
+                    else -> LoginCancellationReason.OTHER
+                },
+            )
+        }
+    }
 
     /** Another app holds the fixed loopback [port] a browser sign-in returns to. */
     class LoopbackPortInUse(val port: Int, cause: Throwable? = null) :

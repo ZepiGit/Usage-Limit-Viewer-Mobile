@@ -5,7 +5,9 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ResetCredit
 import com.usagelimits.core.model.SnapshotStatus
+import com.usagelimits.core.model.UsageSample
 import com.usagelimits.core.model.UsageSnapshot
+import com.usagelimits.core.model.UsageTrends
 import com.usagelimits.core.model.UsageSegment
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.UsageScope
@@ -30,13 +32,17 @@ import java.util.UUID
 data class AccountUsage(
     val account: ProviderAccount,
     val snapshot: UsageSnapshot?,
+    val backgroundNotBefore: Long? = null,
 ) {
     /** A first failed attempt has a timestamp but has never produced a measurement. */
     val measurementAt: Long?
-        get() = snapshot?.takeIf {
-            it.status != SnapshotStatus.FAILED || account.lastSuccessfulSync != null ||
+        get() {
+            val reading = snapshot ?: return null
+            if (reading.status != SnapshotStatus.FAILED) return reading.fetchedAt
+            return account.lastSuccessfulSync ?: reading.takeIf {
                 it.windows.isNotEmpty() || it.resetCredits.isNotEmpty() || it.resetCreditCount != null
-        }?.fetchedAt
+            }?.fetchedAt
+        }
 }
 
 /** A failed cache read keeps the last readable accounts until an explicit retry succeeds. */
@@ -83,7 +89,7 @@ class UsageRepository(
     private val snapshotDao: UsageSnapshotDao,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val transactions: TransactionRunner = DirectTransactionRunner,
-    /** When a new account counts as added; Overview breaks ties by it (ADR 0004). */
+    /** Dates new accounts (ADR 0004) and bounds on-demand history reads. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -121,14 +127,17 @@ class UsageRepository(
 
     fun observeAccountUsage(): Flow<List<AccountUsage>> =
         combine(accountDao.observeAll(), snapshotDao.observeAll()) { accounts, snapshots ->
-            val byAccount = snapshots.associateBy { it.accountId }
-            accounts.mapNotNull { entity ->
-                AccountUsage(
-                    account = entity.toDomain() ?: return@mapNotNull null,
-                    snapshot = byAccount[entity.localId]?.toDomain(ProviderId.fromId(entity.provider)),
-                )
-            }
+            accountUsage(accounts, snapshots)
         }
+
+    private fun accountUsage(accounts: List<AccountEntity>, snapshots: List<UsageSnapshotEntity>): List<AccountUsage> {
+        val byAccount = snapshots.associateBy { it.accountId }
+        return accounts.mapNotNull { entity ->
+            val account = entity.toDomain() ?: return@mapNotNull null
+            val reading = byAccount[entity.localId]
+            AccountUsage(account, reading?.toDomain(account.provider), reading?.backgroundNotBefore)
+        }
+    }
 
     private val readRetries = MutableStateFlow(0L)
 
@@ -163,10 +172,18 @@ class UsageRepository(
 
     /** Snapshot of the whole cache, for widget rendering off the main thread. */
     suspend fun accountUsageOnce(): List<AccountUsage> {
-        val snapshots = snapshotDao.getAll().associateBy { it.accountId }
-        return accountDao.getAll().mapNotNull { entity ->
-            AccountUsage(entity.toDomain() ?: return@mapNotNull null, snapshots[entity.localId]?.toDomain(ProviderId.fromId(entity.provider)))
-        }
+        val snapshots = snapshotDao.getAll()
+        return accountUsage(accountDao.getAll(), snapshots)
+    }
+
+    /** Read only the requested account, including when it has not synced for several days. */
+    suspend fun history(accountId: String): List<UsageSample> {
+        val now = nowMs()
+        return snapshotDao.history(accountId, now - UsageTrends.RETENTION_MS, now)
+    }
+
+    private suspend fun pruneHistory(accountId: String, now: Long) {
+        snapshotDao.pruneSamples(accountId, now - UsageTrends.RETENTION_MS, now, UsageTrends.MAX_SAMPLES)
     }
 
     /**
@@ -285,7 +302,15 @@ class UsageRepository(
             )
             if (snapshot.status != SnapshotStatus.FAILED) {
                 accountDao.markSynced(snapshot.accountId, snapshot.fetchedAt)
+                val samples = UsageTrends.samples(snapshot)
+                if (samples.isNotEmpty()) {
+                    snapshotDao.upsertSamples(samples.map {
+                        UsageSampleEntity(snapshot.accountId, it.fetchedAt, it.windowId, it.resetAt, it.usedPercent)
+                    })
+                }
             }
+            val attempt = if (snapshot.status == SnapshotStatus.FAILED) snapshot.lastAttemptAt else snapshot.fetchedAt
+            pruneHistory(snapshot.accountId, attempt)
         }
     }
 
@@ -345,6 +370,7 @@ class UsageRepository(
                         }.name,
                     ),
                 )
+                pruneHistory(accountId, nowMs)
             }
         }
 

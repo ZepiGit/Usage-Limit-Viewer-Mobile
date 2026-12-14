@@ -170,14 +170,14 @@ class KimiProvider(
                     delay(pollWaitMs(intervalMs, challenge.expiresAt - nowMs()))
                 }
 
-                ERROR_EXPIRED_TOKEN, ERROR_ACCESS_DENIED ->
-                    throw ProviderException.LoginCancelled("Device login was not completed ($error)")
+                ERROR_EXPIRED_TOKEN -> throw ProviderException.LoginCancelled.deviceExpired()
+                ERROR_ACCESS_DENIED, "invalid_scope", "insufficient_scope" -> throw ProviderException.LoginCancelled.refused(error)
 
                 else -> throw ProviderException.Unexpected("device authorization was refused")
             }
         }
 
-        throw ProviderException.LoginCancelled("Device login expired before it was approved")
+        throw ProviderException.LoginCancelled.deviceExpired()
     }
 
     /** The other way in: a key from the user's console, proved against the usage endpoint. */

@@ -16,9 +16,20 @@ The key does not require a biometric prompt or recent unlock, so scheduled refre
 
 On iOS, credentials live in Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. They become available after the first unlock following a restart and remain usable for background refresh. The device-only setting prevents credential migration to another device. The widget extension has no credential access.
 
-Android Room tables and iOS account files contain metadata, credential references and cached readings. Widgets read presentation data from the local cache or App Group snapshot. Notifications use labels and quota values. These surfaces carry no tokens or keys, but account metadata and usage are still private information.
+Android Room tables and iOS account files contain metadata, credential references and cached readings. Widgets read presentation data from the local cache or App Group snapshot. Notifications can show account names, usage and balances. Android requests that credit pins stay off the lock screen unless you opt in. Selecting a credit account for the iOS Credits Lock Screen widget can expose its name and balance to anyone who can see the screen. These surfaces carry no tokens or keys, but account metadata and usage are still private information.
 
 Android disables cloud backup and device transfer for app data using `allowBackup=false` and exclusion rules. iOS device-only Keychain items do not migrate through backup or transfer. Reconnect accounts on a replacement device. Uninstalling Android removes accounts, encrypted credentials and widget configuration; see [upgrade instructions](release.md#preserving-data-on-upgrade).
+
+## Encrypted backups
+
+In Settings, open **Backup and restore** on Android or **Encrypted backup** on iOS. These manual files work only on the platform that created them. They contain account identifiers and labels, regions and team IDs where applicable, thresholds, settings, alert rules, pins and widget layouts. They exclude credentials, cached readings and history.
+
+Use a unique passphrase (12–256 UTF-8 bytes, not just whitespace). The app encrypts the file with AES-GCM using a key derived with PBKDF2-HMAC-SHA256. There is no password recovery. A backup can hold up to 256 usage accounts, 256 credit accounts and 128 layouts, with a 1 MiB limit before encryption.
+
+Restore only a trusted file. Review the counts before confirming. Restore keeps existing accounts and sign-ins but replaces settings, alert rules, pins, matching credit labels and thresholds, and matching layouts. For added accounts, sign in again or enter the original key with the same region and team.
+
+- **Android:** Existing accounts keep their order. Place the same widget types before restoring. Layouts apply in placement order within each type. Android controls size and position. Restore turns off lock-screen display of pinned balances.
+- **iOS:** Accounts in the backup appear first, in backup order. Add widgets yourself. Restore can change which credit account appears on an existing Lock Screen widget.
 
 ## Authentication and transport
 

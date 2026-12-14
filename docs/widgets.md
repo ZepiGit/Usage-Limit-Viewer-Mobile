@@ -1,6 +1,6 @@
 # Widgets
 
-Widgets in [Usage Limits Mobile](../README.md) 0.5.4 show the app's cached readings. They never hold credentials or contact providers. Add accounts in the app first, then pick what to display. Phones, tablets and widget families: [Devices](DEVICES.md).
+Widgets in [Usage Limits Mobile](../README.md) show the app's cached readings. They never hold credentials or contact providers. Add accounts in the app first, then pick what to display. Phones, tablets and widget families: [Devices](DEVICES.md).
 
 ## Catalog
 
@@ -44,7 +44,7 @@ One leading account with its limits and next reset (Android). It is one row tall
 
 ### Credits
 
-Prepaid balances, worst status first: up to one, three or six accounts depending on size. Credits always uses the dark widget panel, so the light and dark boards match. The smallest Android tile has a 110 × 110 dp minimum.
+Home Screen prepaid balances, worst status first: up to one, three or six accounts depending on size. Credits always uses the dark widget panel, so the light and dark boards match. The smallest Android tile has a 110 × 110 dp minimum.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/widgets/credits-dark.png">
@@ -58,7 +58,7 @@ Prepaid balances, worst status first: up to one, three or six accounts depending
 | Usage Bars, Account Rings, Mini Rings | 17+ | Configurable: choose an account, a service or your own selection |
 | Usage Limits, Usage Limits (Clear) | 16+ | Small, medium, large and rectangular Lock Screen |
 | Usage Ring | 16+ | Small and circular Lock Screen |
-| Credits | 16+ | Small, medium and large |
+| Credits | 16+ | Small, medium and large on the Home Screen; one selected account in rectangular, circular and inline Lock Screen forms |
 | Pinned accounts | 16+ | Rectangular, circular and inline Lock Screen |
 
 <picture>
@@ -67,11 +67,13 @@ Prepaid balances, worst status first: up to one, three or six accounts depending
 
 ## Setup
 
-**Android.** Open the launcher's widget picker, choose Usage Limits, place a widget and resize it. At placement choose Closest resets (the default), Most critical, All accounts, One account, One provider or a Custom list. Each usage widget has its own background colour, opacity and text tone, and follows the app's icon choices. Credits has no account selection.
+**Android.** Open the launcher's widget picker, choose Usage Limits, place a widget and resize it. At placement choose Closest resets (the default), Most critical, All accounts, One account, One provider or a Custom list. Each usage widget has its own background colour, opacity and text tone, and follows the app's icon choices. The Credits Home Screen widget has no account selection. [Status bar icons](status-icons.md) have a separate limit of three pins shared by usage and credit accounts.
 
 **iOS.** Add Usage Limits from the Home Screen gallery. Configurable widgets need iOS 17; edit a custom layout's accounts and order in app Settings.
 
-Widgets keep their own look when the app's theme or fonts change. Account links open that account’s details. The iOS Home Screen Usage Ring opens Overview. Pin up to three usage accounts to the status bar or Lock Screen: see [Notifications](notifications.md).
+**iOS Lock Screen.** Choose **Settings → Lock Screen credits → Credit account** in the app, then add **Credits** to the Lock Screen. Anyone who can see it may see the name and balance. Choose **Off** to clear the selection. If the account is unavailable, choose another; the widget does not substitute a different balance. This choice changes neither the Home Screen ranking nor the three usage pins in [Pinned accounts](status-icons.md#setup-on-ios).
+
+Widgets keep their own look when the app's theme or fonts change. Account links open that account’s details. The iOS Home Screen Usage Ring opens Overview.
 
 ## Percentages: left or used
 
@@ -79,4 +81,4 @@ Widgets keep their own look when the app's theme or fonts change. Account links 
 
 ## Refresh
 
-Widgets update when the app refreshes, when you sign in, remove or reset an account, and on the system's own schedule. Background sync runs every 5, 15, 30, 60 or 180 minutes (30 by default); the system decides the exact delivery. An elapsed reset reads "Reset due" until the next fetch. The full behaviour reference is in the [architecture notes](architecture.md#widget-behaviour-reference).
+Widgets update when the app refreshes, when you sign in, remove or reset an account, and on the system's own schedule. Choose a background sync interval of 5, 15, 30, 60 or 180 minutes (30 by default); the system decides when to run it. Check **Settings → Diagnostics → Refresh by account** on Android or **Settings → Refresh by account** on iOS for the last successful reading, failed or partial attempts, the next estimated refresh and any rate-limit pause. An elapsed reset reads "Reset due" until the next fetch. The full behaviour reference is in the [architecture notes](architecture.md#widget-behaviour-reference).

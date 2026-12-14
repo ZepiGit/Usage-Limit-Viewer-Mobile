@@ -20,6 +20,8 @@ import com.usagelimits.R
 import com.usagelimits.UsageLimitsActivity
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.ConnectionStatus
+import com.usagelimits.core.model.CreditEntry
+import com.usagelimits.core.model.creditAccountId
 import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.SnapshotStatus
@@ -31,6 +33,8 @@ import com.usagelimits.core.model.readingValidity
 import com.usagelimits.core.model.statusIcon
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.SettingsStore
+import com.usagelimits.feature.credits.creditIcon
+import com.usagelimits.navigation.ExternalRequest
 import com.usagelimits.ui.IconStyle
 import com.usagelimits.ui.ProviderIconCatalog
 import com.usagelimits.ui.ProviderIconChoice
@@ -106,6 +110,7 @@ class StatusIconPublisher(
     private val nextTick: suspend () -> Unit = { withContext(Dispatchers.Default) { delay(1) } },
     /** A clock that never jumps, to bound how long the order may be waited for. */
     private val monotonic: () -> Long = SystemClock::elapsedRealtime,
+    private val readCredits: suspend () -> List<CreditEntry> = { emptyList() },
 ) {
     private val manager get() = context.getSystemService(NotificationManager::class.java)
 
@@ -134,8 +139,10 @@ class StatusIconPublisher(
             return@withLock
         }
         val settings = readSettings()
-        val accounts = readAccounts()
-        val pinned = pinnedAccountIds(settings.statusIconsEnabled, settings.pinnedAccountIds, accounts.map { it.account.localId })
+        val selection = settings.pinnedAccountIds
+        val accounts = if (settings.statusIconsEnabled && selection.any { creditAccountId(it) == null }) readAccounts() else emptyList()
+        val credits = if (settings.statusIconsEnabled && selection.any { creditAccountId(it) != null }) readCredits() else emptyList()
+        val pinned = pinnedAccountIds(settings.statusIconsEnabled, selection, accounts.map { it.account.localId }, credits.map { it.id })
         val previouslyShown = shown.read().toSet()
 
         val wanted = pinned.map(::tagFor).toSet()
@@ -159,10 +166,16 @@ class StatusIconPublisher(
             val reading = if (ordered) readingBeforeBuild(previous) else null
             if (reading == null) ordered = false
             val postedAt = reading ?: now()
-            val usage = byId.getValue(id)
-            val showAccountName = pinned.any { it != id && byId.getValue(it).account.provider == usage.account.provider }
-            post(usage, settings, texts, nowMs, postedAt, showAccountName,
-                updateOnly = !restoreDismissed && id in previouslyShown)
+            val creditId = creditAccountId(id)
+            val row = if (creditId != null) {
+                val entry = credits.first { it.id == creditId }
+                creditRow(entry, settings, texts, nowMs)
+            } else {
+                val usage = byId.getValue(id)
+                val showAccountName = pinned.any { it != id && byId[it]?.account?.provider == usage.account.provider }
+                usageRow(usage, settings, texts, nowMs, showAccountName)
+            }
+            post(id, row, postedAt, updateOnly = !restoreDismissed && id in previouslyShown)
             previous = postedAt
         }
     }
@@ -202,7 +215,31 @@ class StatusIconPublisher(
         }
     }
 
-    private fun post(usage: AccountUsage, settings: AppSettings, texts: StatusIconTexts, nowMs: Long, postedAt: Long, showAccountName: Boolean, updateOnly: Boolean) {
+    private class Row(
+        val title: String,
+        val details: String?,
+        val subText: String,
+        val bitmap: Bitmap,
+        val artwork: Icon,
+        val visibility: Int,
+    )
+
+    private fun creditRow(entry: CreditEntry, settings: AppSettings, texts: ResourceStatusIconTexts, nowMs: Long): Row {
+        val reading = texts.creditReading(entry, nowMs, Severity.staleAfterMs(settings.syncIntervalMinutes))
+        val provider = entry.account.provider
+        val label = entry.account.label
+        val mark = creditIcon(provider)
+        return Row(
+            title = reading.title,
+            details = reading.details,
+            subText = if (label == provider.displayName) label else "${provider.displayName} · $label",
+            bitmap = StatusIconRenderer.renderCredit(checkNotNull(context.getDrawable(mark)), reading.icon, context.resources.displayMetrics.density),
+            artwork = backedArtwork(mark, wordmark = false),
+            visibility = if (settings.showCreditPinsOnLockScreen) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_SECRET,
+        )
+    }
+
+    private fun usageRow(usage: AccountUsage, settings: AppSettings, texts: StatusIconTexts, nowMs: Long, showAccountName: Boolean): Row {
         val snapshot = usage.snapshot
         val headline = snapshot?.headlineAt(nowMs)
         val needsReauthentication = snapshot?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
@@ -228,23 +265,27 @@ class StatusIconPublisher(
         val subText = texts.subText(usage.account.provider, if (showAccountName) usage.account.label else null)
         val bitmap = StatusIconRenderer.render(usage.account.provider, icon, context.resources.displayMetrics.density)
         val choice = ProviderIconCatalog.selected(usage.account.provider, settings.providerIcons[usage.account.provider.id])
-        val artwork = largeIcon(choice)
-        val tag = tagFor(usage.account.localId)
+        return Row(title, details, subText, bitmap, largeIcon(choice), NotificationCompat.VISIBILITY_PRIVATE)
+    }
+
+    private fun post(accountId: String, row: Row, postedAt: Long, updateOnly: Boolean) {
+        val tag = tagFor(accountId)
         val open = PendingIntent.getActivity(
             context,
-            usage.account.localId.hashCode(),
+            accountId.hashCode(),
             Intent(context, UsageLimitsActivity::class.java)
-                .putExtra("accountId", usage.account.localId)
+                .putExtra(ExternalRequest.EXTRA_ACCOUNT_ID, accountId)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         for ((id, summary) in listOf(SUMMARY_ID to true, CHILD_ID to false)) {
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(IconCompat.createWithBitmap(bitmap))
-                .setContentTitle(title)
-                .setContentText(details)
-                .setSubText(subText)
-                .setLargeIcon(artwork)
+                .setSmallIcon(IconCompat.createWithBitmap(row.bitmap))
+                .setContentTitle(row.title)
+                .setContentText(row.details)
+                .setSubText(row.subText)
+                .setLargeIcon(row.artwork)
+                .setVisibility(row.visibility)
                 .setContentIntent(open)
                 .setGroup(tag)
                 .setGroupSummary(summary)
@@ -278,8 +319,12 @@ class StatusIconPublisher(
             return Icon.createWithResource(context, choice.backedShadeArtwork ?: choice.drawable)
         }
 
+        return backedArtwork(choice.drawable, choice.style == IconStyle.WORDMARK)
+    }
+
+    private fun backedArtwork(drawable: Int, wordmark: Boolean): Icon {
         val ground = checkNotNull(context.getDrawable(R.drawable.status_icon_artwork_ground))
-        val mark = checkNotNull(context.getDrawable(choice.drawable))
+        val mark = checkNotNull(context.getDrawable(drawable))
         // Android's standard right-icon slot is 48dp; a larger bitmap gets rescaled at build time.
         val size = (ARTWORK_DP * context.resources.displayMetrics.density).roundToInt()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -287,7 +332,7 @@ class StatusIconPublisher(
         ground.setBounds(0, 0, size, size)
         ground.draw(canvas)
         // Wordmark PNGs carry roughly half their width as transparent side padding.
-        val markSpan = if (choice.style == IconStyle.WORDMARK) size * 1.5f else size * 0.75f
+        val markSpan = if (wordmark) size * 1.5f else size * 0.75f
         val scale = markSpan / maxOf(mark.intrinsicWidth, mark.intrinsicHeight)
         canvas.translate((size - mark.intrinsicWidth * scale) / 2, (size - mark.intrinsicHeight * scale) / 2)
         canvas.scale(scale, scale)

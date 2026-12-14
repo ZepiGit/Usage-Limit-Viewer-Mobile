@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_session">Deine Sitzung bei %1$s ist abgelaufen. Melde dich erneut mit demselben Konto an.</string>
+    <string name="auth_regional_session">Verbinde %1$s in der Region, in der du dich registriert hast. Melde dich erneut an oder verwende einen aktuellen Kimi-Code-Schlüssel.</string>
+    <string name="auth_key">%1$s hat den API-Schlüssel abgelehnt. Kopiere einen aktuellen Schlüssel aus der Anbieterkonsole und füge ihn vollständig ein.</string>
+    <string name="auth_regional_key">%1$s hat den Schlüssel abgelehnt. Wähle die Region, in der du ihn erstellt hast (China oder International), und füge einen aktuellen Schlüssel aus dieser Konsole ein.</string>
+    <string name="auth_denied">%1$s hat den Zugriff verweigert. Prüfe, ob dein Tarif und deine Kontoberechtigungen die Nutzungsabfrage erlauben.</string>
+    <string name="auth_regional_denied">%1$s hat den Zugriff verweigert. Prüfe die Kontoregion (China oder International) und die Berechtigungen deines Tarifs.</string>
+    <string name="auth_paid_plan">CCode hat den Zugriff verweigert. Verwende außerhalb der CCode-App einen Schlüssel eines Starter- oder Pro-Kontos.</string>
+    <string name="auth_approval_denied">Die Anmeldung bei %1$s wurde abgelehnt. Versuche es erneut und bestätige die Anfrage im Browser, um das Konto zu verbinden.</string>
+    <string name="auth_scope">%1$s benötigt weitere Berechtigungen. Prüfe bei der Anmeldung die angeforderten Zugriffe oder bitte deine Administration um Freigabe.</string>
+    <string name="auth_device_expired">Der Code für %1$s ist abgelaufen. Fordere mit einem neuen Versuch einen neuen Code an und bestätige ihn rechtzeitig im Browser.</string>
+    <string name="auth_browser_timeout">Die Zeit für die Anmeldung bei %1$s ist abgelaufen. Versuche es erneut und schließe die Anmeldung auf diesem Gerät ab.</string>
+    <string name="auth_credit_key">%1$s hat den Schlüssel abgelehnt. Füge einen aktuellen Schlüssel aus der Anbieterkonsole ein. %2$s</string>
+    <string name="auth_credit_denied">%1$s hat den Zugriff auf das Guthaben verweigert. Prüfe deine Kontoberechtigungen und den Schlüsseltyp. %2$s</string>
+    <string name="auth_account_scope">Der DeepInfra-Schlüssel benötigt account:read. Erteile diese Berechtigung oder erstelle einen Schlüssel damit und füge das Guthaben erneut hinzu.</string>
+    <string name="auth_billing_scope">fal.ai hat den Zugriff verweigert. Verwende einen Schlüssel mit billing:usage:read (Voreinstellung BILLING), keinen Inferenzschlüssel.</string>
+    <string name="auth_missing_key">Auf diesem Gerät ist kein Schlüssel für %1$s gespeichert. Füge das Guthaben erneut mit dem ursprünglichen Schlüssel hinzu.</string>
+    <string name="auth_project">Kein Antigravity-Projekt gefunden. Melde dich einmal in der Desktop-App an und füge das Konto dann hier hinzu.</string>
+    <string name="auth_unknown">%1$s war nicht erreichbar oder die Antwort war unlesbar. Prüfe deine Verbindung und versuche es erneut.</string>
+    <string name="auth_network_unavailable">Netzwerk nicht verfügbar</string>
+</resources>

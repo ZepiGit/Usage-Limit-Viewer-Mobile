@@ -28,8 +28,10 @@ class StatusIconChanges(
     private val readPinned: suspend () -> List<String>,
     private val writePinned: suspend (List<String>) -> Unit,
     private val writeEnabled: suspend (Boolean) -> Unit,
-    /** The ids of the usage accounts that exist now, in the app's order. */
-    private val usageAccountIds: suspend () -> List<String>,
+    /** Live usage ids and prefixed credit ids; both count against one limit. */
+    private val availablePinIds: suspend () -> Set<String>,
+    private val writeLockScreenVisibility: suspend (Boolean) -> Unit,
+    private val forgetAccount: suspend (String) -> Unit,
     /** The publication that follows each stored change: a presentation change. */
     private val publish: suspend () -> Unit,
 ) {
@@ -37,13 +39,15 @@ class StatusIconChanges(
 
     suspend fun setEnabled(enabled: Boolean) = inTurn { writeEnabled(enabled) }
 
+    suspend fun setShowCreditPinsOnLockScreen(show: Boolean) = inTurn { writeLockScreenVisibility(show) }
+
     /**
      * Pins or unpins [accountId]. Returns false when a pin is refused, because the account is
      * gone or three are pinned already; nothing is stored or published then.
      */
     suspend fun setPinned(accountId: String, pinned: Boolean): Boolean = sequence.withLock {
-        val present = usageAccountIds().toSet()
-        val stored = readPinned().filter { it in present }
+        val present = availablePinIds()
+        val stored = readPinned().filter { it in present }.distinct()
         val next = when {
             !pinned -> stored - accountId
             accountId in stored -> stored
@@ -56,9 +60,7 @@ class StatusIconChanges(
     }
 
     /** Releases the pin of an account that was removed, so it no longer counts. */
-    suspend fun release(accountId: String) {
-        setPinned(accountId, pinned = false)
-    }
+    suspend fun release(accountId: String) = inTurn { forgetAccount(accountId) }
 
     private suspend fun inTurn(store: suspend () -> Unit) = sequence.withLock {
         store()
