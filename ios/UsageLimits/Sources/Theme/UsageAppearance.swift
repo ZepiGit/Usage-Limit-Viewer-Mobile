@@ -68,15 +68,14 @@ struct UsagePalette {
 }
 
 private struct AppAppearanceModifier: ViewModifier {
-    @ScaledMetric(relativeTo: .subheadline) private var bodySize: CGFloat = 14
     let settings: AppSettings
 
     func body(content: Content) -> some View {
         let appearance = UsageAppearance(settings: settings)
         content
+            .usageFont(.body)
             .environment(\.usageAppearance, appearance)
             .preferredColorScheme(appearance.theme.isLight ? .light : .dark)
-            .font(UsageTypography.font(.body, size: bodySize, appearance: appearance))
             .tint(appearance.colors.ink)
     }
 }

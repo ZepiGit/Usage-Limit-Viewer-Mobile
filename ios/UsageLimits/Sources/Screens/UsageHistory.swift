@@ -4,6 +4,7 @@ import UsageLimitsKit
 
 struct UsageHistory: View {
     @Environment(\.usageAppearance) private var appearance
+    @Environment(\.locale) private var locale
     @EnvironmentObject private var store: UsageStore
     private var colors: UsagePalette { appearance.colors }
 
@@ -40,6 +41,7 @@ struct UsageHistory: View {
                     .foregroundStyle(colors.muted)
                 charts(history)
             } else {
+                Text("Loading usage").usageFont(.small).foregroundStyle(colors.muted)
                 SkeletonBar(height: 16)
             }
         }
@@ -60,7 +62,8 @@ struct UsageHistory: View {
     private func charts(_ history: [String: [UsageSample]]) -> some View {
         let now = store.now
         let calendar = store.presentationCalendar
-        let date = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
+        let date = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .day().month(.abbreviated)
         let severity = snapshot.severity(at: now, staleAfter: store.settings.staleAfter)
         let stale = store.registerUnreadable || ReadingValidity.aged(severity) != .current
         return UsageCard {
@@ -69,7 +72,7 @@ struct UsageHistory: View {
                 let samples = history[window.id] ?? []
                 let days = UsageTrends.daily(samples: samples, windowID: window.id, now: now, calendar: calendar)
                 let title = windowTitle(window)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: title)
                         .usageFont(.bodyStrong)
                         .foregroundStyle(colors.ink)
@@ -118,32 +121,41 @@ struct UsageHistory: View {
 
 private struct HistoryDay: View {
     @Environment(\.usageAppearance) private var appearance
+    @Environment(\.locale) private var locale
     private var colors: UsagePalette { appearance.colors }
 
     let window: String
     let label: String
     let points: Double?
     let peak: Double
+    @ScaledMetric(relativeTo: .caption) private var barHeight: CGFloat = 8
 
     private var figure: String {
         guard let points else { return String(localized: "No data") }
         if points > 0 && points < 0.1 { return String(localized: "<0.1") }
-        return points.formatted(.number.precision(.fractionLength(0...1)))
+        return points.formatted(.number.locale(locale).precision(.fractionLength(0...1)))
     }
 
     var body: some View {
         let value = figure
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(verbatim: label).usageFont(.small).foregroundStyle(colors.muted)
-                Spacer(minLength: 0)
-                Text(verbatim: value).usageFont(.small).foregroundStyle(colors.ink)
+        let date = Text(verbatim: label).usageFont(.small).foregroundStyle(colors.muted)
+        let amount = Text(verbatim: value)
+            .usageFont(points == nil ? .small : .compactFigure)
+            .foregroundStyle(points == nil ? colors.muted : colors.ink)
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    date
+                    Spacer(minLength: 0)
+                    amount
+                }
+                VStack(alignment: .leading, spacing: 4) { date; amount }
             }
             if let points {
                 // A day can span several reset periods. Compare it to the peak, not to one quota.
-                UsageBar(remainingPercent: peak > 0 ? points / peak * 100 : 0, severity: .healthy)
+                UsageBar(remainingPercent: peak > 0 ? points / peak * 100 : 0, severity: .healthy, height: barHeight)
             } else {
-                Color.clear.frame(height: 6)
+                Color.clear.frame(height: barHeight)
             }
         }
         .accessibilityElement(children: .ignore)

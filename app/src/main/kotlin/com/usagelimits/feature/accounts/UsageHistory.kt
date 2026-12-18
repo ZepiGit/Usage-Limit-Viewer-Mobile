@@ -127,7 +127,8 @@ private fun WindowHistory(
             val pattern = rememberCountdownTexts().resetDatePattern()
             val date = remember(locale, pattern) { DateTimeFormatter.ofPattern(pattern, locale) }
             val number = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
-            days.forEach { day ->
+            days.forEachIndexed { index, day ->
+                if (index > 0) RuleDivider(Modifier.padding(vertical = 4.dp))
                 val label = if (day.day == today) stringResource(R.string.resets_today) else date.format(day.day)
                 key(day.day) { HistoryDay(title, label, day, peak, number) }
             }
@@ -152,7 +153,12 @@ private fun HistoryDay(title: String, label: String, day: DailyUsage, peak: Doub
         }
         if (points != null) {
             // A day can cover several reset periods. Scale to the busiest day, not to one quota.
-            UsageBar(if (peak > 0) points / peak * 100 else 0.0, Severity.HEALTHY, Modifier.fillMaxWidth())
+            UsageBar(
+                if (peak > 0) points / peak * 100 else 0.0,
+                Severity.HEALTHY,
+                Modifier.fillMaxWidth(),
+                height = 8.dp,
+            )
         } else {
             Spacer(Modifier.height(6.dp))
         }

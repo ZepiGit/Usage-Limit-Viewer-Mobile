@@ -36,6 +36,7 @@ import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.feature.settings.CreditSyncStatus
 import com.usagelimits.feature.settings.creditStatusMessage
+import com.usagelimits.ui.components.LargeTextFontScale
 import com.usagelimits.ui.AppIcons
 import com.usagelimits.ui.components.ErrorBlock
 import com.usagelimits.ui.components.StatusMark
@@ -101,7 +102,7 @@ fun CreditCard(
     val error = creditStatusMessage(entry, nowMs)
     val freshness = if (compact) null else account.provider.displayName + " · " +
         Countdown.freshnessLabel(entry.lastSuccessfulSync, nowMs, rememberCountdownTexts())
-    val largeText = LocalDensity.current.fontScale >= 1.4f
+    val largeText = LocalDensity.current.fontScale >= LargeTextFontScale
     val severity = CreditSeverity.of(entry, nowMs, staleAfterMs)
     val balances = CreditSeverity.worstFirst(entry)
 
@@ -179,23 +180,22 @@ private fun BalanceRow(balance: CreditBalance, accountSeverity: Severity, compac
     // A stale or failed account keeps the grey of its age in the bar.
     val barSeverity = if (accountSeverity == Severity.STALE || accountSeverity == Severity.ERROR) Severity.STALE else Severity.HEALTHY
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Keep the primary money figure on its own line. A currency suffix (especially in German)
+        // must never be squeezed out by the cap or descriptive label beside it.
+        Text(
+            text = CreditFormat.line(balance, locale, spentThisMonth = { resources.getString(R.string.credit_spent_this_month, it) }),
+            style = (if (compact) UsageType.Stamp else UsageType.Money).copy(fontFeatureSettings = "tnum"),
+            color = UsageColors.Ink,
+        )
+        balance.total?.takeIf { !balance.unlimited && balance.remainingPercent != null }?.let { total ->
             Text(
-                text = CreditFormat.line(balance, locale, spentThisMonth = { resources.getString(R.string.credit_spent_this_month, it) }),
-                style = if (compact) UsageType.Stamp else UsageType.Money,
-                color = UsageColors.Ink,
+                text = stringResource(R.string.credit_of_total, CreditFormat.string(total, balance.currency, locale)),
+                style = UsageType.Figure,
+                color = UsageColors.Muted,
             )
-            balance.total?.takeIf { !balance.unlimited && balance.remainingPercent != null }?.let { total ->
-                Text(
-                    text = stringResource(R.string.credit_of_total, CreditFormat.string(total, balance.currency, locale)),
-                    modifier = Modifier.weight(1f).padding(bottom = 2.dp),
-                    style = UsageType.Regular,
-                    color = UsageColors.Muted,
-                )
-            } ?: Spacer(Modifier.weight(1f))
-            if (!balance.unlimited) balanceLabel?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
-            }
+        }
+        if (!balance.unlimited) balanceLabel?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
         }
         balance.remainingPercent?.let { percent ->
             // Money, not a quota window: the percent display mode does not apply.

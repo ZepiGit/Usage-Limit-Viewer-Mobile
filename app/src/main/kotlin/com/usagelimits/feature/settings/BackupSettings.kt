@@ -8,7 +8,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -116,18 +115,22 @@ internal fun BackupSettings(state: UsageUiState) {
             Text(stringResource(R.string.backup_description), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
             Text(stringResource(R.string.backup_widgets), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             OutlineButton(stringResource(R.string.backup_export), { model.step = BackupStep.Password(null) },
-                Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled)
+                Modifier.fillMaxWidth(), enabled = enabled)
             OutlineButton(stringResource(R.string.backup_import), { pick { open.launch(arrayOf("*/*")) } },
-                Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled)
+                Modifier.fillMaxWidth(), enabled = enabled)
             when (step) {
-                BackupStep.Working -> Text(stringResource(R.string.backup_working), status, color = UsageColors.Ink)
-                is BackupStep.Message -> Text(stringResource(step.text), status,
+                BackupStep.Working -> Text(stringResource(R.string.backup_working), status,
+                    style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
+                is BackupStep.Message -> Text(stringResource(step.text), status, style = MaterialTheme.typography.bodyMedium,
                     color = if (step.error) UsageColors.NegativeText else UsageColors.Ink)
-                is BackupStep.Restored -> Column(status) {
-                    Text(stringResource(R.string.backup_restored), color = UsageColors.Ink)
-                    if (step.result.newAccounts > 0) Text(stringResource(R.string.backup_reconnect, step.result.newAccounts), color = UsageColors.Ink)
-                    if (step.result.skippedWidgets > 0) Text(stringResource(R.string.backup_skipped, step.result.skippedWidgets), color = UsageColors.Ink)
-                    if (step.result.scheduleFailed) Text(stringResource(R.string.backup_schedule_failed), color = UsageColors.NegativeText)
+                is BackupStep.Restored -> Column(status, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.backup_restored), style = MaterialTheme.typography.titleSmall, color = UsageColors.Ink)
+                    if (step.result.newAccounts > 0) Text(stringResource(R.string.backup_reconnect, step.result.newAccounts),
+                        style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
+                    if (step.result.skippedWidgets > 0) Text(stringResource(R.string.backup_skipped, step.result.skippedWidgets),
+                        style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
+                    if (step.result.scheduleFailed) Text(stringResource(R.string.backup_schedule_failed),
+                        style = MaterialTheme.typography.bodyMedium, color = UsageColors.NegativeText)
                 }
                 else -> Unit
             }
@@ -151,6 +154,7 @@ internal fun BackupSettings(state: UsageUiState) {
         }
         is BackupStep.Confirm -> AlertDialog(
             onDismissRequest = dismiss,
+            containerColor = UsageColors.Raised,
             title = { Text(stringResource(R.string.backup_confirm_title)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -179,6 +183,7 @@ private fun PasswordDialog(export: Boolean, onDismiss: () -> Unit, onSubmit: (St
     val keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = UsageColors.Raised,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(stringResource(if (export) R.string.backup_export else R.string.backup_unlock)) },
         text = {

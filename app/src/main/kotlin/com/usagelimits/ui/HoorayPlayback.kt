@@ -45,6 +45,7 @@ internal class HoorayPlayback {
         pending.clear()
     }
 
+    val hasPending: Boolean get() = pending.isNotEmpty()
     val hasActive: Boolean get() = active.isNotEmpty()
     fun startedAt(accountId: String): Long? = active[accountId]
     fun advance(frameNanos: Long) {

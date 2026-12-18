@@ -32,6 +32,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +54,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -84,6 +88,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -97,6 +103,30 @@ import kotlin.math.roundToInt
 
 private val BarRadius = 3.dp
 private val BarShape = RoundedCornerShape(BarRadius)
+
+internal const val LargeTextFontScale = 1.4f
+
+internal class AdaptiveGrid(
+    private val width: Dp,
+    val columns: Int,
+    private val gap: Dp,
+) {
+    fun inset(itemCount: Int): Dp = (width + gap) / columns * (columns - itemCount) / 2
+}
+
+internal fun adaptiveGrid(
+    width: Dp,
+    fontScale: Float,
+    maxColumns: Int,
+    minTileWidth: Dp,
+    gap: Dp,
+): AdaptiveGrid {
+    val tileWidth = minTileWidth * fontScale.coerceAtLeast(1f)
+    val columns = ((width + gap) / (tileWidth + gap)).toInt().coerceIn(1, maxColumns)
+    return AdaptiveGrid(width, columns, gap)
+}
+
+internal fun dotTopPadding(lineHeight: Dp): Dp = (lineHeight - 8.dp) / 2
 @Composable
 private fun segmentColors(): List<Color> {
     val palette = com.usagelimits.ui.theme.LocalUsagePalette.current
@@ -198,7 +228,7 @@ fun StatusMark(severity: Severity, modifier: Modifier = Modifier, label: String?
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Dot(SeverityPalette.accent(severity))
         Text(
@@ -257,11 +287,14 @@ fun UsageWindowRow(
         contentDescription = "$label, $percent $spokenClause" +
             (reset?.let { ", $it" } ?: "") +
             segmentLegends.joinToString("") { ", $it" }
-    }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                color = UsageColors.Muted, maxLines = 2)
+    }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f).widthIn(min = 0.dp), style = MaterialTheme.typography.bodyMedium,
+                color = UsageColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // A value the provider never stated is a quiet dash, not a figure-sized one. A bare
             // percentage is ambiguous, so the small word after the figure says which side it counts.
             if (!p.hasFigure) {
@@ -274,9 +307,10 @@ fun UsageWindowRow(
         if (window.segments.isEmpty()) {
             UsageBar(p, Modifier.fillMaxWidth())
         } else {
-            SegmentedUsageBar(window, Modifier.fillMaxWidth())
-            Text(stringResource(R.string.usage_breakdown), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
-            SegmentLegend(window, segmentLegends)
+            val current = validity == ReadingValidity.CURRENT
+            SegmentedUsageBar(window, Modifier.fillMaxWidth(), current = current)
+            Text(stringResource(R.string.usage_breakdown), style = MaterialTheme.typography.labelMedium, color = UsageColors.Muted)
+            SegmentLegend(window, segmentLegends, current = current)
         }
         if (window.hasConflictingAvailability) ConflictingAvailabilityNote()
         if (reset != null) Text(reset, style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
@@ -289,7 +323,7 @@ fun UsageWindowRow(
  * display modes, as the provider reports them.
  */
 @Composable
-fun SegmentedUsageBar(window: UsageWindow, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+fun SegmentedUsageBar(window: UsageWindow, modifier: Modifier = Modifier, height: Dp = 6.dp, current: Boolean = true) {
     val colors = segmentColors()
     val track = UsageColors.Rule
     val other = UsageColors.Faint
@@ -302,6 +336,10 @@ fun SegmentedUsageBar(window: UsageWindow, modifier: Modifier = Modifier, height
             val width = size.width * ((to - from) / 100).toFloat()
             val start = if (layoutDirection == LayoutDirection.Rtl) size.width - left - width else left
             drawRect(color, topLeft = Offset(start, 0f), size = Size(width, size.height))
+        }
+        if (!current) {
+            drawShare(other, 0.0, total)
+            return@drawBehind
         }
         window.segments.forEachIndexed { index, segment ->
             val end = (offset + segment.usedPercent).coerceIn(offset, total)
@@ -324,7 +362,7 @@ fun SegmentLegend(window: UsageWindow, legends: List<String>, modifier: Modifier
     val colors = segmentColors()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         window.segments.forEachIndexed { index, _ ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Dot(if (current) colors[index % colors.size] else UsageColors.Faint, size = 6.dp)
                 Text(legends[index], style = MaterialTheme.typography.bodySmall,
                     color = if (current) UsageColors.Muted else UsageColors.Faint)
@@ -336,7 +374,7 @@ fun SegmentLegend(window: UsageWindow, legends: List<String>, modifier: Modifier
 /** The provider calls a limit blocked although it reports some of it left. */
 @Composable
 fun ConflictingAvailabilityNote(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Dot(UsageColors.Warning, size = 6.dp)
         Text(stringResource(R.string.usage_conflicting_availability),
             style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
@@ -407,6 +445,7 @@ private data class FigureReading(val figure: String, val side: String, val color
  * window or another account, the caller gives it that identity with `key`, so one window's figure
  * never fades out under another window's name.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FigureWithSide(
     figure: String,
@@ -421,8 +460,8 @@ fun FigureWithSide(
     sideModifier: Modifier = Modifier,
 ) {
     FadeThrough(FigureReading(figure, side, color), modifier, alignment, contentKey = FigureReading::words) { reading ->
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            Text(reading.figure, style = figureStyle, color = reading.color)
+        FlowRow(itemVerticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(spacing)) {
+            Text(reading.figure, style = figureStyle, color = reading.color, maxLines = 1)
             Text(reading.side, sideModifier, style = sideStyle, color = UsageColors.Muted)
         }
     }
@@ -450,7 +489,7 @@ fun FadingFigure(figure: String, color: Color, style: TextStyle, modifier: Modif
 @Composable
 fun FadingLabel(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     FadeThrough(text, modifier, Alignment.Center, contentKey = { it }) { shown ->
-        Text(shown, style = style, color = color, maxLines = 1)
+        Text(shown, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -473,7 +512,8 @@ fun UsageCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.heightIn(min = 48.dp)
+                .clickable(interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
             .clip(MaterialTheme.shapes.medium)
             .background(UsageColors.Surface)
             .then(if (onClick != null) Modifier.indication(interaction, ripple()) else Modifier)
@@ -482,7 +522,7 @@ fun UsageCard(
     )
 }
 
-/** A 1px hairline between ledger rows inside a card. */
+/** A 1dp rule between ledger rows inside a card. */
 @Composable
 fun RuleDivider(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(UsageColors.Rule))
@@ -503,6 +543,7 @@ fun SectionHeader(
 }
 
 /** The page title row: a text-face title and subtitle, one bare action at the right edge. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScreenTitle(
     title: String,
@@ -510,8 +551,13 @@ fun ScreenTitle(
     stamp: String? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).widthIn(min = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.headlineLarge, color = UsageColors.Ink)
             if (stamp != null) Text(stamp, style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
         }
@@ -538,13 +584,13 @@ fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = if (enabled) UsageColors.Ink else UsageColors.Faint,
             )
             Text(
@@ -573,11 +619,18 @@ fun ToggleRow(
 
 // MARK: - Controls
 
-private val ControlPadding = PaddingValues(horizontal = 16.dp)
+private val ControlPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
 
 /** The screen's one filled primary: ink fill, ground label. */
 @Composable
-fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
+fun InkButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -589,17 +642,21 @@ fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
             disabledContainerColor = UsageColors.Raised,
             disabledContentColor = UsageColors.Muted,
         ),
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
         if (busy) {
-            Spinner(color = UsageColors.Muted)
+            Spinner(color = LocalContentColor.current)
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        leading?.let {
+            it()
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
 
-/** Transparent, 1px control border, ink label. */
+/** Transparent, 1dp control border, ink label. */
 @Composable
 fun OutlineButton(
     text: String,
@@ -616,28 +673,29 @@ fun OutlineButton(
         contentPadding = ControlPadding,
         border = BorderStroke(1.dp, UsageColors.Control),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color, disabledContentColor = UsageColors.Muted),
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
         leading?.let { it(); Spacer(Modifier.width(8.dp)) }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
 
-/** Text only, flush with the content edge, 44dp touch. */
+/** Text only, flush with the content edge, 48dp touch. */
 @Composable
 fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = UsageColors.Ink, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .heightIn(min = 44.dp)
-            .widthIn(min = 44.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             // The whole box takes the press; its highlight alone gets the corners every control has.
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .clip(MaterialTheme.shapes.small)
-            .indication(interaction, ripple()),
+            .indication(interaction, ripple())
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = color)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) color else UsageColors.Muted)
     }
 }
 
@@ -648,8 +706,8 @@ fun Spinner(modifier: Modifier = Modifier, color: Color = UsageColors.Muted) {
 }
 
 /**
- * A row of mutually exclusive choices in a 1px frame. Cells are 36dp tall at least and grow with the text; each keeps
- * a 48dp touch target, and the row scrolls sideways rather than wrapping.
+ * A 1dp frame around the choices. Each cell has a 48dp touch target and grows with the text;
+ * the row scrolls sideways rather than wrapping.
  */
 @Composable
 fun SegmentedRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -684,7 +742,6 @@ fun Segment(label: String, selected: Boolean, onClick: () -> Unit) {
     val raised = UsageColors.Raised
     Box(
         modifier = Modifier
-            .widthIn(min = 48.dp)
             .selectable(
                 selected = selected,
                 interactionSource = interaction,
@@ -698,18 +755,20 @@ fun Segment(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Box(
             modifier = Modifier
+                .widthIn(min = 48.dp)
                 .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.small)
                 .drawBehind {
                     drawRect(raised, alpha = if (motion.enabled) selection.value else if (selected) 1f else 0f)
                 }
                 .indication(interaction, ripple())
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
+            // Weight changes would move every following choice as the selection changes.
             Text(
                 text = label,
-                style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.labelLarge,
                 color = if (selected) UsageColors.Ink else UsageColors.Muted,
             )
         }
@@ -727,7 +786,7 @@ internal fun Modifier.dashedOutline(color: Color, radius: Dp = 8.dp): Modifier =
     }
 }
 
-/** A sentence in a dashed 1px box: the empty state. */
+/** A sentence in a dashed 1dp box: the empty state. */
 @Composable
 fun EmptyBox(text: String, modifier: Modifier = Modifier) {
     val contour = UsageColors.Control
@@ -753,9 +812,11 @@ fun ErrorBlock(
     onRetry: (() -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dot(dot, Modifier.padding(top = 7.dp), size = 6.dp)
-        Column(Modifier.weight(1f)) {
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
+        val body = MaterialTheme.typography.bodyMedium
+        val lineHeight = with(LocalDensity.current) { body.lineHeight.toDp() }
+        Dot(dot, Modifier.padding(top = dotTopPadding(lineHeight)))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(message, style = body, color = UsageColors.Ink)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             if (onRetry != null) TextAction(stringResource(R.string.action_retry), onRetry)
         }
@@ -775,7 +836,7 @@ fun SkeletonBar(height: Dp, fraction: Float = 1f, modifier: Modifier = Modifier)
 }
 
 /**
- * A text field with its label above and a 48dp box: surface fill, 1px control border, 1.5dp ink
+ * A text field with its label above a box at least 48dp high: surface fill, 1dp control border, 1.5dp ink
  * border while focused.
  */
 @Composable
@@ -800,7 +861,7 @@ fun LedgerField(
             onValueChange = onValueChange,
             enabled = enabled,
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = UsageColors.Ink),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) UsageColors.Ink else UsageColors.Muted),
             cursorBrush = SolidColor(UsageColors.Ink),
             keyboardOptions = keyboardOptions,
             visualTransformation = visualTransformation,
@@ -812,7 +873,7 @@ fun LedgerField(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
                         .background(UsageColors.Surface)
                         .border(
@@ -824,11 +885,12 @@ fun LedgerField(
                             },
                             MaterialTheme.shapes.small,
                         )
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (value.isEmpty() && placeholder != null) {
-                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = UsageColors.Faint, maxLines = 1)
+                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = UsageColors.Faint,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     inner()
                 }
@@ -839,7 +901,7 @@ fun LedgerField(
             Text(
                 supporting,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isError) UsageColors.NegativeText else UsageColors.Faint,
+                color = if (isError) UsageColors.NegativeText else UsageColors.Muted,
             )
         }
     }

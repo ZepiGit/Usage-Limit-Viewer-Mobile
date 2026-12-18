@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.usagelimits.R
 import com.usagelimits.core.time.Countdown
@@ -158,7 +159,15 @@ private fun ResetRow(reset: UpcomingReset, nowMs: Long, zone: ZoneId, isNext: Bo
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = time, style = UsageType.Figure, color = UsageColors.Ink, modifier = Modifier.widthIn(min = 48.dp), maxLines = 1, softWrap = false)
+        Text(
+            text = time,
+            style = UsageType.Figure,
+            color = UsageColors.Ink,
+            modifier = Modifier.widthIn(min = 48.dp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(Modifier.width(8.dp))
         Dot(SeverityPalette.accent(reset.severity), size = 6.dp)
         Spacer(Modifier.width(12.dp))
@@ -173,12 +182,14 @@ private fun ResetRow(reset: UpcomingReset, nowMs: Long, zone: ZoneId, isNext: Bo
                 style = MaterialTheme.typography.bodyMedium,
                 color = UsageColors.Ink,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = reset.accountLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = UsageColors.Muted,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -186,6 +197,7 @@ private fun ResetRow(reset: UpcomingReset, nowMs: Long, zone: ZoneId, isNext: Bo
             text = countdown,
             style = UsageType.Figure,
             color = if (isNext) UsageColors.DataText else UsageColors.Muted,
+            modifier = Modifier.widthIn(min = 48.dp),
             textAlign = TextAlign.End,
         )
     }

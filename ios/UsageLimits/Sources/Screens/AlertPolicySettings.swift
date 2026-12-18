@@ -22,10 +22,13 @@ struct AlertPolicySettings: View {
                 .accessibilityIdentifier("settings-quiet-hours")
             Text("Quiet hours use local time and can run overnight. Usage and balance threshold alerts are skipped, not sent later.")
                 .usageFont(.small).foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
             if policy.wrappedValue.quietHoursEnabled {
                 DatePicker("Quiet hours start", selection: clock(policy.quietStartMinute), displayedComponents: .hourAndMinute)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("settings-quiet-start")
                 DatePicker("Quiet hours end", selection: clock(policy.quietEndMinute), displayedComponents: .hourAndMinute)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("settings-quiet-end")
                 if policy.wrappedValue.quietStartMinute == policy.wrappedValue.quietEndMinute {
                     Text("The times match. Choose a different end time to pause alerts.")

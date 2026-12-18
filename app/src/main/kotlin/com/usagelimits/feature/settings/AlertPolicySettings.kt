@@ -96,6 +96,7 @@ internal fun AlertPolicySettings(state: UsageUiState, onChange: ((AlertPolicy) -
                 ProviderId.entries.forEach { provider ->
                     ProviderRule(provider.displayName, provider.id, policy, onChange)
                 }
+                RuleDivider()
                 RulesHeading(R.string.alertui_credit_providers)
                 CreditProviderId.entries.forEach { provider ->
                     ProviderRule(provider.displayName, "credit:${provider.id}", policy, onChange)
@@ -111,7 +112,8 @@ internal fun AlertPolicySettings(state: UsageUiState, onChange: ((AlertPolicy) -
                         val label = stringResource(R.string.alertui_account, account.provider.displayName, account.label)
                         AccountRule(label, account.localId, policy, onChange)
                         if (account.localId in state.settings.mutedAccountIds) {
-                            Text(stringResource(R.string.alertui_muted), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+                            Text(stringResource(R.string.alertui_muted), Modifier.padding(bottom = 8.dp),
+                                style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
                         }
                     }
                 }
@@ -215,12 +217,14 @@ private fun RulePicker(label: String, @StringRes inherited: Int, value: Boolean?
 @Composable
 private fun PolicyRow(label: String, value: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.action_choose), onClick = onClick)
             .heightIn(min = 48.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, color = UsageColors.Ink)
             Text(value, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
         }
         Icon(AppIcons.ChevronRight, null, Modifier.size(20.dp).rotate(90f), tint = UsageColors.Muted)

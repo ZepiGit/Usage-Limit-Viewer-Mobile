@@ -50,12 +50,18 @@ struct OverviewCredits: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ViewThatFits(in: .horizontal) {
-                    HStack {
+                    HStack(spacing: 8) {
                         heading.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 8)
-                        HStack { actions }.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        actionRow
                     }
-                    VStack(alignment: .leading, spacing: 4) { heading; actions }
+                    VStack(alignment: .leading, spacing: 4) {
+                        heading
+                        ViewThatFits(in: .horizontal) {
+                            actionRow
+                            VStack(alignment: .leading, spacing: 4) { actions }
+                        }
+                    }
                 }
                 if entries.isEmpty {
                     DashedBox {
@@ -83,6 +89,10 @@ struct OverviewCredits: View {
             .accessibilityIdentifier(preview ? "settings-credits-heading" : "overview-credits-heading")
     }
 
+    private var actionRow: some View {
+        HStack(spacing: 16) { actions }.fixedSize(horizontal: true, vertical: false)
+    }
+
     @ViewBuilder private var actions: some View {
         if expanded, let setExpanded {
             Button { setExpanded(false) } label: { Label("Collapse", systemImage: "chevron.up") }
@@ -90,22 +100,26 @@ struct OverviewCredits: View {
                 .accessibilityIdentifier("overview-credits-collapse")
         }
         if let add {
-            Button(action: add) { Label("Add", systemImage: "plus") }
-                .buttonStyle(TextActionStyle())
-                .accessibilityLabel("Add a credit balance")
-                .accessibilityIdentifier("overview-credits-add")
+            Button(action: add) {
+                Label("Add", systemImage: "plus")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(TextActionStyle())
+            .accessibilityLabel("Add a credit balance")
+            .accessibilityIdentifier("overview-credits-add")
         }
     }
 
     private func compactRow(_ summary: OverviewCreditSummary) -> some View {
         HStack(alignment: .center, spacing: preview ? 8 : 12) {
-            Image(systemName: "creditcard")
-                .font(.system(size: preview ? 18 : 22))
-                .foregroundStyle(colors.muted)
-                .accessibilityHidden(true)
             if typeSize >= .accessibility1 {
                 stackedSummary(summary)
             } else {
+                Image(systemName: "creditcard")
+                    .usageFont(preview ? .section : .emptyTitle)
+                    .foregroundStyle(colors.muted)
+                    .accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         compactTitle(summary.count).fixedSize(horizontal: true, vertical: false)
@@ -124,10 +138,12 @@ struct OverviewCredits: View {
                     .accessibilityHidden(true)
             }
         }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, preview ? 8 : 16)
-        .padding(.vertical, preview ? 6 : 12)
-        .frame(minHeight: preview ? nil : 44)
-        .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, preview ? 8 : 12)
+        .frame(maxWidth: .infinity, minHeight: preview ? nil : 44, alignment: .leading)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
         .contentShape(Rectangle())
     }
 
@@ -141,12 +157,12 @@ struct OverviewCredits: View {
 
     private func compactTitle(_ count: Int) -> some View {
         Text("Credits · \(count) balances")
-            .usageFont(preview ? .smallStrong : .body)
+            .usageFont(preview ? .smallStrong : .bodyStrong)
             .foregroundStyle(colors.ink)
     }
 
     private func lowHint(_ winner: OverviewCreditSummary.Winner) -> some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Circle().fill(colors.warning).frame(width: preview ? 6 : 8, height: preview ? 6 : 8)
                 .accessibilityHidden(true)
             Text(verbatim: hint(winner))

@@ -41,18 +41,26 @@ enum UsageTypography {
 
     #if !os(Linux)
     static func nativeFont(_ role: UsageFont, size: CGFloat, appearance: UsageAppearance) -> CTFont {
-        let weight: UIFont.Weight = role.weightValue == 700 ? .bold : role.weightValue >= 500 ? .medium : .regular
-        let fallback = role.isFigure
-            ? UIFont.monospacedSystemFont(ofSize: size, weight: weight)
-            : UIFont.systemFont(ofSize: size, weight: weight)
-        let base = face(role, appearance: appearance).flatMap { UIFont(name: $0, size: size) } ?? fallback
-        let ctFont = base as CTFont
+        let ctFont: CTFont
+        if let name = face(role, appearance: appearance), let base = UIFont(name: name, size: size) {
+            ctFont = base as CTFont
+        } else {
+            let weight: UIFont.Weight = switch role.weightValue {
+            case 700: .bold
+            case 600: .semibold
+            case 500...: .medium
+            default: .regular
+            }
+            ctFont = (role.isFigure
+                ? UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+                : UIFont.systemFont(ofSize: size, weight: weight)) as CTFont
+        }
         let weightAxis = NSNumber(value: 0x77676874)
         guard let axes = CTFontCopyVariationAxes(ctFont) as? [[String: Any]],
               axes.contains(where: { ($0[kCTFontVariationAxisIdentifierKey as String] as? NSNumber) == weightAxis }) else {
             return ctFont
         }
-        // Font.Weight rundet Zwischengewichte; der echte wght-Wert muss im Descriptor stehen.
+        // Font.Weight rounds intermediate weights; set the actual wght value on the descriptor.
         let descriptor = CTFontDescriptorCreateCopyWithVariation(
             CTFontCopyFontDescriptor(ctFont), weightAxis as CFNumber, CGFloat(role.weightValue))
         return CTFontCreateWithFontDescriptor(descriptor, size, nil)
@@ -73,6 +81,7 @@ extension UsageFont {
     var weightValue: Int {
         switch self {
         case .money, .widgetMoney, .rowMoney: return 700
+        case .title, .section, .accountTitle, .emptyTitle: return 600
         case .body, .small, .previewWindow: return 450
         default: return isFigure ? 500 : 560
         }

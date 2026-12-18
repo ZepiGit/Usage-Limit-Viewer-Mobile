@@ -16,10 +16,7 @@ struct WhatsNewSheet: View {
                         .usageFont(.title)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("whats-new-title")
-                    bullet(Text(String(localized: "Check daily usage trends and forecasts for each limit.")))
-                    bullet(Text(String(localized: "See when each account refreshes and get help if sign-in fails.")))
-                    bullet(Text(String(localized: "Pin a balance to your Lock Screen, set low credit alerts and choose quiet hours.")))
-                    bullet(Text(String(localized: "Find encrypted backups in Settings, now grouped by topic.")))
+                    bullet(Text(String(localized: "Did a little skadoodlido on the design")))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)

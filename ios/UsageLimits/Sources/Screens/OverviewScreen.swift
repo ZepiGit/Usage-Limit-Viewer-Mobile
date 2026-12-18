@@ -44,24 +44,24 @@ struct OverviewScreen: View {
                         } else if layout == .list {
                             filters(attentionCount: projection.attentionCount)
                             accountList(projection.accounts, staleAfter: glance.staleAfter, usageByID: usageByID)
-                            Text("The emphasised line is the account’s headline.")
-                                .usageFont(.small)
-                                .foregroundStyle(colors.faint)
+                            if !projection.accounts.isEmpty {
+                                Text("The emphasised line is the account’s headline.")
+                                    .usageFont(.small)
+                                    .foregroundStyle(colors.faint)
+                            }
                             addAccount.buttonStyle(OutlineButtonStyle(fullWidth: true))
                         } else {
                             OverviewDials(entries: projection.accounts, now: store.now, staleAfter: glance.staleAfter,
                                 mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
                                 usageByID: usageByID, openAccount: openAccount, addAccount: { isAdding = true })
+                            Text("Each dial shows the account’s headline. Tap one for every window and its resets.")
+                                .usageFont(.small)
+                                .foregroundStyle(colors.faint)
                         }
                     } credits: {
                         OverviewCredits(entries: store.credits, now: store.now, staleAfter: glance.staleAfter,
                             layout: store.settings.overviewCreditLayout, expanded: creditsExpanded,
                             setExpanded: setCreditsExpanded, add: { isAddingCredit = true })
-                    }
-                    if layout == .dials && store.hasLoaded && !glance.accounts.isEmpty {
-                        Text("Each dial shows the account’s headline. Tap one for every window and its resets.")
-                            .usageFont(.small)
-                            .foregroundStyle(colors.faint)
                     }
                 }
                 .listMotion(value: projection.accounts.map(\.id), armed: listMotionArmed && isSelected)
@@ -70,6 +70,7 @@ struct OverviewScreen: View {
             }
             .accessibilityIdentifier("overview-scroll")
             .hoorayViewport("overview")
+            .claudeCameoViewport(visible: isSelected && !isAdding && !isAddingCredit)
             .environment(\.claudeAnimationVisible, claudeAnimationVisible && !isAdding && !isAddingCredit)
             .background(colors.ground)
             .navigationTitle("Overview")
@@ -127,9 +128,13 @@ struct OverviewScreen: View {
                     Text(mode == .left ? String(localized: "% left") : String(localized: "% used"))
                         .usageFont(.smallStrong)
                         .foregroundStyle(colors.muted)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(colors.control, lineWidth: 1))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .frame(minWidth: 44, minHeight: 32)
+                        .overlay(RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
+                            .stroke(colors.control, lineWidth: 1))
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
@@ -172,27 +177,33 @@ struct OverviewScreen: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { filterButtons(attentionCount: attentionCount) }
                 .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 0) { filterButtons(attentionCount: attentionCount) }
+            VStack(alignment: .leading, spacing: 0) {
+                filterButtons(attentionCount: attentionCount, fullWidth: true)
+            }
         }
     }
 
-    private func filterButtons(attentionCount: Int) -> some View {
-        ForEach(OverviewFilter.allCases, id: \.self) { option in
+    private func filterButtons(attentionCount: Int, fullWidth: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
+        return ForEach(OverviewFilter.allCases, id: \.self) { option in
             let selected = filter == option
             Button { filter = option } label: {
-                HStack(spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(filterLabel(option))
                     if option == .needsAttention && attentionCount > 0 {
-                        Text(attentionCount.formatted()).monospacedDigit()
+                        Text(attentionCount.formatted()).fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .usageFont(selected ? .bodyStrong : .body)
                 .foregroundStyle(selected ? colors.ink : colors.muted)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .background(selected ? colors.raised : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? colors.muted : colors.rule, lineWidth: 1))
+                .padding(.vertical, 4)
+                .frame(minWidth: 44, maxWidth: fullWidth ? .infinity : nil, minHeight: 32,
+                       alignment: fullWidth ? .leading : .center)
+                .background(selected ? colors.raised : Color.clear, in: shape)
+                .overlay(shape.stroke(selected ? colors.muted : colors.control, lineWidth: 1))
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
@@ -218,8 +229,8 @@ struct OverviewScreen: View {
                 Text("No accounts match this filter.")
                     .usageFont(.body)
                     .foregroundStyle(colors.muted)
-                    .frame(minHeight: 56, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             }
             ForEach(rows) { row in
                 if row.id != rows.first?.id { LedgerDivider() }
@@ -252,20 +263,25 @@ struct OverviewScreen: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: 12) {
             Image("OverviewBrandMark")
-                .resizable().scaledToFit().frame(width: 192, height: 192)
-                .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128)
+                .resizable().scaledToFit().frame(height: 128)
+                .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
-            Text(verbatim: store.credits.isEmpty ? String(localized: "Nothing to monitor yet")
-                : String(localized: "No usage accounts yet"))
-                .usageFont(.emptyTitle).foregroundStyle(colors.ink)
-                .accessibilityIdentifier("overview-usage-empty-title")
-            Text("Add an AI subscription to see its limits and resets here. Sign-in details stay on this device.")
-                .usageFont(.body).foregroundStyle(colors.muted)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: store.credits.isEmpty ? String(localized: "Nothing to monitor yet")
+                    : String(localized: "No usage accounts yet"))
+                    .usageFont(.emptyTitle).foregroundStyle(colors.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("overview-usage-empty-title")
+                Text("Add an AI subscription to see its limits and resets here. Sign-in details stay on this device.")
+                    .usageFont(.body).foregroundStyle(colors.muted)
+            }
             addAccount.buttonStyle(InkButtonStyle(fullWidth: true))
             if !store.settings.overviewShowCredits
                 || (store.settings.overviewCreditLayout == .compact && !store.credits.isEmpty && !creditsExpanded) {
                 Button { isAddingCredit = true } label: {
                     Label("Track a prepaid credit balance", systemImage: "plus")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(OutlineButtonStyle(fullWidth: true))
                 .accessibilityIdentifier("overview-add-credit")
@@ -274,8 +290,12 @@ struct OverviewScreen: View {
     }
 
     private var addAccount: some View {
-        Button { isAdding = true } label: { Label("Add account", systemImage: "plus") }
-            .accessibilityIdentifier("overview-add-account")
+        Button { isAdding = true } label: {
+            Label("Add account", systemImage: "plus")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("overview-add-account")
     }
 
     private func setCreditsExpanded(_ expanded: Bool) {
@@ -521,7 +541,9 @@ struct WindowRow: View {
     }
 
     private func compactAccessibilityLabel(stamp: String?) -> Text {
-        let reading = String(localized: "\(rowLabel): \(PercentText.spoken(figureText, mode))")
+        let spokenFigure = presentation.hasFigure
+            ? PercentText.spoken(figureText, mode) : String(localized: "Unknown")
+        let reading = String(localized: "\(rowLabel): \(spokenFigure)")
         var parts = [headline ? String(localized: "Headline: \(reading)") : reading]
         if let stamp { parts.append(stamp) }
         if validity == .stale || validity == .error { parts.append(SeverityPalette.label(shown)) }

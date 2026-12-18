@@ -7,15 +7,15 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -23,12 +23,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.usagelimits.UsageLimitsActivity
 import com.usagelimits.R
-import com.usagelimits.ui.components.SectionHeader
 import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.theme.UsageColors
 
@@ -94,24 +93,16 @@ fun AppIconSettings() {
     val context = LocalContext.current
     var selected by remember { mutableStateOf(AppIcon.pending ?: AppIcon.current(context)) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(stringResource(R.string.settings_section_app_icon))
+        SettingsHeading(R.string.settings_section_app_icon)
         UsageCard {
-            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                AppIcon.entries.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { icon ->
-                            Column(Modifier.weight(1f).selectable(selected == icon, role = Role.RadioButton, onClick = {
-                                AppIcon.select(icon)
-                                selected = icon
-                            }), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(if (selected == icon) Modifier.border(1.5.dp, UsageColors.Ink, RoundedCornerShape(14.dp)) else Modifier) {
-                                    AppIconTile(icon)
-                                }
-                                Text(stringResource(icon.labelRes), style = MaterialTheme.typography.bodySmall, color = UsageColors.Ink)
-                            }
-                        }
-                    }
+            AppearanceGrid(AppIcon.entries, maxColumns = 3, minTileWidth = 88.dp) { icon, tile ->
+                AppearanceChoice(selected == icon, {
+                    AppIcon.select(icon)
+                    selected = icon
+                }, tile, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppIconTile(icon)
+                    Text(stringResource(icon.labelRes), style = MaterialTheme.typography.bodySmall,
+                        color = UsageColors.Ink, textAlign = TextAlign.Center)
                 }
             }
         }

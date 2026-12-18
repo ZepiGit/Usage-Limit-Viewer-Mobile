@@ -25,18 +25,24 @@ struct BackupSettings: View {
                 .usageFont(.small).foregroundStyle(appearance.colors.muted)
             SecureField("Backup password", text: $password)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+                .ledgerField()
                 .accessibilityIdentifier("backup-password")
             SecureField("Confirm password for export", text: $confirmation)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
+                .ledgerField()
             Text("Use 12 to 256 UTF-8 bytes. Keep the password safe. It cannot be recovered. To restore, enter it only once.")
                 .usageFont(.small).foregroundStyle(appearance.colors.muted)
             if !confirmation.isEmpty && !password.utf8.elementsEqual(confirmation.utf8) {
-                Text("Passwords do not match.").foregroundStyle(appearance.colors.negativeText)
+                Text("Passwords do not match.")
+                    .foregroundStyle(appearance.colors.negativeText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button("Export encrypted backup", action: export)
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("backup-export")
                 .disabled(!canProceed || !password.utf8.elementsEqual(confirmation.utf8))
             Button("Choose backup to restore") { importing = true }
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("backup-import")
                 .disabled(!canProceed)
             if busy { ProgressView().accessibilityLabel("Processing backup") }

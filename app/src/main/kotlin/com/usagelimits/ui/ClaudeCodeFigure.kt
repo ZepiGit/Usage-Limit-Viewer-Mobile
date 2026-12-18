@@ -141,7 +141,7 @@ private class FigureClock {
         // the figure never gets here (LocalMotionEnabled).
         val scale = durationScale?.scaleFactor?.takeIf { it > 0f } ?: 1f
         // The cap counts display time, so a scale below 1 does not raise the redraw rate.
-        val frame = (now - start) / FRAME_NANOS * FRAME_NANOS
+        val frame = figureFrameNanos(now - start)
         val loop = (frame / scale.toDouble()).toLong()
         if (loop != time) time = loop
     }
@@ -157,12 +157,9 @@ private class FigureClock {
         onFrame(firstFrame)
         while (true) withInfiniteAnimationFrameNanos(onFrame)
     }
-
-    private companion object {
-        /**
-         * 30 frames a second: half the redraws of a 60 Hz display, a quarter of a 120 Hz one. The
-         * shortest loop (the Working arms, 0.24 s) still gets about seven frames per cycle.
-         */
-        const val FRAME_NANOS = 1_000_000_000L / 30
-    }
 }
+
+/** At 30 fps even the shortest loop (the Working arms, 0.24 s) gets about seven frames per cycle. */
+private const val FRAME_NANOS = 1_000_000_000L / 30
+
+internal fun figureFrameNanos(elapsedNanos: Long): Long = elapsedNanos / FRAME_NANOS * FRAME_NANOS

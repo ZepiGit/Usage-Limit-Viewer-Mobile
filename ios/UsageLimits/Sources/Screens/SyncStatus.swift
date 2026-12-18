@@ -19,17 +19,20 @@ struct SyncStatusSettings: View {
                 }
                 Text("Estimates use the last attempt and your refresh interval. iOS decides when background refreshes run.")
                     .usageFont(.small).foregroundStyle(appearance.colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .listRowBackground(appearance.colors.surface)
         }
     }
 
     private func row(provider: String, label: String, status: SyncStatus) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: provider == label ? provider : String(localized: "\(provider) · \(label)"))
                 .usageFont(.bodyStrong).foregroundStyle(appearance.colors.ink)
+                .fixedSize(horizontal: false, vertical: true)
             status
         }
+        .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
     }
 }
@@ -86,7 +89,10 @@ struct SyncStatus: View {
     }
 
     var body: some View {
-        Text(verbatim: text).usageFont(.small).foregroundStyle(appearance.colors.muted)
+        Text(verbatim: text)
+            .usageFont(.small)
+            .foregroundStyle(appearance.colors.muted)
+            .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

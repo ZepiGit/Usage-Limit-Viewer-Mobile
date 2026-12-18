@@ -22,16 +22,17 @@ struct ClaudeProviderBadge: View {
 
     var body: some View {
         let choice = ProviderIconCatalog.selected(for: provider, id: choices[provider.rawValue])
+        let slotSize = figureSlotSize ?? size
         Group {
             if provider == .claude && Self.isClaudeCode(choice) {
                 ClaudeCodeFigure(mood: mood, size: size,
                     ink: choice.id == "claudecode-color" ? UsageColors.data : colors.ink,
                     animate: store.settings.animateClaudeCodeIcon, amplitude: amplitude, accountID: accountID)
-                    .frame(width: figureSlotSize ?? size, height: figureSlotSize ?? size)
             } else {
                 ProviderBadge(provider: provider, size: staticSize ?? size)
             }
         }
+        .frame(width: slotSize, height: slotSize)
         .accessibilityHidden(true)
     }
 }

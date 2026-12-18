@@ -49,10 +49,7 @@ internal fun WhatsNewPrompt(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                WhatsNewBullet(R.string.whats_new_usage)
-                WhatsNewBullet(R.string.whats_new_refresh)
-                WhatsNewBullet(R.string.whats_new_credits)
-                WhatsNewBullet(R.string.whats_new_settings)
+                WhatsNewBullet(R.string.whats_new_design)
             }
         },
         confirmButton = {

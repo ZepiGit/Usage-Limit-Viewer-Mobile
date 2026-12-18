@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
@@ -66,6 +64,7 @@ import com.usagelimits.core.model.claudeCodeMoodAt
 import com.usagelimits.feature.settings.usageSyncStatus
 import com.usagelimits.ui.FigureSlot
 import com.usagelimits.ui.ProviderLogo
+import com.usagelimits.ui.components.AdaptiveGrid
 import com.usagelimits.ui.components.FadingFigure
 import com.usagelimits.ui.components.dashedOutline
 import com.usagelimits.ui.percentSpokenClauseRes
@@ -78,9 +77,6 @@ import com.usagelimits.ui.theme.UsageType
 import com.usagelimits.ui.theme.itemMotion
 import java.time.ZoneId
 
-private val DialGap = 10.dp
-private val DialRadius = 16.dp
-
 /** The grid only: the shared header, empty state and final caption belong to OverviewScreen. */
 internal fun LazyListScope.overviewDials(
     entries: List<OverviewEntry>,
@@ -88,13 +84,13 @@ internal fun LazyListScope.overviewDials(
     nowMs: Long,
     zone: ZoneId,
     staleAfterMs: Long,
-    columnCount: Int,
+    grid: AdaptiveGrid,
     motion: UsageMotion,
     onAccountClick: (String) -> Unit,
     onAddAccount: () -> Unit,
 ) {
     if (entries.isEmpty()) return
-    val columns = columnCount.coerceAtLeast(1)
+    val columns = grid.columns
     val rowCount = (entries.size + columns) / columns
     val identities = dialIdentities(entries.map { it.usage.account })
     items(
@@ -112,27 +108,26 @@ internal fun LazyListScope.overviewDials(
         },
         contentType = { "overview-dials-row" },
     ) { row ->
+        val count = minOf(columns, entries.size + 1 - row * columns)
         Row(
-            itemMotion(motion).padding(top = if (row == 0) 12.dp else DialGap)
-                .fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(DialGap),
+            itemMotion(motion).padding(top = BlockGap).fillMaxWidth()
+                .padding(horizontal = grid.inset(count)).height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(BlockGap),
         ) {
-            repeat(columns) { column ->
+            repeat(count) { column ->
                 val index = row * columns + column
                 val tile = Modifier.weight(1f).fillMaxHeight()
-                when {
-                    index < entries.size -> {
-                        val entry = entries[index]
-                        val id = entry.usage.account.localId
-                        key(id) {
-                            OverviewDialTile(
-                                entry, settings, nowMs, zone, staleAfterMs, tile,
-                                identity = identities[id], onClick = { onAccountClick(id) },
-                            )
-                        }
+                if (index == entries.size) {
+                    AddDialAccountTile(onAddAccount, tile)
+                } else {
+                    val entry = entries[index]
+                    val id = entry.usage.account.localId
+                    key(id) {
+                        OverviewDialTile(
+                            entry, settings, nowMs, zone, staleAfterMs, tile,
+                            identity = identities.getValue(id), onClick = { onAccountClick(id) },
+                        )
                     }
-                    index == entries.size -> AddDialAccountTile(onAddAccount, tile)
-                    else -> Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -175,7 +170,7 @@ internal fun OverviewDialTile(
 
     val validityLabel = when {
         expired -> stringResource(R.string.status_reconnect)
-        window == null -> null
+        window == null && snapshot?.status != SnapshotStatus.FAILED -> null
         validity == ReadingValidity.STALE -> stringResource(SeverityPalette.labelRes(Severity.STALE))
         validity == ReadingValidity.ERROR -> stringResource(SeverityPalette.labelRes(Severity.ERROR))
         else -> null
@@ -209,7 +204,7 @@ internal fun OverviewDialTile(
     val figureColor = if (expired || !presentation.hasFigure || validity != ReadingValidity.CURRENT) UsageColors.Faint
         else SeverityPalette.figureColor(window?.severity ?: Severity.UNKNOWN)
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(DialRadius)
+    val shape = MaterialTheme.shapes.medium
     Column(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(if (onClick != null) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
@@ -222,9 +217,9 @@ internal fun OverviewDialTile(
                     semanticsOnClick { onClick(); true }
                 }
             }
-            .padding(start = 12.dp, end = 12.dp, top = if (compact) 12.dp else 16.dp, bottom = 14.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 12.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(DialGap),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else BlockGap),
     ) {
         // A different headline starts with its own arc and figure.
         key(account.localId, entry.headlineWindowId) {
@@ -253,7 +248,7 @@ internal fun OverviewDialTile(
             }
             if (message != null) Text(message, style = MaterialTheme.typography.bodySmall,
                 color = UsageColors.Muted, textAlign = TextAlign.Center)
-            if (sync != null) Text(sync, style = MaterialTheme.typography.bodySmall,
+            if (sync != null) Text(sync, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall,
                 color = UsageColors.Muted, textAlign = TextAlign.Center)
         }
     }
@@ -274,7 +269,7 @@ private fun DialReading(
     val diameter = if (compact) 64.dp else 104.dp
     val stroke = if (compact) 5.dp else 8.dp
     val figureStyle = UsageType.Figure.copy(fontSize = if (compact) 13.sp else 22.sp, lineHeight = if (compact) 16.sp else 28.sp)
-    val figureOutside = LocalDensity.current.fontScale >= 1.2f
+    val figureOutside = LocalDensity.current.fontScale > 1f
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(contentAlignment = Alignment.Center) {
             DialRing(presentation, window?.severity ?: Severity.UNKNOWN, expired, diameter, stroke)
@@ -308,12 +303,13 @@ private fun DialRing(presentation: WindowPresentation, severity: Severity, expir
         else -> SeverityPalette.fill(presentation.fillState)
     }
     Box(Modifier.size(diameter).drawWithCache {
-        val width = stroke.toPx()
-        val inset = Offset(width / 2, width / 2)
-        val bounds = Size(size.width - width, size.height - width)
+        val width = minOf(stroke.toPx(), size.minDimension)
+        val side = size.minDimension - width
+        val inset = Offset((size.width - side) / 2, (size.height - side) / 2)
+        val bounds = Size(side, side)
         val outline = Stroke(width, cap = StrokeCap.Round)
         onDrawBehind {
-            drawCircle(track, radius = (size.minDimension - width) / 2, style = outline)
+            drawCircle(track, radius = side / 2, style = outline)
             val fraction = if (motion.enabled) progress.value else target
             if (fill != null && fraction > 0f) {
                 drawArc(fill, startAngle = -90f, sweepAngle = 360f * fraction, useCenter = false,
@@ -331,9 +327,9 @@ private fun AddDialAccountTile(onAddAccount: () -> Unit, modifier: Modifier) {
     Column(
         modifier.heightIn(min = 178.dp)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onAddAccount)
-            .clip(RoundedCornerShape(DialRadius))
+            .clip(MaterialTheme.shapes.medium)
             .indication(interaction, ripple())
-            .dashedOutline(contour, DialRadius)
+            .dashedOutline(contour)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
@@ -341,7 +337,7 @@ private fun AddDialAccountTile(onAddAccount: () -> Unit, modifier: Modifier) {
             }
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(DialGap, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(BlockGap, Alignment.CenterVertically),
     ) {
         Icon(Icons.Default.Add, contentDescription = null, tint = UsageColors.Muted, modifier = Modifier.size(28.dp))
         Text(label, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted, textAlign = TextAlign.Center)

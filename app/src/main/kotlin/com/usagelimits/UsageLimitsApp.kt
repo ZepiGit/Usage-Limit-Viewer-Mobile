@@ -10,6 +10,7 @@ import com.usagelimits.core.sync.MainAppOpening
 import com.usagelimits.core.update.AppUpdates
 import com.usagelimits.core.update.GitHubUpdateSource
 import com.usagelimits.core.update.SessionUpdateInstaller
+import com.usagelimits.ui.ClaudeCameoState
 import com.usagelimits.ui.HoorayPlayback
 import android.util.Log
 import androidx.work.Configuration
@@ -74,6 +75,8 @@ class UsageLimitsApp : Application(), Configuration.Provider {
         statusIconEligibility.observe(com.usagelimits.statusicon.StatusIconPublisher.canShow(this))
 
     internal val hoorayPlayback = HoorayPlayback()
+    @set:androidx.annotation.VisibleForTesting
+    internal var cameo = ClaudeCameoState()
 
     // Debug builds have no update path: the GitHub APK can replace only com.usagelimits.
     internal val appUpdates by lazy {

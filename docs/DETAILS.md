@@ -1,6 +1,6 @@
 # Details
 
-Reference notes for [Usage Limits Mobile](../README.md) 0.6.0. Both native apps have three destinations: **Overview**, **Resets** and **Settings**. Account management starts in Overview; there is no separate Accounts tab.
+Reference notes for [Usage Limits Mobile](../README.md) 0.6.1. Both native apps have three destinations: **Overview**, **Resets** and **Settings**. Account management starts in Overview; there is no separate Accounts tab.
 
 ## Overview, Resets and Settings
 

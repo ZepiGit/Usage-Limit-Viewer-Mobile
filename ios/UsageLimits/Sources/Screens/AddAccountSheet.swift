@@ -157,8 +157,10 @@ struct AddAccountSheet: View {
                 .id(target.reduceMotion)
                 .transaction { if target.reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
                 .padding(16)
+                .padding(.bottom, 12)
                 .readableWidth()
             }
+            .scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier("provider-picker-scroll")
             .background(colors.ground)
             .navigationTitle("Add account")
@@ -318,21 +320,15 @@ struct AddAccountSheet: View {
                 .usageFont(.small)
                 .foregroundStyle(colors.muted)
 
-            HStack(spacing: 10) {
-                Button(copied ? String(localized: "Copied") : String(localized: "Copy code")) {
-                    UIPasteboard.general.string = challenge.userCode
-                    copied = true
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    copyCodeButton(challenge.userCode)
+                    openSignInButton(challenge)
                 }
-                .buttonStyle(InkButtonStyle())
-
-                Button("Open sign-in page") {
-                    // The pre-filled page when the provider offers one, so the code does not have
-                    // to be typed at all. Both URLs came from the provider and were checked
-                    // against its own host before this screen vouched for either.
-                    let target = challenge.verificationURIComplete ?? challenge.verificationURI
-                    if let url = URL(string: target) { openURL(url) }
+                VStack(alignment: .leading, spacing: 8) {
+                    copyCodeButton(challenge.userCode)
+                    openSignInButton(challenge, fullWidth: true)
                 }
-                .buttonStyle(OutlineButtonStyle())
             }
 
             HStack(spacing: 8) {
@@ -363,6 +359,24 @@ struct AddAccountSheet: View {
             UIPasteboard.general.string = challenge.userCode
             copied = true
         }
+    }
+
+    @ViewBuilder
+    private func copyCodeButton(_ code: String) -> some View {
+        Button(copied ? String(localized: "Copied") : String(localized: "Copy code")) {
+            UIPasteboard.general.string = code
+            copied = true
+        }
+        .buttonStyle(InkButtonStyle())
+    }
+
+    @ViewBuilder
+    private func openSignInButton(_ challenge: DeviceLoginChallenge, fullWidth: Bool = false) -> some View {
+        Button("Open sign-in page") {
+            let target = challenge.verificationURIComplete ?? challenge.verificationURI
+            if let url = URL(string: target) { openURL(url) }
+        }
+        .buttonStyle(OutlineButtonStyle(fullWidth: fullWidth))
     }
 
     /// The sign-in with nothing to drive: a key from the provider's console.
@@ -400,19 +414,34 @@ struct AddAccountSheet: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
 
-            HStack(spacing: 10) {
-                Button("Connect") { submitKey(provider) }
-                    .buttonStyle(InkButtonStyle())
-                    .disabled(pastedKey.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                Button("Open console") {
-                    let target = ProviderEndpoints.consoleURL(
-                        for: provider, region: region ?? ProviderRegion.defaultRegion(for: provider))
-                    if let target, let url = URL(string: target) { openURL(url) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    connectKeyButton(provider)
+                    openConsoleButton(provider)
                 }
-                .buttonStyle(OutlineButtonStyle())
+                VStack(alignment: .leading, spacing: 8) {
+                    connectKeyButton(provider, fullWidth: true)
+                    openConsoleButton(provider, fullWidth: true)
+                }
             }
         }
+    }
+
+    @ViewBuilder
+    private func connectKeyButton(_ provider: ProviderID, fullWidth: Bool = false) -> some View {
+        Button("Connect") { submitKey(provider) }
+            .buttonStyle(InkButtonStyle(fullWidth: fullWidth))
+            .disabled(pastedKey.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    @ViewBuilder
+    private func openConsoleButton(_ provider: ProviderID, fullWidth: Bool = false) -> some View {
+        Button("Open console") {
+            let target = ProviderEndpoints.consoleURL(
+                for: provider, region: region ?? ProviderRegion.defaultRegion(for: provider))
+            if let target, let url = URL(string: target) { openURL(url) }
+        }
+        .buttonStyle(OutlineButtonStyle(fullWidth: fullWidth))
     }
 
     private func failure(_ provider: ProviderID, _ message: String, _ style: LoginStyle) -> some View {

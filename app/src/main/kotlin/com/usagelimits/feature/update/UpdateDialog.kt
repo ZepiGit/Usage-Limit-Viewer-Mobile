@@ -158,12 +158,17 @@ internal fun UpdateDialog(
                     if (state.percent != null) ProgressBar(state.percent / 100f, Modifier.fillMaxWidth())
                 }
                 is UpdateState.Installing -> Row(
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     // The spinner centres on the first text line, not the whole paragraph.
                     verticalAlignment = Alignment.Top,
                 ) {
                     Spinner(Modifier.padding(top = 2.dp))
-                    Text(stringResource(R.string.update_installing_body), color = UsageColors.Muted)
+                    Text(
+                        stringResource(R.string.update_installing_body),
+                        Modifier.weight(1f),
+                        color = UsageColors.Muted,
+                    )
                 }
                 is UpdateState.Failed -> Text(
                     stringResource(

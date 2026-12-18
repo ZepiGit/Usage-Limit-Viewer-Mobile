@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -78,8 +79,9 @@ fun AddCreditScreen(
             .fillMaxSize()
             .background(UsageColors.Ground)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(16.dp)
+            .imePadding(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenTitle(stringResource(R.string.credit_add_title))
 
@@ -183,6 +185,7 @@ private fun KeyForm(
     var threshold by remember(provider) { mutableStateOf("") }
     var region by remember(provider) { mutableStateOf(CreditProviderId.regions.first()) }
     val busy = state is AddCreditState.Validating
+    val thresholdInvalid = state is AddCreditState.Failed && state.message == stringResource(R.string.credit_error_threshold)
 
     UsageCard {
         Text(stringResource(R.string.credit_connect_title, provider.displayName), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
@@ -217,7 +220,8 @@ private fun KeyForm(
         }
         LedgerField(
             label = stringResource(R.string.credit_threshold_label), value = threshold, onValueChange = { threshold = it }, enabled = !busy,
-            supporting = stringResource(R.string.credit_threshold_supporting),
+            isError = thresholdInvalid,
+            supporting = stringResource(if (thresholdInvalid) R.string.credit_threshold_invalid else R.string.credit_threshold_supporting),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         )
         Spacer(Modifier.height(12.dp))
@@ -232,13 +236,15 @@ private fun KeyForm(
         }
 
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Keep actions stacked so translated labels and large text retain their full touch target
+        // instead of being squeezed into half-width buttons.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InkButton(
                 stringResource(if (busy) R.string.credit_checking else R.string.credit_check_and_add),
                 { onSubmit(provider, key, label, region, teamId, threshold) },
-                Modifier.weight(1f), enabled = key.isNotBlank() && !busy, busy = busy,
+                Modifier.fillMaxWidth(), enabled = key.isNotBlank() && !busy, busy = busy,
             )
-            OutlineButton(stringResource(R.string.add_open_console), { uriHandler.openUri(provider.consoleUrl) }, Modifier.weight(1f))
+            OutlineButton(stringResource(R.string.add_open_console), { uriHandler.openUri(provider.consoleUrl) }, Modifier.fillMaxWidth())
         }
     }
 }

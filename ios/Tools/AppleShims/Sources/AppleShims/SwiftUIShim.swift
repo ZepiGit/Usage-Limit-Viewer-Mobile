@@ -167,6 +167,7 @@ extension View {
                                _ value: T) -> Self { self }
     public func listStyle(_ value: ListStyleShim) -> Self { self }
     public func scrollContentBackground(_ value: Visibility) -> Self { self }
+    public func scrollDismissesKeyboard(_ mode: ScrollDismissesKeyboardMode) -> Self { self }
     public func toolbar(@ViewBuilder content: () -> any View) -> Self { self }
     public func toolbarBackground(_ visibility: Visibility, for bars: Any) -> Self { self }
     public func toolbarBackground<S: ShapeStyle>(_ style: S, for bars: Any) -> Self { self }

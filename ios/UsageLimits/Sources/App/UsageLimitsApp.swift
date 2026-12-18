@@ -34,10 +34,10 @@ struct UsageLimitsApp: App {
 
     /// Whether the process was started by the UI test bundle.
     ///
-    /// One flag, read in one place. On its own it suppresses a system permission prompt and
-    /// nothing else — it must never change what the app computes or displays, or the tests
-    /// would be checking a different app from the one that ships. A debug build's test
-    /// fixtures ask for it as well as for their own flag, so none applies without it.
+    /// One flag, read in one place. On its own `-ui-testing` suppresses a system permission
+    /// prompt. It must never change what the app computes or displays, or the tests would be
+    /// checking a different app from the one that ships. The sole display exception is hiding
+    /// random decorative cameos. Debug fixtures also require their own flag.
     ///
     /// `nonisolated`, because it reads the process arguments and nothing of this type, and the
     /// shared container is built outside the main actor.
@@ -158,7 +158,7 @@ struct UsageLimitsApp: App {
                 if loaded { apply(router.accountsLoaded(store.accounts.map(\.account.id))) }
             }
             .onChange(of: scenePhase) { phase in
-                sceneChanged(phase)
+                store.sceneChanged(phase.openingPhase)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
                 .receive(on: RunLoop.main)) { _ in
@@ -183,7 +183,7 @@ struct UsageLimitsApp: App {
             }
             .appAppearance(store.settings)
             // The opening owns cache load, atomic claim and then the automatic refresh.
-            .task { sceneChanged(scenePhase) }
+            .task { store.sceneChanged(scenePhase.openingPhase) }
             .task(id: launchPrompt) {
                 switch launchPrompt {
                 case .whatsNew:
@@ -216,15 +216,6 @@ struct UsageLimitsApp: App {
         }
     }
 
-    private func sceneChanged(_ phase: ScenePhase) {
-        switch phase {
-        case .active: store.sceneChanged(.active)
-        case .inactive: store.sceneChanged(.inactive)
-        case .background: store.sceneChanged(.background)
-        @unknown default: store.sceneChanged(.inactive)
-        }
-    }
-
     private var loadedAccountIDs: [String]? {
         store.hasLoaded ? store.accounts.map(\.account.id) : nil
     }
@@ -249,6 +240,17 @@ struct UsageLimitsApp: App {
             // gone. The detail then follows the store instead of being pinned to "unavailable":
             // the storage wording now, and the account itself once a later read finds it.
             detail = .account(id, unavailable: !store.registerUnreadable)
+        }
+    }
+}
+
+extension ScenePhase {
+    var openingPhase: AppOpeningCoordinator.Phase {
+        switch self {
+        case .active: return .active
+        case .inactive: return .inactive
+        case .background: return .background
+        @unknown default: return .inactive
         }
     }
 }
@@ -295,6 +297,11 @@ struct RootView: View {
                 Color("LaunchNeutral").ignoresSafeArea()
             }
         }
+        .modifier(ClaudeCameoOverlay(playback: store.hoorayPlayback,
+            visible: claudeAnimationVisible && tab == .overview && store.hasLoaded
+                && store.lastError == nil && !UsageLimitsApp.isUITesting,
+            animateFigure: store.settings.animateClaudeCodeIcon,
+            openingClaimed: { store.openingClaimed }))
     }
 
     private var tabs: some View {

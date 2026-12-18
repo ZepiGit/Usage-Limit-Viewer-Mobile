@@ -16,13 +16,16 @@ struct WidgetPresetsScreen: View {
             Section {
                 Text("Choose Custom when editing a widget, then select one of these layouts. Each layout keeps its own account selection and order.")
                     .foregroundStyle(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Left or used follows Settings › Display, like Overview. Ring widgets keep the side in VoiceOver, not as a visible caption.")
                     .foregroundStyle(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("widget-mode-guidance")
                 WidgetLayoutArtwork(mode: store.settings.percentDisplay)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 Text("Static artwork. Add a widget from the Home Screen gallery; touch and hold it to edit its content. System tint, size and update timing are controlled by WidgetKit.")
                     .foregroundStyle(colors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .listRowBackground(colors.surface)
             Section(header: LedgerHeader(String(localized: "Custom layouts"))) {
@@ -31,11 +34,14 @@ struct WidgetPresetsScreen: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(preset.name).foregroundStyle(colors.ink)
-                                Text("\(preset.accountIDs.filter { id in store.accounts.contains { $0.account.id == id } }.count) accounts").usageFont(.small).foregroundStyle(colors.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("\(preset.accountIDs.filter { id in store.accounts.contains { $0.account.id == id } }.count) accounts")
+                                    .usageFont(.small).foregroundStyle(colors.muted)
                             }
-                            Spacer()
+                            Spacer(minLength: 12)
                             Image(systemName: "chevron.right").foregroundStyle(colors.faint)
                         }
+                        .frame(minHeight: 44)
                     }
                 }
                 .onDelete { offsets in
@@ -51,7 +57,9 @@ struct WidgetPresetsScreen: View {
                 }
                 Button("New custom layout") {
                     editing = WidgetPreset(name: String(localized: "Custom \(presets.count + 1)"), accountIDs: [])
-                }.disabled(!loaded)
+                }
+                .frame(minHeight: 44)
+                .disabled(!loaded)
             }
             .listRowBackground(colors.surface)
             if let error { Section { NoticeLine(message: error, dot: colors.negative) }.listRowBackground(colors.surface) }
@@ -139,7 +147,10 @@ private struct WidgetPresetEditor: View {
     var body: some View {
         NavigationStack {
             List {
-                Section(header: LedgerHeader(String(localized: "Layout name"))) { TextField("Name", text: $name) }
+                Section(header: LedgerHeader(String(localized: "Layout name"))) {
+                    TextField("Name", text: $name)
+                        .ledgerField()
+                }
                     .listRowBackground(colors.surface)
                 Section(header: LedgerHeader(String(localized: "Preview"))) {
                     HStack(spacing: 12) {
@@ -162,7 +173,10 @@ private struct WidgetPresetEditor: View {
                                 } label: {
                                     Image(systemName: selected.contains(id) ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(selected.contains(id) ? colors.ink : colors.faint)
-                                }.buttonStyle(.plain).accessibilityLabel("Show \(usage.account.label)")
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).accessibilityLabel("Show \(usage.account.label)")
                                     .accessibilityValue(DisplayText.selection(selected.contains(id)))
                                 ProviderBadge(provider: usage.account.provider)
                                 VStack(alignment: .leading, spacing: 2) {

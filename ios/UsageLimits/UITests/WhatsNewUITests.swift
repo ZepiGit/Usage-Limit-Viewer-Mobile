@@ -27,8 +27,8 @@ final class WhatsNewUITests: XCTestCase {
         defer { app.terminate() }
         let title = app.staticTexts["whats-new-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
-        XCTAssertEqual(title.label, "What’s new in 0.6.0")
-        XCTAssertTrue(app.staticTexts["Check daily usage trends and forecasts for each limit."].exists)
+        XCTAssertEqual(title.label, "What’s new in 0.6.1")
+        XCTAssertTrue(app.staticTexts["Did a little skadoodlido on the design"].exists)
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "usagelimits://account/removed")))
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
@@ -52,16 +52,16 @@ final class WhatsNewUITests: XCTestCase {
         defer { app.terminate() }
         let title = app.staticTexts["whats-new-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
-        XCTAssertEqual(title.label, "Neu in 0.6.0")
+        XCTAssertEqual(title.label, "Neu in 0.6.1")
         let close = app.buttons["whats-new-close"]
         XCTAssertEqual(close.label, "Schließen")
         XCTAssertTrue(close.isHittable)
-        let backup = app.staticTexts["In den nach Themen geordneten Einstellungen findest du jetzt auch verschlüsselte Backups."]
+        let designBullet = app.staticTexts["Ein kleines Skadoodlido am Design gemacht"]
         for _ in 0..<8 {
-            if backup.exists && backup.isHittable { break }
+            if designBullet.exists && designBullet.isHittable { break }
             app.scrollViews["whats-new-scroll"].swipeUp()
         }
-        XCTAssertTrue(backup.isHittable)
+        XCTAssertTrue(designBullet.isHittable)
         XCTAssertTrue(close.isHittable)
         app.terminate()
         app.launchArguments.removeAll { $0 == "-legacy-install" }

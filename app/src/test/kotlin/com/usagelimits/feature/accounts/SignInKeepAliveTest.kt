@@ -21,6 +21,7 @@ import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.ProviderRegistry
 import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
+import com.usagelimits.ui.ClaudeCameoState
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -137,6 +138,7 @@ class SignInKeepAliveTest {
     fun `a device code login holds the pending icon switch until it ends`() {
         AppIcon.select(AppIcon.GAUGE_COIN)
         val vm = viewModelFor(FakeProvider(LoginChallenge.DeviceCode("ABCD|x", "https://example.test/d", null, 0L, 5000L)))
+        (app as UsageLimitsApp).cameo = ClaudeCameoState(roll = { 99 })
         val activity = Robolectric.buildActivity(UsageLimitsActivity::class.java)
         try {
             vm.startLogin(app, ProviderId.CLAUDE)
