@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
@@ -17,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usagelimits.R
@@ -42,6 +43,7 @@ import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.core.settings.OverviewShowFirst
 import com.usagelimits.feature.overview.OverviewLayoutPreview
 import com.usagelimits.feature.overview.windowLabel
+import com.usagelimits.ui.components.LargeTextFontScale
 import com.usagelimits.ui.components.FigureWithSide
 import com.usagelimits.ui.components.RuleDivider
 import com.usagelimits.ui.components.Segment
@@ -58,14 +60,26 @@ import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageType
 import java.math.BigDecimal
 import java.time.ZoneId
-import androidx.compose.foundation.layout.heightIn
+
+@Composable
+internal fun SettingsSegments(content: @Composable () -> Unit) {
+    if (LocalDensity.current.fontScale >= LargeTextFontScale) {
+        FlowRow(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) { content() }
+    } else {
+        SegmentedRow(Modifier.selectableGroup(), content)
+    }
+}
 
 @Composable
 internal fun DisplaySettings(mode: PercentDisplay, onModeChange: (PercentDisplay) -> Unit) {
     UsageCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingTitle(R.string.settings_percent_display_title, R.string.settings_percent_display_subtitle)
-            SegmentedRow {
+            SettingsSegments {
                 for (choice in PercentDisplay.entries) {
                     Segment(stringResource(percentSideCaptionRes(choice)), mode == choice, { onModeChange(choice) })
                 }
@@ -74,11 +88,15 @@ internal fun DisplaySettings(mode: PercentDisplay, onModeChange: (PercentDisplay
                 val claude = PreviewAccounts.first()
                 val window = claude.snapshot!!.windows.first()
                 val reading = window.presentation(ReadingValidity.CURRENT, mode)
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.Bottom,
+                ) {
                     Text(
                         stringResource(R.string.settings_display_preview_sample,
                             claude.account.title(showTier = true), windowLabel(window)),
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                         color = UsageColors.Muted,
                     )
                     FigureWithSide(percentFigureText(reading.token), stringResource(percentSideWordRes(reading.side)),
@@ -102,9 +120,9 @@ internal fun OverviewSettings(
     onManageCredits: (() -> Unit)?,
 ) {
     UsageCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingTitle(R.string.settings_overview_layout_title, R.string.settings_overview_layout_subtitle)
-            SegmentedRow {
+            SettingsSegments {
                 Segment(stringResource(R.string.settings_overview_list), settings.overviewLayout == OverviewLayout.LIST,
                     { onLayoutChange(OverviewLayout.LIST) })
                 Segment(stringResource(R.string.settings_overview_dials), settings.overviewLayout == OverviewLayout.DIALS,
@@ -120,7 +138,7 @@ internal fun OverviewSettings(
             if (settings.overviewShowCredits) {
                 RuleDivider()
                 SettingTitle(R.string.settings_credit_layout_title, R.string.settings_credit_layout_subtitle)
-                SegmentedRow {
+                SettingsSegments {
                     Segment(stringResource(R.string.settings_credit_normal), settings.overviewCreditLayout == OverviewCreditLayout.NORMAL,
                         { onCreditLayoutChange(OverviewCreditLayout.NORMAL) })
                     Segment(stringResource(R.string.settings_credit_compact), settings.overviewCreditLayout == OverviewCreditLayout.COMPACT,
@@ -128,16 +146,11 @@ internal fun OverviewSettings(
                 }
                 RuleDivider()
                 SettingTitle(R.string.settings_overview_show_first_title, R.string.settings_overview_show_first_subtitle)
-                val choices: @Composable () -> Unit = {
+                SettingsSegments {
                     Segment(stringResource(R.string.settings_overview_usage_providers), settings.overviewShowFirst == OverviewShowFirst.USAGE_PROVIDERS,
                         { onShowFirstChange(OverviewShowFirst.USAGE_PROVIDERS) })
                     Segment(stringResource(R.string.settings_credit_layout_title), settings.overviewShowFirst == OverviewShowFirst.CREDIT_ACCOUNTS,
                         { onShowFirstChange(OverviewShowFirst.CREDIT_ACCOUNTS) })
-                }
-                if (LocalDensity.current.fontScale >= 1.4f) {
-                    FlowRow(Modifier.fillMaxWidth().selectableGroup()) { choices() }
-                } else {
-                    SegmentedRow(content = choices)
                 }
             }
             RuleDivider()
@@ -149,7 +162,7 @@ internal fun OverviewSettings(
             )
             if (onManageCredits != null) {
                 RuleDivider()
-                TextAction(stringResource(R.string.credit_manage), onManageCredits, Modifier.heightIn(min = 48.dp))
+                TextAction(stringResource(R.string.credit_manage), onManageCredits)
             }
             SettingsPreview { OverviewLayoutPreview(PreviewAccounts, PreviewCredits, settings, PreviewNow, PreviewZone) }
         }
@@ -159,7 +172,8 @@ internal fun OverviewSettings(
 @Composable
 private fun SettingTitle(title: Int, subtitle: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
+        Text(stringResource(title), Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
         Text(stringResource(subtitle), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
     }
 }

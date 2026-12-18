@@ -324,6 +324,7 @@ struct NoticeLine: View {
                 Text(verbatim: DisplayText.stored(message))
                     .usageFont(.body)
                     .foregroundStyle(retry == nil ? colors.muted : colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let retry {
                 Button("Retry", action: retry).buttonStyle(TextActionStyle())
@@ -346,7 +347,10 @@ struct InkButtonStyle: ButtonStyle {
             .usageFont(.bodyStrong)
             .foregroundStyle(isEnabled ? colors.onInk : colors.muted)
             .padding(.horizontal, 16)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44, maxWidth: fullWidth ? .infinity : nil,
+                minHeight: 44)
+            .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
                     .fill(isEnabled ? colors.ink.opacity(configuration.isPressed ? 0.85 : 1) : colors.raised))
@@ -368,7 +372,10 @@ struct OutlineButtonStyle: ButtonStyle {
             .usageFont(.bodyStrong)
             .foregroundStyle(isEnabled ? (label ?? colors.ink) : colors.muted)
             .padding(.horizontal, 16)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44, maxWidth: fullWidth ? .infinity : nil,
+                minHeight: 44)
+            .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
                     .fill(configuration.isPressed ? colors.raised : Color.clear))
@@ -390,7 +397,8 @@ struct TextActionStyle: ButtonStyle {
         configuration.label
             .usageFont(.bodyStrong)
             .foregroundStyle(isEnabled ? (label ?? colors.ink) : colors.muted)
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.7 : 1)
             .pressRelease(isPressed: configuration.isPressed)
     }
@@ -410,6 +418,7 @@ private struct LedgerFieldModifier: ViewModifier {
             .foregroundStyle(colors.ink)
             .tint(colors.ink)
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(minHeight: 48)
             .background(colors.surface)
             .clipShape(RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous))
@@ -450,6 +459,8 @@ struct LedgerHeader: View {
 
     var body: some View {
         Text(text).usageFont(.bodyStrong).foregroundStyle(colors.muted).textCase(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -476,8 +487,9 @@ struct SegmentedRow: View {
                         Text(option.title)
                             .usageFont(option.selected ? .bodyStrong : .body)
                             .foregroundStyle(option.selected ? colors.ink : colors.muted)
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .frame(minWidth: 44, minHeight: 36)
                             .background(
                                 RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
                                     .fill(option.selected ? colors.raised : Color.clear))
@@ -490,7 +502,7 @@ struct SegmentedRow: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: UsageRadius.control, style: .continuous)
-                    .stroke(colors.rule, lineWidth: 1)
+                    .stroke(colors.control, lineWidth: 1)
                     .padding(.vertical, 4))
             // On the row, not on each cell: the selected label is heavier and so a little wider,
             // and its neighbours and the frame have to move with it while the fill changes hands.

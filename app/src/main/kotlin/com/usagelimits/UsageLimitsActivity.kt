@@ -24,9 +24,11 @@ import com.usagelimits.ui.theme.colors
 import com.usagelimits.feature.settings.AppIcon
 import com.usagelimits.feature.update.UpdatePrompt
 import com.usagelimits.core.oauth.SignInKeepAliveService
+import com.usagelimits.core.update.UpdateState
 import com.usagelimits.core.update.packageInfoFor
 import com.usagelimits.navigation.ExternalRequest
 import com.usagelimits.navigation.UsageLimitsNavigation
+import com.usagelimits.ui.ClaudeCameoOverlay
 import com.usagelimits.ui.theme.UsageLimitsTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -81,7 +83,8 @@ class UsageLimitsActivity : ComponentActivity() {
             }
         })
 
-        val container = (application as UsageLimitsApp).container
+        val app = application as UsageLimitsApp
+        val container = app.container
 
         // Persist before opening the optional dialog: recreation must not ask again, even
         // while the first request is still awaiting a response. Settings offers the next try.
@@ -111,13 +114,19 @@ class UsageLimitsActivity : ComponentActivity() {
             ) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.usagelimits.ui.LocalAnimateClaudeCodeIcon provides settings.animateClaudeCodeIcon,
-                    com.usagelimits.ui.LocalHoorayPlayback provides (application as UsageLimitsApp).hoorayPlayback,
+                    com.usagelimits.ui.LocalHoorayPlayback provides app.hoorayPlayback,
                 ) {
                     UsageLimitsNavigation(container, windowSizeClass, pending.value, ::handled)
-                    UpdatePrompt((application as UsageLimitsApp).appUpdates, BuildConfig.VERSION_NAME)
+                    val updateState = app.appUpdates.state.collectAsState().value
+                    ClaudeCameoOverlay(
+                        state = app.cameo,
+                        dialogVisible = whatsNewVisible.value || updateState !is UpdateState.Hidden,
+                        claimingHooray = { app.mainOpening.job?.isActive == true },
+                    )
+                    UpdatePrompt(app.appUpdates, BuildConfig.VERSION_NAME)
                     com.usagelimits.feature.update.WhatsNewPrompt(
                         visible = whatsNewVisible.value,
-                        updateState = (application as UsageLimitsApp).appUpdates.state.collectAsState().value,
+                        updateState = updateState,
                         installedVersion = BuildConfig.VERSION_NAME,
                         onDismiss = { whatsNewVisible.value = false },
                     )
@@ -149,7 +158,9 @@ class UsageLimitsActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as UsageLimitsApp).mainOpening.activityStarted(main = true)
+        val app = application as UsageLimitsApp
+        app.mainOpening.activityStarted(main = true)
+        app.cameo.started()
         if (!whatsNewClaimed) {
             whatsNewClaimed = true
             whatsNewVisible.value = whatsNewMarker.claim(
@@ -160,8 +171,10 @@ class UsageLimitsActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        val app = application as UsageLimitsApp
+        app.cameo.stopped(isChangingConfigurations)
         super.onStop()
-        if (!isChangingConfigurations) (application as UsageLimitsApp).mainOpening.interrupt()
+        if (!isChangingConfigurations) app.mainOpening.interrupt()
         // Disabling the launcher alias mid sign-in can drop the task under the browser tab.
         if (!isChangingConfigurations && !SignInKeepAliveService.signingIn) AppIcon.applyPending(this)
     }

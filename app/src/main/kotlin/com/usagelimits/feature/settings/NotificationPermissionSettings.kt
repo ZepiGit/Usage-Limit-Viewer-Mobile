@@ -186,12 +186,13 @@ internal fun NotificationPermissionSettings(permission: NotificationPermissionSt
             color = UsageColors.Ink,
         )
         if (!permission.allowed) {
+            Spacer(Modifier.height(4.dp))
             Text(
                 stringResource(R.string.settings_notifications_blocked_note),
                 style = MaterialTheme.typography.bodyMedium,
                 color = UsageColors.Muted,
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             OutlineButton(
                 stringResource(if (permission.requestable) R.string.settings_allow_notifications
                     else R.string.settings_open_notification_settings),

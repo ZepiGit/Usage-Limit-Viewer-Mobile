@@ -64,7 +64,7 @@ public final class UIBezierPath {
 public final class UIGraphicsImageRendererContext {}
 
 public final class UIGraphicsImageRenderer {
-    public init(size: AppleShims.CGSize) {}
+    public init(size: CGSize) {}
     public func image(actions: (UIGraphicsImageRendererContext) -> Void) -> UIImage { UIImage() }
 }
 

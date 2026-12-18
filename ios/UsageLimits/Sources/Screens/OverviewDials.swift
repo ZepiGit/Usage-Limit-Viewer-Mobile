@@ -6,8 +6,8 @@ struct OverviewDials: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .headline) private var appColumnWidth: Double = 140
-    @ScaledMetric(relativeTo: .caption) private var previewColumnWidth: Double = 100
+    @ScaledMetric(relativeTo: .headline) private var appColumnWidth: CGFloat = 136
+    @ScaledMetric(relativeTo: .caption) private var previewColumnWidth: CGFloat = 100
 
     let entries: [OverviewProjection.Entry]
     let now: Date
@@ -26,27 +26,32 @@ struct OverviewDials: View {
         } else if preview {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 8) { cells(identities) }
-                    .frame(minWidth: columnWidth * 2 + 8)
+                    .frame(minWidth: max(88, previewColumnWidth) * 2 + 8)
+                    .fixedSize(horizontal: true, vertical: false)
                 singleColumn(identities)
             }
         } else {
             ViewThatFits(in: .horizontal) {
-                LazyVGrid(columns: [
-                    GridItem(.flexible(minimum: columnWidth), spacing: 10),
-                    GridItem(.flexible(minimum: columnWidth), spacing: 10)
-                ], spacing: 10) {
-                    cells(identities)
+                if entries.count > 1 {
+                    grid(identities, columns: 3, minimum: max(136, appColumnWidth))
                 }
-                .frame(minWidth: columnWidth * 2 + 10)
+                grid(identities, columns: 2, minimum: max(136, appColumnWidth))
                 singleColumn(identities)
             }
         }
     }
 
-    private var columnWidth: Double { preview ? previewColumnWidth : appColumnWidth }
+    private func grid(_ identities: [String: SameProviderIdentity], columns: Int, minimum: CGFloat) -> some View {
+        let spacing: CGFloat = 12
+        let item = GridItem(.flexible(minimum: minimum), spacing: spacing, alignment: .top)
+        return LazyVGrid(columns: Array(repeating: item, count: columns), spacing: spacing) {
+            cells(identities)
+        }
+        .frame(minWidth: minimum * CGFloat(columns) + spacing * CGFloat(columns - 1))
+    }
 
     private func singleColumn(_ identities: [String: SameProviderIdentity]) -> some View {
-        VStack(spacing: 10) { cells(identities) }
+        VStack(spacing: preview ? 8 : 12) { cells(identities) }
     }
 
     @ViewBuilder private func cells(_ identities: [String: SameProviderIdentity]) -> some View {
@@ -58,14 +63,16 @@ struct OverviewDials: View {
         }
         if !preview, let addAccount {
             Button(action: addAccount) {
-                VStack(spacing: 10) {
-                    Image(systemName: "plus").font(.system(size: 28)).accessibilityHidden(true)
-                    Text("Add account").usageFont(.body)
+                VStack(spacing: 8) {
+                    Image(systemName: "plus").usageFont(.title).accessibilityHidden(true)
+                    Text("Add account").usageFont(.bodyStrong)
                 }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(colors.muted)
                 .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 178)
-                .contentShape(RoundedRectangle(cornerRadius: 16))
+                .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
+                .contentShape(RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
             }
             .buttonStyle(OverviewDialButtonStyle(dashed: true))
             .accessibilityLabel(String(localized: "Add account"))
@@ -125,7 +132,7 @@ private struct OverviewDialTile: View {
                 .accessibilityIdentifier("overview-dial-\(entry.id)")
         } else {
             tile
-                .background(colors.surface, in: RoundedRectangle(cornerRadius: 16))
+                .background(colors.surface, in: RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
                 .accessibilityValue(value)
@@ -135,7 +142,7 @@ private struct OverviewDialTile: View {
 
     private func content(_ presentation: WindowPresentation, row: GlanceRow?,
                          validity: ReadingValidity, severity: Severity, identity: String?) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: preview ? 8 : 12) {
             ZStack {
                 ring(presentation, row: row)
                 VStack(spacing: preview ? 2 : 4) {
@@ -171,11 +178,10 @@ private struct OverviewDialTile: View {
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, preview ? 12 : 16)
+        .padding(.vertical, preview ? 12 : 16)
         .padding(.horizontal, 12)
-        .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, minHeight: preview ? nil : 180, alignment: .top)
+        .contentShape(RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
     }
 
     private func ring(_ presentation: WindowPresentation, row: GlanceRow?) -> some View {
@@ -267,10 +273,10 @@ private struct OverviewDialButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? colors.raised : dashed ? Color.clear : colors.surface,
-                in: RoundedRectangle(cornerRadius: 16))
+                in: RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
             .overlay {
                 if dashed {
-                    RoundedRectangle(cornerRadius: 16)
+                    RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous)
                         .stroke(colors.control, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 }
             }

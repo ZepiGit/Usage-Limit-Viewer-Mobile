@@ -12,7 +12,8 @@ struct AppearanceSettings: View {
         Section(header: LedgerHeader(String(localized: "Appearance"))) {
             preview
             Text("Theme").usageFont(.bodyStrong)
-            LazyVGrid(columns: columns, spacing: 8) {
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(AppearanceTheme.allCases, id: \.self) { theme in
                     Button { settings.appearanceTheme = theme } label: {
                         HStack(spacing: 8) {
@@ -20,7 +21,7 @@ struct AppearanceSettings: View {
                             Text(theme.label).usageFont(.body)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .padding(.horizontal, 8)
                     }
                     .buttonStyle(AppearanceChoiceStyle(selected: settings.appearanceTheme == theme))
@@ -31,11 +32,12 @@ struct AppearanceSettings: View {
             Text("Colours of the app. Widgets keep their own panel style.")
                 .usageFont(.small).foregroundStyle(colors.muted)
             Text("Text font").usageFont(.bodyStrong)
-            LazyVGrid(columns: columns, spacing: 8) {
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(AppearanceTextFont.allCases, id: \.self) { font in
                     Button { settings.appearanceTextFont = font } label: {
                         Text(font.label).usageFont(.body)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 48)
                             .padding(.horizontal, 8)
                     }
                     .environment(\.usageAppearance, sample(text: font))
@@ -46,7 +48,8 @@ struct AppearanceSettings: View {
             }
             Text("Used for all text in the app.").usageFont(.small).foregroundStyle(colors.muted)
             Text("Figure font").usageFont(.bodyStrong)
-            LazyVGrid(columns: columns, spacing: 8) {
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(AppearanceFigureFont.allCases, id: \.self) { font in
                     Button { settings.appearanceFigureFont = font } label: {
                         VStack(spacing: 4) {
@@ -54,7 +57,7 @@ struct AppearanceSettings: View {
                             Text(verbatim: font.label).usageFont(.small)
                                 .foregroundStyle(colors.muted)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 60)
+                        .frame(maxWidth: .infinity, minHeight: 64)
                         .padding(8)
                     }
                     .environment(\.usageAppearance, sample(figure: font))
@@ -71,7 +74,7 @@ struct AppearanceSettings: View {
     }
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(minimum: 100)), count: typeSize >= .accessibility1 ? 1 : 2)
+        Array(repeating: GridItem(.flexible(minimum: 100), spacing: 12), count: typeSize >= .accessibility3 ? 1 : 2)
     }
 
     private func sample(text: AppearanceTextFont? = nil, figure: AppearanceFigureFont? = nil) -> UsageAppearance {

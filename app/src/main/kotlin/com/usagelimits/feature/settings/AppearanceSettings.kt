@@ -5,9 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,9 +34,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usagelimits.R
@@ -46,6 +53,7 @@ import com.usagelimits.core.settings.FigureFont
 import com.usagelimits.core.settings.TextFont
 import com.usagelimits.core.time.Countdown
 import com.usagelimits.ui.components.FigureWithSide
+import com.usagelimits.ui.components.adaptiveGrid
 import com.usagelimits.ui.components.UsageBar
 import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.percentSideWordRes
@@ -72,24 +80,76 @@ fun AppearanceSettings(
     UsageCard {
         AppearancePreview(settings)
         Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.settings_appearance_theme),
-            style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Text(stringResource(R.string.settings_appearance_theme_subtitle),
-            style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+        AppearanceHeading(R.string.settings_appearance_theme, R.string.settings_appearance_theme_subtitle)
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in 0..1) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (column in 0..1) {
-                        val theme = AppTheme.entries[row * 2 + column]
-                        ThemeTile(theme, settings.appTheme == theme, { onAppThemeChange(theme) }, Modifier.weight(1f))
-                    }
-                }
-            }
+        AppearanceGrid(AppTheme.entries, maxColumns = 2, minTileWidth = 136.dp) { theme, tile ->
+            ThemeTile(theme, settings.appTheme == theme, { onAppThemeChange(theme) }, tile)
         }
         Spacer(Modifier.height(16.dp))
         AppearanceFonts(settings, onTextFontChange, onFigureFontChange)
     }
+}
+
+@Composable
+internal fun AppearanceHeading(@StringRes title: Int, @StringRes subtitle: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(title), Modifier.semantics { heading() },
+            style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
+        Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+    }
+}
+
+@Composable
+internal fun <T> AppearanceGrid(
+    choices: List<T>,
+    maxColumns: Int,
+    minTileWidth: Dp,
+    content: @Composable (T, Modifier) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 8.dp
+        val grid = adaptiveGrid(maxWidth, LocalDensity.current.fontScale, maxColumns, minTileWidth, gap)
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (start in choices.indices step grid.columns) {
+                val count = minOf(grid.columns, choices.size - start)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = grid.inset(count)).height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    repeat(count) { column ->
+                        content(choices[start + column], Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppearanceChoice(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Center,
+    content: @Composable () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.small
+    val stroke = when {
+        focused -> 3.dp
+        selected -> 2.dp
+        else -> 1.dp
+    }
+    Column(
+        modifier.heightIn(min = 48.dp).clip(shape)
+            .background(if (selected) UsageColors.Raised else UsageColors.Surface)
+            .border(stroke, if (focused || selected) UsageColors.Ink else UsageColors.Rule, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .selectable(selected, interactionSource = null, indication = ripple(), role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) { content() }
 }
 
 @Composable
@@ -106,9 +166,9 @@ private fun AppearancePreview(settings: AppSettings) {
     ) {
         Text(stringResource(R.string.settings_appearance_preview).uppercase(locale),
             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.66.sp), color = UsageColors.Faint)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.settings_appearance_preview_account), Modifier.weight(1f),
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_appearance_preview_account), Modifier.padding(end = 8.dp),
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 color = UsageColors.Ink)
             FigureWithSide(percentFigureText(presentation.token), stringResource(percentSideWordRes(presentation.side)),
@@ -127,9 +187,8 @@ private fun ThemeTile(theme: AppTheme, selected: Boolean, onClick: () -> Unit, m
     val shape = RoundedCornerShape(8.dp)
     val palette = theme.colors
     Row(
-        modifier.heightIn(min = 48.dp)
-            .border(2.dp, if (focused) UsageColors.Ink else Color.Transparent, shape)
-            .padding(4.dp).clip(shape)
+        modifier.border(2.dp, if (focused) UsageColors.Ink else Color.Transparent, shape)
+            .padding(4.dp).heightIn(min = 48.dp).clip(shape)
             .border(if (selected) 2.dp else 1.dp, if (selected) UsageColors.Ink else UsageColors.Rule, shape)
             .onFocusChanged { focused = it.isFocused }
             .selectable(selected, interactionSource = null, indication = ripple(), role = Role.RadioButton, onClick = onClick)

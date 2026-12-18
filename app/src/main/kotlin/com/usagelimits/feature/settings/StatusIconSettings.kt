@@ -2,12 +2,14 @@ package com.usagelimits.feature.settings
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -83,7 +85,7 @@ internal fun StatusIconSettings(
         // Notifications as a whole are the notification card's to fix; a category switched off
         // on its own is fixed in its own settings, which alerts do not share.
         if (permission.allowed && permission.statusIconsBlocked) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             OutlineButton(
                 stringResource(R.string.settings_status_icons_open_category),
                 onClick = permission::openStatusIconSettings,
@@ -100,18 +102,21 @@ internal fun StatusIconSettings(
                 credits.forEach { include(creditPinId(it.id)) }
             }
             val full = pinned.size >= MAX_PINNED_ACCOUNTS
-            RuleDivider()
+            RuleDivider(Modifier.padding(vertical = 12.dp))
             Text(
                 stringResource(R.string.settings_status_icons_choose),
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = UsageColors.Ink,
             )
+            Spacer(Modifier.height(4.dp))
             Text(
                 stringResource(R.string.settings_status_icons_pinned_count, pinned.size, MAX_PINNED_ACCOUNTS),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 color = UsageColors.Muted,
             )
+            Spacer(Modifier.height(8.dp))
             if (accounts.isEmpty() && credits.isEmpty()) {
                 Text(
                     stringResource(R.string.settings_status_icons_no_accounts),
@@ -120,15 +125,16 @@ internal fun StatusIconSettings(
                 )
             }
             accounts.forEach { usage ->
+                RuleDivider()
                 val account = usage.account
                 PinRow(account.label, account.title(), account.label, account.localId in pinned, full) {
                     onPinnedChange(account.localId, it)
                 }
             }
             if (credits.isNotEmpty()) {
-                RuleDivider()
                 val kind = stringResource(R.string.androidpins_settings_credit_balance)
                 credits.forEach { entry ->
+                    RuleDivider()
                     val id = creditPinId(entry.id)
                     val label = entry.account.label
                     val provider = entry.account.provider.displayName
@@ -145,7 +151,7 @@ internal fun StatusIconSettings(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             stringResource(R.string.settings_status_icons_note),
             style = MaterialTheme.typography.bodySmall,

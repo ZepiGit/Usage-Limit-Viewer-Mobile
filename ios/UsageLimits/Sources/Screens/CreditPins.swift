@@ -23,10 +23,12 @@ struct CreditPins: View {
             .accessibilityIdentifier("settings-lock-screen-credit")
             if store.credits.isEmpty {
                 NavigationLink("Manage credit accounts") { CreditsScreen() }
+                    .frame(minHeight: 44)
             }
             Text("Add the Credits widget to your Lock Screen. Anyone who can see it may see the selected account name and balance.")
                 .usageFont(.small)
                 .foregroundStyle(appearance.colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .listRowBackground(appearance.colors.surface)
     }

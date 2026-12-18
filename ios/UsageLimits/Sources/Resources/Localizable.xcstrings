@@ -5003,35 +5003,11 @@
         }
       }
     },
-    "Check daily usage trends and forecasts for each limit." : {
+    "Did a little skadoodlido on the design" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "Verfolge deinen täglichen Verbrauch und sieh dir die Prognose für jedes Limit an." }
-        }
-      }
-    },
-    "See when each account refreshes and get help if sign-in fails." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "Sieh, wann jedes Konto aktualisiert wird und was bei Anmeldeproblemen hilft." }
-        }
-      }
-    },
-    "Pin a balance to your Lock Screen, set low credit alerts and choose quiet hours." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "Hefte ein Guthaben an den Sperrbildschirm, lass dich bei niedrigem Guthaben warnen und lege Ruhezeiten fest." }
-        }
-      }
-    },
-    "Find encrypted backups in Settings, now grouped by topic." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "In den nach Themen geordneten Einstellungen findest du jetzt auch verschlüsselte Backups." }
+          "stringUnit" : { "state" : "translated", "value" : "Ein kleines Skadoodlido am Design gemacht" }
         }
       }
     },

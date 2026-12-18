@@ -1,0 +1,18 @@
+{
+  "description": "Decide whether the Claude Code figure makes a cameo (peeks in or walks across the screen) each time the app's main window comes to the foreground. No cameo on the first foreground of a process (coldStart: a cold launch, so launch frames and first-frame checks never contain it). No cameo when motion is not allowed (system reduced motion / animator scale 0, or the app's animations are off) or when the 'Animate Claude Code icon' setting is off. No cameo while a previous cameo in this process ended fewer than 20 whole minutes ago (minutesSinceLast is null when there was none). Otherwise roll is a uniformly drawn integer 0...99: roll 20 or above is no cameo; below 20 the variant is roll modulo 5: 0 peekLeft, 1 peekRight, 2 peekBottom, 3 walkLeftToRight, 4 walkRightToLeft.",
+  "cases": [
+    {"name": "motion off", "roll": 0, "coldStart": false, "motionAllowed": false, "animateFigure": true, "minutesSinceLast": null, "cameo": "none"},
+    {"name": "figure animation setting off", "roll": 0, "coldStart": false, "motionAllowed": true, "animateFigure": false, "minutesSinceLast": null, "cameo": "none"},
+    {"name": "first cameo, lowest roll", "roll": 0, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "peekLeft"},
+    {"name": "peek right", "roll": 1, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "peekRight"},
+    {"name": "peek bottom", "roll": 7, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "peekBottom"},
+    {"name": "walk left to right", "roll": 13, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "walkLeftToRight"},
+    {"name": "walk right to left, highest winning roll", "roll": 19, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "walkRightToLeft"},
+    {"name": "first losing roll", "roll": 20, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "none"},
+    {"name": "highest roll", "roll": 99, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "none"},
+    {"name": "cooldown still running", "roll": 3, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": 19, "cameo": "none"},
+    {"name": "cooldown just over", "roll": 3, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": 20, "cameo": "walkLeftToRight"},
+    {"name": "cold launch", "roll": 0, "coldStart": true, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": null, "cameo": "none"},
+    {"name": "just after a cameo", "roll": 0, "coldStart": false, "motionAllowed": true, "animateFigure": true, "minutesSinceLast": 0, "cameo": "none"}
+  ]
+}

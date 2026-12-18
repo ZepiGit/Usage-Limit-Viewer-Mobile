@@ -9,6 +9,7 @@ import UsageLimitsKit
 /// leaves the list when the store's clock next ticks, which it does at every reset time.
 struct ResetsScreen: View {
     @Environment(\.usageAppearance) private var appearance
+    @Environment(\.locale) private var locale
     private var colors: UsagePalette { appearance.colors }
 
     @EnvironmentObject private var store: UsageStore
@@ -21,12 +22,12 @@ struct ResetsScreen: View {
     }
 
     private var days: [Day] {
-        let calendar = Calendar.current
+        let calendar = store.presentationCalendar
         var result: [Day] = []
         for entry in store.upcomingResets {
             guard let at = entry.window.resetAt else { continue }
             let start = calendar.startOfDay(for: at)
-            if let last = result.last, last.start == start {
+            if result.last?.start == start {
                 result[result.count - 1].entries.append(entry)
             } else {
                 result.append(Day(start: start, entries: [entry]))
@@ -35,22 +36,30 @@ struct ResetsScreen: View {
         return result
     }
 
-    /// The soonest reset — the current period, and the one row that gets the data hue. The list
-    /// holds only resets still ahead, so the first row is it.
-    private var nextKey: String? {
-        store.upcomingResets.first.map { "\($0.account.id)/\($0.window.id)" }
-    }
-
     var body: some View {
         let visibleDays = days
+        let calendar = store.presentationCalendar
+        let clock = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
+            calendar: calendar, timeZone: calendar.timeZone)
         return NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if store.upcomingResets.isEmpty {
+                    if !store.hasLoaded {
+                        Text("Loading usage").usageFont(.body).foregroundStyle(colors.muted)
+                        SkeletonBar(height: 16)
+                    } else if store.registerUnreadable {
+                        UnreadableAccountRegister(identifier: "resets-register-unreadable")
+                    } else if store.container == nil && !store.isMarketingDemo {
+                        UsageCard {
+                            Text("This build cannot reach its shared storage.")
+                                .usageFont(.body).foregroundStyle(colors.ink)
+                        }
+                    } else if visibleDays.isEmpty {
                         DashedBox {
                             Text("Nothing scheduled")
-                                .usageFont(.body)
+                                .usageFont(.section)
                                 .foregroundStyle(colors.ink)
+                                .accessibilityAddTraits(.isHeader)
                             Text("Reset times appear here once a provider reports one.")
                                 .usageFont(.body)
                                 .foregroundStyle(colors.muted)
@@ -59,22 +68,24 @@ struct ResetsScreen: View {
                     } else {
                         ForEach(visibleDays, id: \.start) { day in
                             Text(dayTitle(day.start))
-                                .usageFont(.smallStrong)
+                                .usageFont(.bodyStrong)
                                 .foregroundStyle(colors.muted)
-                                .padding(.top, 16)
+                                .padding(.top, day.start == visibleDays.first?.start ? 0 : 12)
                                 .accessibilityAddTraits(.isHeader)
                                 .listItemMotion(armed: listMotionArmed)
                             // One card per day, split by hairlines: a card per reset is a stack
                             // of identical boxes with nothing to tell one from the next.
                             UsageCard(padding: 0, spacing: 0) {
-                                ForEach(Array(day.entries.enumerated()), id: \.offset) { index, entry in
+                                ForEach(day.entries.indices, id: \.self) { index in
+                                    let entry = day.entries[index]
                                     if index > 0 { LedgerDivider() }
                                     ResetRow(
                                         account: entry.account,
                                         window: entry.window,
                                         now: store.now,
+                                        clock: entry.window.resetAt?.formatted(clock) ?? "—",
                                         mode: store.settings.percentDisplay,
-                                        isNext: nextKey == "\(entry.account.id)/\(entry.window.id)")
+                                        isNext: index == 0 && day.start == visibleDays.first?.start)
                                 }
                             }
                             .listItemMotion(armed: listMotionArmed)
@@ -96,13 +107,12 @@ struct ResetsScreen: View {
 
     /// "Today", "Tomorrow", then the weekday and date.
     private func dayTitle(_ start: Date) -> String {
-        let calendar = Calendar.current
+        let calendar = store.presentationCalendar
         if calendar.isDate(start, inSameDayAs: store.now) { return String(localized: "Today") }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: store.now),
             calendar.isDate(start, inSameDayAs: tomorrow) { return String(localized: "Tomorrow") }
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("EEEdMMM")
-        return formatter.string(from: start)
+        return start.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .weekday(.abbreviated).day().month(.abbreviated))
     }
 }
 
@@ -115,6 +125,7 @@ private struct ResetRow: View {
     private var accountLabel: String { account.label }
     let window: UsageWindow
     let now: Date
+    let clock: String
     /// Only the spoken sentence carries a percentage on this row.
     let mode: PercentDisplay
     /// The first reset still ahead: its countdown takes the data hue and it gets a rule on its
@@ -127,23 +138,32 @@ private struct ResetRow: View {
             #if DEBUG
             .environment(\.claudeAnimationDiagnosticID, "reset:\(account.id)")
             #endif
-            if typeSize >= .accessibility1 {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack { mark; labels }
-                    clockText
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    clockText.frame(minWidth: 64, alignment: .trailing)
+                    mark
+                    labels
+                    Spacer(minLength: 0)
                     remainingTime
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                clockText.frame(minWidth: 64, alignment: .trailing)
-                mark
-                labels
-                Spacer(minLength: 8)
-                remainingTime
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) { mark; labels }
+                    if typeSize >= .accessibility1 {
+                        clockText
+                        remainingTime
+                    } else {
+                        HStack(spacing: 8) {
+                            clockText
+                            Spacer(minLength: 0)
+                            remainingTime
+                        }
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, typeSize >= .accessibility1 ? 8 : 0)
+        .padding(.vertical, 8)
         .frame(minHeight: 56)
         .overlay(alignment: .leading) {
             if isNext { colors.data.frame(width: 2).padding(.vertical, 8) }
@@ -156,7 +176,7 @@ private struct ResetRow: View {
         Text(clock)
             .usageFont(.figure)
             .foregroundStyle(colors.ink)
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var mark: some View {
@@ -168,7 +188,7 @@ private struct ResetRow: View {
     private var labels: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: DisplayText.windowLabel(window.label, category: window.category, scope: window.scope))
-                .usageFont(.body)
+                .usageFont(.bodyStrong)
                 .foregroundStyle(colors.ink)
             Text(accountLabel)
                 .usageFont(.small)
@@ -181,14 +201,6 @@ private struct ResetRow: View {
         Text(countdown)
             .usageFont(.figure)
             .foregroundStyle(isNext ? colors.dataText : colors.muted)
-    }
-
-    private var clock: String {
-        guard let resetAt = window.resetAt else { return "—" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter.string(from: resetAt)
     }
 
     private var countdown: String {

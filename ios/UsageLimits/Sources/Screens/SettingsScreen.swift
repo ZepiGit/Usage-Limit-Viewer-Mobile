@@ -58,6 +58,7 @@ struct SettingsScreen: View {
                         Text("Show percentages as").accessibilityHidden(true)
                         Text("What is left, or what you have used. Applies to the whole app and to every widget.")
                             .usageFont(.small).foregroundStyle(colors.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                         Picker("Show percentages as", selection: $store.settings.percentDisplay) {
                             Text("Left").tag(PercentDisplay.left)
                             Text("Used").tag(PercentDisplay.used)
@@ -90,6 +91,7 @@ struct SettingsScreen: View {
                             .accessibilityIdentifier("settings-overview-show-credits")
                         Text("Hide prepaid balances from Overview without removing them.")
                             .usageFont(.small).foregroundStyle(colors.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                             #if DEBUG
                             .accessibilityIdentifier(creditHelpIdentifier)
                             #endif
@@ -158,9 +160,11 @@ struct SettingsScreen: View {
             Text("iOS decides when to refresh and may refresh less often.")
                 .usageFont(.small)
                 .foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
             Text(stalenessNote)
                 .usageFont(.small)
                 .foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .listRowBackground(colors.surface)
         SyncStatusSettings()
@@ -180,6 +184,7 @@ struct SettingsScreen: View {
                 isOn: $store.settings.notifications.notifyOnResetCreditExpiring)
             Text("Notify me when an unused Codex reset credit expires within 24 hours. A credit lets you reset an eligible usage limit.")
                 .usageFont(.small).foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
             Toggle("Sign-in expired", isOn: $store.settings.notifications.notifyOnAuthExpired)
         }
         .listRowBackground(colors.surface)
@@ -193,6 +198,7 @@ struct SettingsScreen: View {
             Text("Show up to three pinned usage accounts in the Lock Screen widget.")
                 .usageFont(.small)
                 .foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
             let pinnedKeys = selectedPinKeys
             ForEach(store.accounts, id: \.account.id) { usage in
                 Toggle(isOn: pinBinding(for: usage.account.pinKey)) {

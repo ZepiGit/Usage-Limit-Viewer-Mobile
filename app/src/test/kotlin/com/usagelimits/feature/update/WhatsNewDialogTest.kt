@@ -27,11 +27,11 @@ class WhatsNewDialogTest {
         val visible = mutableStateOf(true)
         compose.setContent {
             UsageLimitsTheme {
-                WhatsNewPrompt(visible.value, UpdateState.Hidden, "0.6.0") { visible.value = false }
+                WhatsNewPrompt(visible.value, UpdateState.Hidden, "0.6.1") { visible.value = false }
             }
         }
-        compose.onNodeWithText("What’s new in 0.6.0").assertIsDisplayed()
-        compose.onNodeWithText("See seven days of usage trends and forecasts for when you might hit a limit.").assertIsDisplayed()
+        compose.onNodeWithText("What’s new in 0.6.1").assertIsDisplayed()
+        compose.onNodeWithText("Did a little skadoodlido on the design").assertIsDisplayed()
         compose.onNodeWithText("Got it").assertIsDisplayed().performClick()
         compose.runOnIdle { assertFalse(visible.value) }
     }
@@ -41,20 +41,20 @@ class WhatsNewDialogTest {
     fun `German dialog is localized`() {
         compose.setContent {
             UsageLimitsTheme {
-                WhatsNewPrompt(true, UpdateState.Hidden, "0.6.0") {}
+                WhatsNewPrompt(true, UpdateState.Hidden, "0.6.1") {}
             }
         }
-        compose.onNodeWithText("Neu in 0.6.0").assertIsDisplayed()
+        compose.onNodeWithText("Neu in 0.6.1").assertIsDisplayed()
         compose.onNodeWithText("Verstanden").assertIsDisplayed()
     }
 
     @Test fun `Whats new waits for an overlapping update dialog`() {
         compose.setContent {
             UsageLimitsTheme {
-                WhatsNewPrompt(true, UpdateState.Offer(AvailableRelease(ReleaseVersion(0, 6, 1), "next.apk", "apk", "checksums")), "0.6.0") {}
+                WhatsNewPrompt(true, UpdateState.Offer(AvailableRelease(ReleaseVersion(0, 6, 2), "next.apk", "apk", "checksums")), "0.6.1") {}
             }
         }
-        compose.onNodeWithText("What’s new in 0.6.0").assertDoesNotExist()
+        compose.onNodeWithText("What’s new in 0.6.1").assertDoesNotExist()
     }
 
 }

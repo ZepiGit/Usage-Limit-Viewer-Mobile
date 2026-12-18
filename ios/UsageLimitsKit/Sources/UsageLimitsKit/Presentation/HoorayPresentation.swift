@@ -10,6 +10,8 @@ public struct HoorayPresentation: Equatable, Sendable {
 
     public init() {}
 
+    public var isPendingOrPlaying: Bool { !pending.isEmpty || !startedAt.isEmpty }
+
     public mutating func open(_ accounts: Set<String>) {
         stop()
         opening += 1

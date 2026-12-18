@@ -29,15 +29,20 @@ enum AppIconChoice: CaseIterable {
 
 struct AppIconScreen: View {
     @Environment(\.usageAppearance) private var appearance
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var colors: UsagePalette { appearance.colors }
     @State private var selected = AppIconChoice.active
     @State private var applying = false
     @State private var showError = false
     @State private var errorMessage = ""
 
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 96), spacing: 12), count: typeSize >= .accessibility3 ? 1 : typeSize >= .accessibility1 ? 2 : 3)
+    }
+
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 20) {
+            LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(AppIconChoice.allCases, id: \.self) { choice in
                     Button {
                         guard choice != selected, UIApplication.shared.supportsAlternateIcons else { return }
@@ -63,10 +68,14 @@ struct AppIconScreen: View {
                                         .stroke(selected == choice ? colors.ink : .clear, lineWidth: 1.5)
                                 }
                             Text(choice.label).usageFont(.small).foregroundStyle(colors.ink)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 100)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .frame(minHeight: 44)
                     .disabled(applying || !UIApplication.shared.supportsAlternateIcons)
                     .accessibilityLabel(choice.label)
                     .accessibilityValue(DisplayText.selection(selected == choice))

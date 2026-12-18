@@ -1,9 +1,13 @@
 package com.usagelimits.feature.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,9 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,10 +28,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -62,10 +64,10 @@ import com.usagelimits.ui.components.RuleDivider
 import com.usagelimits.ui.components.ScreenTitle
 import com.usagelimits.ui.components.SectionHeader
 import com.usagelimits.ui.components.Segment
-import com.usagelimits.ui.components.SegmentedRow
 import com.usagelimits.ui.components.TextAction
 import com.usagelimits.ui.components.ToggleRow
 import com.usagelimits.ui.components.UsageCard
+import com.usagelimits.ui.components.dotTopPadding
 import com.usagelimits.ui.text.percentFigureText
 import com.usagelimits.ui.text.rememberCountdownTexts
 import com.usagelimits.ui.theme.SeverityPalette
@@ -113,7 +115,7 @@ fun SettingsScreen(
     var policyExpanded by rememberSaveable { mutableStateOf(false) }
     var backupExpanded by rememberSaveable { mutableStateOf(false) }
     val settings = state.settings
-    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     // One permission flow for the screen: the notification card and the status icon section ask,
     // read and announce it the same way; the application observes eligibility for publication.
     val permission = rememberNotificationPermission(
@@ -168,25 +170,25 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = UsageColors.Muted,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     val healthyAbove = Severity.HEALTHY_ABOVE.toInt().toString()
                     val mediumAbove = Severity.MEDIUM_ABOVE.toInt().toString()
-                    ThresholdRow(
+                    InfoRow(
                         stringResource(SeverityPalette.labelRes(Severity.HEALTHY)),
                         stringResource(R.string.settings_threshold_above, percentFigureText(healthyAbove)),
                         UsageColors.Positive,
                     )
-                    ThresholdRow(
+                    InfoRow(
                         stringResource(SeverityPalette.labelRes(Severity.MEDIUM)),
                         stringResource(R.string.settings_threshold_range, mediumAbove, percentFigureText(healthyAbove)),
                         UsageColors.Warning,
                     )
-                    ThresholdRow(
+                    InfoRow(
                         stringResource(SeverityPalette.labelRes(Severity.LOW)),
                         stringResource(R.string.settings_threshold_range, "1", percentFigureText(mediumAbove)),
                         UsageColors.Warning,
                     )
-                    ThresholdRow(
+                    InfoRow(
                         stringResource(SeverityPalette.labelRes(Severity.EXHAUSTED)),
                         percentFigureText("0"),
                         UsageColors.Negative,
@@ -203,8 +205,8 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = UsageColors.Ink,
                 )
-                Spacer(Modifier.height(10.dp))
-                SegmentedRow {
+                Spacer(Modifier.height(8.dp))
+                SettingsSegments {
                     INTERVAL_CHOICES.forEach { minutes ->
                         Segment(
                             label = if (minutes >= 60) stringResource(R.string.countdown_hours, minutes / 60)
@@ -214,7 +216,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.settings_interval_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -234,7 +236,7 @@ fun SettingsScreen(
                     InfoRow(stringResource(R.string.settings_diag_last_attempt), diagnosticAge(state.diagnostics.lastSyncAttemptAt, nowMs))
                     InfoRow(stringResource(R.string.settings_diag_finished), diagnosticAge(state.diagnostics.lastSyncFinishedAt, nowMs))
                     InfoRow(stringResource(R.string.settings_diag_widgets_repainted), diagnosticAge(state.diagnostics.lastWidgetRefreshAt, nowMs))
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = stringResource(R.string.settings_diag_note),
                         style = MaterialTheme.typography.bodySmall,
@@ -353,12 +355,16 @@ fun SettingsScreen(
         if (backupExpanded) {
             item(key = "backup") { BackupSettings(state) }
         }
-        item { TextAction("GitHub · ZepiGit", { uriHandler.openUri("https://github.com/ZepiGit") }, color = UsageColors.Muted) }
+        item {
+            TextAction("GitHub · ZepiGit", {
+                context.startFirstAvailable(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ZepiGit")))
+            }, color = UsageColors.Muted)
+        }
     }
 }
 
 @Composable
-private fun SettingsHeading(@StringRes title: Int) {
+internal fun SettingsHeading(@StringRes title: Int) {
     SectionHeader(stringResource(title), Modifier.semantics { heading() })
 }
 
@@ -422,12 +428,13 @@ private fun BackgroundRefreshCard() {
             style = MaterialTheme.typography.titleMedium,
             color = UsageColors.Ink,
         )
+        Spacer(Modifier.height(4.dp))
         Text(
             text = stringResource(R.string.settings_background_body),
             style = MaterialTheme.typography.bodyMedium,
             color = UsageColors.Muted,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         InfoRow(
             stringResource(R.string.settings_background_use),
             stringResource(
@@ -445,17 +452,19 @@ private fun BackgroundRefreshCard() {
             InfoRow(stringResource(R.string.settings_standby_bucket), stringResource(standbyBucketRes(bucket)))
         }
         if (restrictions.severe) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Dot(UsageColors.Warning, Modifier.padding(top = 7.dp), size = 6.dp)
+                val body = MaterialTheme.typography.bodyMedium
+                val lineHeight = with(LocalDensity.current) { body.lineHeight.toDp() }
+                Dot(UsageColors.Warning, Modifier.padding(top = dotTopPadding(lineHeight)))
                 Text(
                     text = stringResource(R.string.settings_background_held_back),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = body,
                     color = UsageColors.Muted,
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         OutlineButton(stringResource(R.string.settings_open_battery_settings), { openBatterySettings(context) })
     }
 }
@@ -476,52 +485,31 @@ private fun standbyBucketRes(bucket: BackgroundRestrictions.StandbyBucket): Int 
  * The list screen needs no permission. The per-app exemption dialog does, and asking for it
  * is a Play policy matter for an app whose background work is a quota check.
  */
-private fun openBatterySettings(context: android.content.Context) {
-    val list = android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    val details = android.content.Intent(
-        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        android.net.Uri.fromParts("package", context.packageName, null),
+private fun openBatterySettings(context: Context) {
+    val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    val details = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
     )
     context.startFirstAvailable(list, details)
 }
 
 @Composable
-private fun ThresholdRow(label: String, range: String, color: androidx.compose.ui.graphics.Color) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Text(range, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = UsageColors.Muted)
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .semantics(mergeDescendants = true) {},
+private fun InfoRow(label: String, value: String, marker: Color? = null) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Text(
-            value,
-            modifier = Modifier.weight(1f, fill = false),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = UsageColors.Muted,
-        )
+        Row(
+            Modifier.padding(end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (marker != null) Dot(marker)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
+        }
+        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = UsageColors.Muted)
     }
 }

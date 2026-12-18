@@ -183,6 +183,7 @@ On Android phones, use at least one on Android 16 or later and, where available,
 - [ ] **I4, iOS 16 runtime:** on an actual supported iPhone/iPad, check native tabs/navigation, static widgets and saved light/dark first app frames; separate the system launch screen/cached scene from app-owned pixels. Repeat at largest Dynamic Type, with VoiceOver and Reduce Motion. The iOS implementation is integrated; this physical evidence remains unrun.
 - [ ] **I5, installed WidgetKit:** check edit/selection, actual family sizes, wallpaper tint/vibrancy, timeline delivery, cold/warm widget and notification taps, and the pin/upgrade behavior above. WidgetKit view renders do not establish installed-host results.
 - [ ] **I6, iOS motion from #81:** no device motion observation is recorded. Observe List insertions/removals, figure/side changes, deep-link jumps and the credit dialog Add busy mark, with Reduce Motion on and off. Check foreground return, inactive-only interruptions and the integrated next-open Hooray; Android evidence does not substitute.
+- [ ] **A17/I7, Claude Code cameo:** on an Android phone and an iPhone, enable “Animate Claude Code icon” and turn reduced motion off. Check that cold launch shows no cameo. Leave and reopen the app on Overview up to 20 times, stopping at the first peek or walk (one chance in five per eligible return). Check that taps still reach the screen underneath and the figure disappears within a few seconds. Turn reduced motion on and start a fresh process to avoid the 20-minute cooldown. Check for no cameo on 20 returns. Record the number of returns and what appeared in each mode.
 
 ## Owner responsibilities
 
@@ -195,7 +196,7 @@ Update the English and German highlights in Android’s `whats_new_*` strings an
 Choose an unused version and merge the reviewed preparation commit that sets the source version name and raises `app.versionCode`. Build the candidate without publishing: run the release workflow manually on `main` with that version and download `release-assets-<version>` from the run; its `RELEASE-METADATA.txt` names the commit. Complete the checklist with that APK, then tag that commit and push the tag:
 
 ```sh
-RELEASE_VERSION=0.6.0
+RELEASE_VERSION=0.6.1
 RELEASE_TAG="v$RELEASE_VERSION"
 RELEASE_COMMIT=<commit from RELEASE-METADATA.txt>
 gh api user --jq .login

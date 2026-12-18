@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Job
 import androidx.work.WorkManager
 import com.usagelimits.core.sync.resetTestWorkManager
+import com.usagelimits.ui.ClaudeCameoState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,7 @@ class NotificationPermissionActivityTest {
 
     @Before
     fun startBeforeFirstLaunch() = runBlocking {
+        app.cameo = ClaudeCameoState(roll = { 99 })
         app.container.settingsStore.clearNotificationPermissionHandled()
     }
 

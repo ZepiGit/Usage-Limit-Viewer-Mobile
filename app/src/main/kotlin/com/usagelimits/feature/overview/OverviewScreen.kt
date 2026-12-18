@@ -11,6 +11,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,16 +31,14 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -58,6 +57,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -106,6 +106,9 @@ import com.usagelimits.ui.AppIcons
 import com.usagelimits.core.model.claudeCodeMoodAt
 import com.usagelimits.ui.FigureSlot
 import com.usagelimits.ui.ProviderLogo
+import com.usagelimits.ui.components.InkButton
+import com.usagelimits.ui.components.adaptiveGrid
+import com.usagelimits.ui.components.LargeTextFontScale
 import com.usagelimits.ui.components.OutlineButton
 import com.usagelimits.ui.components.RuleDivider
 import com.usagelimits.ui.components.SkeletonBar
@@ -116,8 +119,6 @@ import com.usagelimits.ui.components.FadingLabel
 import com.usagelimits.ui.components.segmentLegends
 import com.usagelimits.ui.components.ConflictingAvailabilityNote
 import com.usagelimits.ui.components.SegmentLegend
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.BoxWithConstraints
 import com.usagelimits.ui.components.UsageBar
 import com.usagelimits.ui.percentFlipLabelRes
 import com.usagelimits.ui.percentSpokenClauseRes
@@ -134,7 +135,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 /** The gap between Overview's blocks; the List rows inside one card touch. */
-private val BlockGap = 12.dp
+internal val BlockGap = 12.dp
 private val CardRadius = 8.dp
 
 /**
@@ -165,7 +166,9 @@ fun OverviewScreen(
 ) {
     val listState = rememberLazyListState()
     val compactCredits = state.settings.showCompactCredits(state.credits)
-    var creditsExpanded by rememberSaveable(isCurrentDestination, compactCredits, state.settings.overviewShowCredits) {
+    // The loading placeholder has neither credits nor saved preferences yet; it must not reset a restored expansion.
+    val canExpand = !state.loaded || (compactCredits && state.settings.overviewShowCredits)
+    var creditsExpanded by rememberSaveable(isCurrentDestination, canExpand) {
         mutableStateOf(false)
     }
     // Content arriving for the first time replaces the skeleton in one cut. It is not a list
@@ -176,20 +179,24 @@ fun OverviewScreen(
     val listMotion = if (contentShown) UsageMotion.current else UsageMotion.Reduced
 
     val dials = state.settings.overviewLayout == OverviewLayout.DIALS
-    val projection = state.accounts.overviewAt(if (dials) OverviewFilter.ALL else filter, nowMs, zone, state.staleAfterMs)
+    val activeFilter = if (dials) OverviewFilter.ALL else filter
+    val projection = remember(state.accounts, activeFilter, nowMs, zone, state.staleAfterMs) {
+        state.accounts.overviewAt(activeFilter, nowMs, zone, state.staleAfterMs)
+    }
     val hasAccounts = state.loaded && state.accounts.isNotEmpty()
     val lines = if (dials) emptyMap() else listWindowLines(projection.entries, state, nowMs, zone)
     val columns = if (dials) null else rememberGridColumns(lines.values)
 
     BoxWithConstraints(modifier.fillMaxSize().background(UsageColors.Ground)) {
-        val dialColumns = dialColumnCount(maxWidth - 32.dp, LocalDensity.current.fontScale)
+        val contentWidth = maxWidth - 32.dp
+        val grid = if (dials) adaptiveGrid(contentWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap) else null
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
         ) {
             item(key = "header") {
-                OverviewHeader(state, projection, nowMs, zone, showModeChip = hasAccounts,
+                OverviewHeader(state, projection, nowMs, zone, contentWidth, showModeChip = hasAccounts,
                     onRefresh = onRefresh, onPercentDisplayChange = onPercentDisplayChange)
             }
 
@@ -221,8 +228,8 @@ fun OverviewScreen(
                             showAddCredit = !state.settings.overviewShowCredits || (compactCredits && !creditsExpanded))
                     }
                 }
-            } else if (dials) {
-                overviewDials(projection.entries, state.settings, nowMs, zone, state.staleAfterMs, dialColumns,
+            } else if (grid != null) {
+                overviewDials(projection.entries, state.settings, nowMs, zone, state.staleAfterMs, grid,
                     listMotion, onAccountClick, onAddAccount)
             } else {
                 item(key = "filters") {
@@ -251,9 +258,6 @@ fun OverviewScreen(
     }
 }
 
-private fun dialColumnCount(width: Dp, fontScale: Float): Int =
-    if (width >= 280.dp && fontScale < 1.4f) 2 else 1
-
 @Composable
 internal fun OverviewLayoutPreview(
     accounts: List<AccountUsage>, credits: List<CreditEntry>, settings: AppSettings, nowMs: Long, zone: ZoneId,
@@ -263,10 +267,11 @@ internal fun OverviewLayoutPreview(
     if (settings.creditsFirst) OverviewCreditsPreview(credits, settings, nowMs, state.staleAfterMs)
     if (settings.overviewLayout == OverviewLayout.DIALS) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = dialColumnCount(maxWidth, LocalDensity.current.fontScale)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (row in entries.chunked(columns)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val grid = adaptiveGrid(maxWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap)
+            Column(verticalArrangement = Arrangement.spacedBy(BlockGap)) {
+                for (row in entries.chunked(grid.columns)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = grid.inset(row.size)),
+                        horizontalArrangement = Arrangement.spacedBy(BlockGap)) {
                         for (entry in row) {
                             key(entry.usage.account.localId) {
                                 OverviewDialTile(entry, settings, nowMs, zone, state.staleAfterMs,
@@ -316,7 +321,7 @@ private fun LazyListScope.accountList(
         item(key = "no-match") {
             Box(
                 itemMotion(listMotion).padding(top = BlockGap).fillMaxWidth().heightIn(min = 56.dp)
-                    .clip(MaterialTheme.shapes.medium).background(UsageColors.Surface).padding(horizontal = 16.dp),
+                    .clip(MaterialTheme.shapes.medium).background(UsageColors.Surface).padding(horizontal = 16.dp, vertical = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(stringResource(R.string.overview_no_match), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
@@ -324,7 +329,8 @@ private fun LazyListScope.accountList(
         }
         return
     }
-    itemsIndexed(entries, key = { _, entry -> entry.usage.account.localId }) { index, entry ->
+    itemsIndexed(entries, key = { _, entry -> "usage-${entry.usage.account.localId}" },
+        contentType = { _, _ -> "overview-account" }) { index, entry ->
         val first = index == 0
         val last = index == entries.lastIndex
         val shape = RoundedCornerShape(
@@ -332,7 +338,7 @@ private fun LazyListScope.accountList(
             bottomStart = if (last) CardRadius else 0.dp, bottomEnd = if (last) CardRadius else 0.dp,
         )
         Column(itemMotion(listMotion).padding(top = if (first) BlockGap else 0.dp)) {
-            if (!first) Box(Modifier.fillMaxWidth().background(UsageColors.Surface).padding(start = 16.dp, end = 12.dp)) { RuleDivider() }
+            if (!first) Box(Modifier.fillMaxWidth().background(UsageColors.Surface).padding(horizontal = 16.dp)) { RuleDivider() }
             val id = entry.usage.account.localId
             OverviewAccountRow(entry, state, nowMs, zone, lines.getValue(id), columns, shape, onRefresh) { onAccountClick(id) }
         }
@@ -345,27 +351,39 @@ private fun OverviewHeader(
     projection: OverviewProjection,
     nowMs: Long,
     zone: ZoneId,
+    contentWidth: Dp,
     showModeChip: Boolean,
     onRefresh: () -> Unit,
     onPercentDisplayChange: (PercentDisplay) -> Unit,
 ) {
     val subtitle = when {
-        state.isRefreshing -> AnnotatedString(stringResource(R.string.overview_refreshing))
         state.accountStorageUnreadable -> null
         !state.loaded -> AnnotatedString(stringResource(R.string.overview_loading_usage))
         state.accounts.isEmpty() -> AnnotatedString(stringResource(R.string.overview_no_accounts_yet))
         else -> headerSubtitle(projection, nowMs, zone)
     }
-    // The actions wrap under the title when a large font leaves no room beside it.
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f).widthIn(min = 160.dp).align(Alignment.CenterVertically)) {
-            Text(stringResource(R.string.app_name), Modifier.semantics { heading() },
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), Modifier.padding(end = 8.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge, color = UsageColors.Ink)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
+            FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+                if (showModeChip) ModeChip(state.settings.percentDisplay, contentWidth, onPercentDisplayChange)
+                RefreshAction(state.isRefreshing, onRefresh)
+            }
         }
-        Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-            if (showModeChip) ModeChip(state.settings.percentDisplay, onPercentDisplayChange)
-            RefreshAction(state.isRefreshing, onRefresh)
+        val style = MaterialTheme.typography.bodySmall
+        if (state.isRefreshing) {
+            // The shorter progress message must not lift the list under the user's finger.
+            val width = with(LocalDensity.current) { contentWidth.roundToPx().coerceAtLeast(0) }
+            val lines = subtitle?.let {
+                rememberTextMeasurer().measure(it, style, constraints = Constraints(maxWidth = width)).lineCount
+            } ?: 1
+            Text(stringResource(R.string.overview_refreshing), style = style, color = UsageColors.Faint, minLines = lines)
+        } else if (subtitle != null) {
+            Text(subtitle, style = style, color = UsageColors.Faint)
+        } else {
+            Spacer(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }))
         }
     }
 }
@@ -400,14 +418,21 @@ private fun currentLocale(): Locale = LocalConfiguration.current.locales[0]
  * stored choice Settings writes too.
  */
 @Composable
-private fun ModeChip(mode: PercentDisplay, onPercentDisplayChange: (PercentDisplay) -> Unit) {
+private fun ModeChip(mode: PercentDisplay, contentWidth: Dp, onPercentDisplayChange: (PercentDisplay) -> Unit) {
     val flipTo = if (mode == PercentDisplay.USED) PercentDisplay.LEFT else PercentDisplay.USED
     val flipLabel = stringResource(percentFlipLabelRes(mode))
-    val shown = stringResource(if (mode == PercentDisplay.USED) R.string.overview_mode_used else R.string.overview_mode_left)
+    val used = stringResource(R.string.overview_mode_used)
+    val left = stringResource(R.string.overview_mode_left)
+    val shown = if (mode == PercentDisplay.USED) used else left
+    val style = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val labelWidth = with(LocalDensity.current) {
+        maxOf(measurer.measure(used, style).size.width, measurer.measure(left, style).size.width).toDp()
+    }
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 48.dp).widthIn(min = 48.dp)
             .clickable(interaction, indication = null, role = Role.Button) { onPercentDisplayChange(flipTo) }
             .clearAndSetSemantics {
                 contentDescription = flipLabel
@@ -421,11 +446,16 @@ private fun ModeChip(mode: PercentDisplay, onPercentDisplayChange: (PercentDispl
             Modifier.heightIn(min = 32.dp).clip(MaterialTheme.shapes.small)
                 .border(BorderStroke(1.dp, UsageColors.Control), MaterialTheme.shapes.small)
                 .indication(interaction, ripple())
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp).widthIn(min = labelWidth),
             contentAlignment = Alignment.Center,
         ) {
             // In step with the figures: the old side's word leaves with the old figures.
-            FadingLabel(shown, MaterialTheme.typography.labelMedium, UsageColors.Muted)
+            if (labelWidth + 20.dp <= contentWidth) {
+                FadingLabel(shown, style, UsageColors.Muted)
+            } else {
+                // On very narrow windows wrap instead of losing the side of the percentage.
+                Text(shown, style = style, color = UsageColors.Muted, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -446,7 +476,10 @@ private fun RefreshAction(refreshing: Boolean, onRefresh: () -> Unit) {
         // The icon gives way to the spinner in the same slot, and back, rather than cutting.
         Crossfade(refreshing, animationSpec = UsageMotion.current.stateChange(), label = "refresh") { busy ->
             if (busy) {
-                Spinner()
+                val status = stringResource(R.string.overview_refreshing)
+                Box(Modifier.size(20.dp).semantics { contentDescription = status }, contentAlignment = Alignment.Center) {
+                    Spinner()
+                }
             } else {
                 Icon(
                     imageVector = Icons.Default.Refresh,
@@ -462,7 +495,8 @@ private fun RefreshAction(refreshing: Boolean, onRefresh: () -> Unit) {
 /** All · Needs attention · n · Resets today: single select, wrapping on narrow widths. */
 @Composable
 private fun FilterChips(selected: OverviewFilter, attentionCount: Int, onSelect: (OverviewFilter) -> Unit, modifier: Modifier) {
-    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
         for (option in OverviewFilter.entries) {
             val label = when (option) {
                 OverviewFilter.ALL -> stringResource(R.string.overview_filter_all)
@@ -486,7 +520,7 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, onClick: (
         Modifier
             .selectable(selected, interactionSource = interaction, indication = null, role = Role.RadioButton, onClick = onClick)
             // 8dp above and below keep a 48dp target around the 32dp chip.
-            .padding(vertical = 8.dp),
+            .widthIn(min = 48.dp).padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -494,13 +528,13 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, onClick: (
                 .drawChipFill(UsageColors.Raised) { if (motion.enabled) selection else if (selected) 1f else 0f }
                 .border(1.dp, if (selected) UsageColors.Muted else UsageColors.Rule, shape)
                 .indication(interaction, ripple())
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium
             val color = if (selected) UsageColors.Ink else UsageColors.Muted
-            Text(label, style = style, color = color)
+            Text(label, Modifier.weight(1f, fill = false), style = style, color = color)
             if (count != null) Text(count.toString(), style = if (selected) UsageType.Figure else UsageType.Regular, color = color)
         }
     }
@@ -508,14 +542,6 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, onClick: (
 
 private fun Modifier.drawChipFill(color: androidx.compose.ui.graphics.Color, alpha: () -> Float) =
     drawBehind { drawRect(color, alpha = alpha()) }
-
-/** Whether a row's figures are greyed (an old or failed reading) and whether its sign-in expired. */
-private fun rowState(entry: OverviewEntry, state: UsageUiState, nowMs: Long): Pair<Boolean, Boolean> {
-    val snapshot = entry.usage.snapshot
-    val severity = snapshot?.severityAt(nowMs, state.staleAfterMs) ?: Severity.STALE
-    return (severity == Severity.STALE || severity == Severity.ERROR) to
-        (snapshot?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED)
-}
 
 /**
  * One account in the List card: logo, title, mark and chevron, then one line per window, the
@@ -537,7 +563,7 @@ private fun OverviewAccountRow(
 ) {
     val usage = entry.usage
     val snapshot = usage.snapshot
-    val (_, expired) = rowState(entry, state, nowMs)
+    val expired = snapshot?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
     val severity = snapshot?.severityAt(nowMs, state.staleAfterMs) ?: Severity.STALE
     val windows = snapshot?.windows.orEmpty()
     val interaction = remember { MutableInteractionSource() }
@@ -549,8 +575,7 @@ private fun OverviewAccountRow(
             .clip(shape)
             .background(UsageColors.Surface)
             .then(if (onClick == null) Modifier else Modifier.indication(interaction, ripple()))
-            .padding(start = if (compact) 8.dp else 16.dp, end = if (compact) 8.dp else 12.dp,
-                top = if (compact) 8.dp else 14.dp, bottom = if (compact) 8.dp else 14.dp),
+            .padding(horizontal = if (compact) 8.dp else 16.dp, vertical = if (compact) 8.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
     ) {
         val logoSize = if (compact) 20.dp else 28.dp
@@ -566,7 +591,7 @@ private fun OverviewAccountRow(
                     Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = if (compact) 13.sp else 15.sp, lineHeight = if (compact) 18.sp else 20.sp),
-                    color = UsageColors.Ink, maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    color = UsageColors.Ink,
                 )
                 Spacer(Modifier.width(8.dp))
                 AccountMark(usage, expired, if (compact) 7.dp else 8.dp)
@@ -575,17 +600,29 @@ private fun OverviewAccountRow(
                 Icon(AppIcons.ChevronRight, contentDescription = null, tint = UsageColors.Faint, modifier = Modifier.size(20.dp))
             }
         }
-        Column(Modifier.padding(start = if (compact) 28.dp else 38.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val indent = when {
+            LocalDensity.current.fontScale >= LargeTextFontScale -> 0.dp
+            compact -> 28.dp
+            else -> 38.dp
+        }
+        Column(Modifier.padding(start = indent), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!compact) {
                 Text(usage.account.maskedEmail ?: usage.account.label,
-                    style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
             }
             val message = storedStatusMessage(usage, nowMs, hasWindows = windows.isNotEmpty())
             if (windows.isEmpty()) {
-                Text(message ?: stringResource(R.string.overview_no_usage_data),
+                val fallback = if (!expired && snapshot?.status == SnapshotStatus.FAILED) {
+                    SeverityPalette.labelRes(Severity.ERROR)
+                } else R.string.overview_no_usage_data
+                Text(message ?: stringResource(fallback),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             } else {
+                // Flag retained figures before the grid can push their status below the fold.
+                if (!expired && message == null &&
+                    (severity == Severity.STALE || severity == Severity.ERROR || severity == Severity.UNKNOWN)) {
+                    Text(stringResource(SeverityPalette.labelRes(severity)), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+                }
                 WindowGrid(lines, columns)
             }
             if (expired) {
@@ -595,14 +632,10 @@ private fun OverviewAccountRow(
             if (windows.isNotEmpty() && message != null) {
                 Text(message, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
-            if (!snapshot?.restrictedWindows.isNullOrEmpty()) {
-                Text(stringResource(R.string.restricted_windows, snapshot!!.restrictedWindows.joinToString { it.label }),
+            val restricted = snapshot?.restrictedWindows.orEmpty()
+            if (restricted.isNotEmpty()) {
+                Text(stringResource(R.string.restricted_windows, restricted.joinToString { it.label }),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
-            }
-            // Lack of fresh data is not an expired sign-in: an old or unreadable account says which.
-            // A stored message already says why; the bare word would repeat it.
-            if (!expired && message == null && windows.isNotEmpty() && severity in setOf(Severity.STALE, Severity.ERROR, Severity.UNKNOWN)) {
-                Text(stringResource(SeverityPalette.labelRes(severity)), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             val credits = snapshot?.heldResetCredits ?: 0
             if (credits > 0) {
@@ -614,7 +647,7 @@ private fun OverviewAccountRow(
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             if (snapshot?.status == SnapshotStatus.FAILED && !expired && onRetry != null) {
-                TextAction(stringResource(R.string.action_retry), onRetry, color = UsageColors.Muted)
+                TextAction(stringResource(R.string.action_retry), onRetry, color = UsageColors.Muted, enabled = !state.isRefreshing)
             }
         }
     }
@@ -672,8 +705,11 @@ private class WindowLine(
 @Composable
 private fun windowLines(entry: OverviewEntry, state: UsageUiState, nowMs: Long, zone: ZoneId): List<WindowLine> {
     val snapshot = entry.usage.snapshot ?: return emptyList()
-    val (stale, expired) = rowState(entry, state, nowMs)
-    val spokenSide = stringResource(percentSpokenClauseRes(state.settings.percentDisplay))
+    val expired = snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
+    val stale = snapshot.status == SnapshotStatus.FAILED || snapshot.isStaleAt(nowMs, state.staleAfterMs)
+    val mode = state.settings.percentDisplay
+    val other = if (mode == PercentDisplay.LEFT) PercentDisplay.USED else PercentDisplay.LEFT
+    val spokenSide = stringResource(percentSpokenClauseRes(mode))
     val staleWord = stringResource(SeverityPalette.labelRes(Severity.STALE))
     val conflictNote = stringResource(R.string.usage_conflicting_availability)
     return snapshot.windows.map { window ->
@@ -682,15 +718,15 @@ private fun windowLines(entry: OverviewEntry, state: UsageUiState, nowMs: Long, 
             else -> window.readingValidity(stale = false, fetchedAt = snapshot.fetchedAt, nowMs = nowMs)
         }
         val severity = if (validity == ReadingValidity.CURRENT) window.severity else Severity.STALE
-        val p = window.presentation(validity, state.settings.percentDisplay)
+        val p = window.presentation(validity, mode)
         val figure = percentFigureText(p.token)
-        val other = if (state.settings.percentDisplay == PercentDisplay.LEFT) PercentDisplay.USED else PercentDisplay.LEFT
         val otherFigure = percentFigureText(window.presentation(validity, other).token)
         val label = windowLabel(window)
         val headline = window.id == entry.headlineWindowId
         val stamp = resetStamp(window, validity, nowMs, zone)
         // A pool's windows can share a label ("Weekly" in two pools), so the pool is spoken with it.
-        val reading = listOfNotNull(window.group, "$label, $figure $spokenSide").joinToString(", ")
+        val amount = if (p.hasFigure) "$figure $spokenSide" else stringResource(SeverityPalette.labelRes(Severity.UNKNOWN))
+        val reading = listOfNotNull(window.group, "$label, $amount").joinToString(", ")
         val legends = segmentLegends(window)
         val spoken = (listOfNotNull(
             if (headline) stringResource(R.string.overview_headline_spoken, reading) else reading,
@@ -730,23 +766,18 @@ private fun rememberGridColumns(lines: Collection<List<WindowLine>>, compact: Bo
     val headlineStyle = labelStyle.copy(fontWeight = typography.labelMedium.fontWeight)
     val gridFigure = UsageType.GridFigure
     val figureStyle = if (compact) gridFigure.copy(fontSize = 11.sp, lineHeight = 14.sp) else gridFigure
-    fun widest(texts: List<String>, style: TextStyle) =
-        texts.maxOfOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } ?: 0
-    val all = lines.flatten()
-    val density = LocalDensity.current
-    return with(density) {
-        GridColumns(
-            label = maxOf((if (compact) 50.dp else 58.dp).roundToPx(),
-                all.maxOfOrNull { line ->
-                    measurer.measure(line.label, if (line.emphasised) headlineStyle else labelStyle,
-                        maxLines = 1, softWrap = false).size.width
-                } ?: 0),
-            // Both sides' figures fit, so a mode flip cannot change the columns.
-            figure = maxOf((if (compact) 34.dp else 42.dp).roundToPx(),
-                widest(all.flatMap { listOf(it.figure, it.otherFigure) }, figureStyle)),
-            stamp = if (compact) 0 else maxOf(66.dp.roundToPx(), widest(all.mapNotNull { it.stamp }, stampStyle)),
-            compact = compact, labelStyle = labelStyle, headlineStyle = headlineStyle, figureStyle = figureStyle,
-        )
+    fun width(text: String, style: TextStyle) = measurer.measure(text, style, maxLines = 1, softWrap = false).size.width
+    return with(LocalDensity.current) {
+        var label = (if (compact) 50.dp else 58.dp).roundToPx()
+        var figure = (if (compact) 34.dp else 42.dp).roundToPx()
+        var stamp = if (compact) 0 else 66.dp.roundToPx()
+        for (row in lines) for (line in row) {
+            label = maxOf(label, width(line.label, if (line.emphasised) headlineStyle else labelStyle))
+            // Reserve both sides so a mode flip never moves the bars or changes the stacking breakpoint.
+            figure = maxOf(figure, width(line.figure, figureStyle), width(line.otherFigure, figureStyle))
+            if (!compact && line.stamp != null) stamp = maxOf(stamp, width(line.stamp, stampStyle))
+        }
+        GridColumns(label, figure, stamp, compact, labelStyle, headlineStyle, figureStyle)
     }
 }
 
@@ -759,8 +790,7 @@ private fun WindowGrid(lines: List<WindowLine>, columns: GridColumns) {
         groups[null]?.let { WindowLines(it, columns) }
         for ((group, pool) in groups) {
             if (group == null) continue
-            Text(group, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = UsageColors.Muted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(group, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = UsageColors.Muted)
             WindowLines(pool, columns)
         }
     }
@@ -774,8 +804,8 @@ private fun WindowGrid(lines: List<WindowLine>, columns: GridColumns) {
 @Composable
 private fun WindowLines(lines: List<WindowLine>, columns: GridColumns) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val density = LocalDensity.current
-        val fits = with(density) {
+        val available = maxWidth
+        val fits = with(LocalDensity.current) {
             val gaps = if (columns.compact) 2 else 3
             columns.label + 24.dp.roundToPx() + columns.figure + columns.stamp +
                 gaps * columns.gap.roundToPx() <= constraints.maxWidth
@@ -783,7 +813,7 @@ private fun WindowLines(lines: List<WindowLine>, columns: GridColumns) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (line in lines) {
                 key(line.id) {
-                    if (fits) GridLine(line, columns) else StackedLine(line, columns)
+                    if (fits) GridLine(line, columns) else StackedLine(line, columns, available)
                     if (line.legends.isNotEmpty()) {
                         SegmentLegend(line.window, line.legends, Modifier.clearAndSetSemantics {}, current = line.current)
                     }
@@ -848,7 +878,7 @@ private val SilentCell = Modifier.semantics(mergeDescendants = true) { hideFromA
 @Composable
 private fun LineStamp(line: WindowLine, modifier: Modifier = Modifier, align: TextAlign = TextAlign.End) {
     Text(line.stamp ?: "", modifier.then(SilentCell), style = UsageType.Stamp,
-        color = UsageColors.Faint, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        color = UsageColors.Faint, textAlign = align)
 }
 
 /** One window as the hand-off's grid line: label | bar | figure | stamp, in the card's columns. */
@@ -882,11 +912,19 @@ private fun GridLine(line: WindowLine, columns: GridColumns) {
 
 /** One window stacked, when the columns do not fit: label and figure, the bar, then the stamp. */
 @Composable
-private fun StackedLine(line: WindowLine, columns: GridColumns) {
+private fun StackedLine(line: WindowLine, columns: GridColumns, available: Dp) {
+    val density = LocalDensity.current
+    val figureWidth = with(density) { columns.figure.toDp() }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(columns.gap), verticalAlignment = Alignment.CenterVertically) {
-            LineLabel(line, columns, Modifier.weight(1f), maxLines = 2)
-            LineFigure(line, columns)
+        if (available - figureWidth - columns.gap < 58.dp * density.fontScale) {
+            LineLabel(line, columns, maxLines = Int.MAX_VALUE)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { LineFigure(line, columns) }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(columns.gap),
+                verticalAlignment = Alignment.CenterVertically) {
+                LineLabel(line, columns, Modifier.weight(1f), maxLines = Int.MAX_VALUE)
+                Box(Modifier.width(figureWidth), contentAlignment = Alignment.CenterEnd) { LineFigure(line, columns) }
+            }
         }
         LineBar(line, columns, Modifier.fillMaxWidth())
         if (!columns.compact && line.stamp != null) LineStamp(line, Modifier.fillMaxWidth(), align = TextAlign.Start)
@@ -946,7 +984,7 @@ private fun EmptyOverview(
     hasCredits: Boolean,
     showAddCredit: Boolean,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BlockGap)) {
         // The 192dp transparent foreground in a 128dp slot: its safe-zone margin overlaps the edges.
         Box(Modifier.fillMaxWidth().height(128.dp), contentAlignment = Alignment.Center) {
             Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null,
@@ -956,24 +994,12 @@ private fun EmptyOverview(
             Modifier.padding(top = 4.dp).semantics { heading() },
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, lineHeight = 26.sp), color = UsageColors.Ink)
         Text(stringResource(R.string.overview_empty_body), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
-        Button(
-            onClick = onAddAccount,
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.buttonColors(containerColor = UsageColors.Ink, contentColor = UsageColors.OnInk),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.overview_add_account), style = MaterialTheme.typography.labelLarge)
-        }
-        if (showAddCredit) OutlinedButton(
-            onClick = onAddCredit,
-            shape = MaterialTheme.shapes.small,
-            border = BorderStroke(1.dp, UsageColors.Control),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = UsageColors.Ink),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) {
-            Text(stringResource(R.string.overview_track_credit), style = MaterialTheme.typography.labelLarge)
+        InkButton(
+            stringResource(R.string.overview_add_account), onAddAccount, Modifier.fillMaxWidth(),
+            leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        )
+        if (showAddCredit) {
+            OutlineButton(stringResource(R.string.overview_track_credit), onAddCredit, Modifier.fillMaxWidth())
         }
     }
 }
@@ -985,7 +1011,7 @@ private fun ListSkeleton(modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(UsageColors.Surface)
             .semantics { contentDescription = loading }
-            .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         repeat(2) { index ->

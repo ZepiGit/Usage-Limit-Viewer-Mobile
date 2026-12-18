@@ -5,7 +5,6 @@ struct ProviderIconsScreen: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
     @EnvironmentObject private var store: UsageStore
-
     var body: some View {
         List {
             ForEach(ProviderID.allCases, id: \.self) { provider in
@@ -17,11 +16,22 @@ struct ProviderIconsScreen: View {
                         } label: {
                             HStack(spacing: 16) {
                                 ProviderMark(assetName: choice.assetName).frame(width: 36, height: 36)
-                                Text(verbatim: DisplayText.providerIconLabel(choice.label)).foregroundStyle(colors.ink)
-                                Spacer()
-                                if selected { Image(systemName: "checkmark").foregroundStyle(colors.ink) }
-                            }.padding(.vertical, 6)
-                        }.accessibilityLabel(DisplayText.providerIconLabel(choice.label)).accessibilityValue(DisplayText.selection(selected))
+                                Text(verbatim: DisplayText.providerIconLabel(choice.label))
+                                    .foregroundStyle(colors.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(colors.ink)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(DisplayText.providerIconLabel(choice.label)).accessibilityValue(DisplayText.selection(selected))
                     }
                 }
                 .listRowBackground(colors.surface)

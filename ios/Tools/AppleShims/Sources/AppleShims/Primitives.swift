@@ -135,6 +135,12 @@ public struct Binding<Value> {
 
 public enum Visibility { case automatic, visible, hidden }
 
+public struct ScrollDismissesKeyboardMode: Equatable, Sendable {
+    public static let automatic = ScrollDismissesKeyboardMode()
+    public static let immediately = ScrollDismissesKeyboardMode()
+    public static let interactively = ScrollDismissesKeyboardMode()
+    public static let never = ScrollDismissesKeyboardMode()
+}
 
 /// The `$store.thing` form. Real SwiftUI vends a dynamic-member wrapper that turns a keypath
 /// into a `Binding`; without it every `$`-prefixed use in the app fails to resolve.
@@ -763,45 +769,6 @@ public struct Font {
     public struct Design {
         public static let rounded = Design(); public static let `default` = Design()
         public static let monospaced = Design(); public static let serif = Design()
-    }
-}
-
-public struct CGSize {
-    public var width: Double
-    public var height: Double
-    public init(width: Double, height: Double) { self.width = width; self.height = height }
-    public static let zero = CGSize(width: 0, height: 0)
-}
-
-public typealias CGFloat = Double
-
-/// Shadows Foundation's, like `CGSize` above, so geometry stays in this module's `CGFloat`.
-public struct CGPoint {
-    public var x: Double
-    public var y: Double
-    public init(x: Double, y: Double) { self.x = x; self.y = y }
-    public static let zero = CGPoint(x: 0, y: 0)
-}
-
-public struct CGRect {
-    public var origin: CGPoint
-    public var size: CGSize
-    public init(x: Double, y: Double, width: Double, height: Double) {
-        origin = CGPoint(x: x, y: y); size = CGSize(width: width, height: height)
-    }
-    public var width: Double { size.width }
-    public var height: Double { size.height }
-    public var midX: Double { origin.x + size.width / 2 }
-    public var midY: Double { origin.y + size.height / 2 }
-    public init(origin: CGPoint, size: CGSize) { self.origin = origin; self.size = size }
-    public var isEmpty: Bool { size.width <= 0 || size.height <= 0 }
-    public var isNull: Bool { origin.x.isInfinite || origin.y.isInfinite }
-    public func intersection(_ other: CGRect) -> CGRect {
-        let x = max(origin.x, other.origin.x)
-        let y = max(origin.y, other.origin.y)
-        let right = min(origin.x + width, other.origin.x + other.width)
-        let bottom = min(origin.y + height, other.origin.y + other.height)
-        return CGRect(x: x, y: y, width: max(0, right - x), height: max(0, bottom - y))
     }
 }
 

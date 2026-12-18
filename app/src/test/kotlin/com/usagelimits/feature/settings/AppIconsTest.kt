@@ -18,6 +18,7 @@ import com.usagelimits.UsageLimitsApp
 import com.usagelimits.closeAndDrainActivityJobs
 import com.usagelimits.core.oauth.SignInKeepAliveService
 import com.usagelimits.drainActivityFixtureWork
+import com.usagelimits.ui.ClaudeCameoState
 import com.usagelimits.ui.theme.UsageLimitsTheme
 import org.junit.After
 import org.junit.Assert.*
@@ -93,6 +94,7 @@ class AppIconsTest {
     @Config(application = UsageLimitsApp::class)
     fun `pending choice waits while a browser sign-in is in progress`() {
         AppIcon.select(AppIcon.GAUGE_COIN)
+        (context as UsageLimitsApp).cameo = ClaudeCameoState(roll = { 99 })
         val activity = Robolectric.buildActivity(UsageLimitsActivity::class.java)
         try {
             val login = SignInKeepAliveService.start(context)

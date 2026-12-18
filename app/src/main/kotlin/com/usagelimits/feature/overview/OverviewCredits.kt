@@ -2,6 +2,8 @@ package com.usagelimits.feature.overview
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -11,11 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,17 +73,17 @@ internal fun LazyListScope.overviewCredits(
 ) {
     if (compact && !expanded) {
         item(key = "credits-compact") {
-            CompactCreditsRow(credits, nowMs, staleAfterMs, itemMotion(motion).padding(top = 12.dp), onExpand)
+            CompactCreditsRow(credits, nowMs, staleAfterMs, itemMotion(motion).padding(top = BlockGap), onExpand)
         }
         return
     }
     item(key = "credits-header") {
-        CreditsHeading(itemMotion(motion).padding(top = 12.dp), onAdd, onCollapse.takeIf { compact && expanded })
+        CreditsHeading(itemMotion(motion).padding(top = BlockGap), onAdd, onCollapse.takeIf { compact && expanded })
     }
     creditCards(credits, nowMs, staleAfterMs, motion, onSelect, onRetry, syncIntervalMinutes)
     if (credits.isNotEmpty() && onManage != null) {
         item(key = "credits-manage") {
-            TextAction(stringResource(R.string.credit_manage), onManage, itemMotion(motion).heightIn(min = 48.dp))
+            TextAction(stringResource(R.string.credit_manage), onManage, itemMotion(motion))
         }
     }
 }
@@ -99,7 +102,7 @@ internal fun LazyListScope.creditCards(
             EmptyBox(stringResource(R.string.overview_no_credits), itemMotion(motion).padding(top = 8.dp))
         }
     }
-    items(credits, key = { "credit-${it.id}" }) { entry ->
+    items(credits, key = { "credit-${it.id}" }, contentType = { "credit-card" }) { entry ->
         CreditCard(entry, nowMs, staleAfterMs, itemMotion(motion).padding(top = 8.dp),
             onClick = { onSelect(entry.id) }, onRetry = onRetry, syncIntervalMinutes = syncIntervalMinutes)
     }
@@ -121,13 +124,14 @@ internal fun OverviewCreditsPreview(credits: List<CreditEntry>, settings: AppSet
 internal fun CreditsHeading(modifier: Modifier = Modifier, onAdd: (() -> Unit)? = null, onCollapse: (() -> Unit)? = null) {
     FlowRow(
         modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(BlockGap),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.overview_section_credits), Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
         if (onCollapse != null) {
-            TextAction(stringResource(R.string.overview_credit_collapse), onCollapse, Modifier.heightIn(min = 48.dp))
+            TextAction(stringResource(R.string.overview_credit_collapse), onCollapse)
         }
         if (onAdd != null) AddCreditAction(onAdd)
     }
@@ -135,7 +139,7 @@ internal fun CreditsHeading(modifier: Modifier = Modifier, onAdd: (() -> Unit)? 
 
 @Composable
 internal fun AddCreditAction(onAdd: () -> Unit) {
-    TextAction(stringResource(R.string.overview_add_credit), onAdd, Modifier.heightIn(min = 48.dp))
+    TextAction(stringResource(R.string.overview_add_credit), onAdd)
 }
 
 @Composable
@@ -155,12 +159,14 @@ internal fun CompactCreditsRow(
     }
     val spokenHint = hint?.let { stringResource(R.string.overview_credit_low_balance, it) }
     val expandLabel = stringResource(R.string.overview_credit_expand)
+    val interaction = remember { MutableInteractionSource() }
     val disclosure = if (onExpand == null) Modifier else Modifier.clickable(
-        onClickLabel = expandLabel, role = Role.Button, onClick = onExpand,
+        interactionSource = interaction, indication = null, onClickLabel = expandLabel, role = Role.Button, onClick = onExpand,
     )
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(UsageColors.Surface)
-            .then(disclosure)
+        modifier.fillMaxWidth().then(disclosure)
+            .clip(MaterialTheme.shapes.medium).background(UsageColors.Surface)
+            .then(if (onExpand == null) Modifier else Modifier.indication(interaction, ripple()))
             .clearAndSetSemantics {
                 contentDescription = if (spokenHint == null) count else "$count, $spokenHint"
                 if (onExpand != null) {
@@ -175,10 +181,11 @@ internal fun CompactCreditsRow(
     ) {
         Icon(AppIcons.Wallet, null, Modifier.size(if (onExpand == null) 16.dp else 22.dp), tint = UsageColors.Muted)
         FlowRow(
-            Modifier.weight(1f), horizontalArrangement = if (hint == null) Arrangement.Start else Arrangement.SpaceBetween,
+            Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(BlockGap),
             verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(count, style = MaterialTheme.typography.bodyMedium.copy(fontSize = if (onExpand == null) 12.sp else 14.sp),
+            Text(count, style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = if (onExpand == null) 12.sp else 14.sp, fontFeatureSettings = "tnum"),
                 color = UsageColors.Ink)
             if (hint != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

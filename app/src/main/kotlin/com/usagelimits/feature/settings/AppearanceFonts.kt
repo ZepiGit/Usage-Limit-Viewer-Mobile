@@ -1,43 +1,29 @@
 package com.usagelimits.feature.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.usagelimits.R
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.settings.FigureFont
@@ -81,65 +67,32 @@ internal fun AppearanceFonts(
     licenceReadDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FontPickerHeading(R.string.settings_text_font, R.string.settings_text_font_subtitle)
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in 0..1) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (column in 0..1) {
-                        val font = TextFont.entries[row * 2 + column]
-                        val selected = font == settings.textFont
-                        FontChoice(selected, { onTextFontChange(font) }, Modifier.weight(1f)) {
-                            Text(stringResource(textLabels.getValue(font)),
-                                style = font.face.style(14, 20, emphasised = selected),
-                                textAlign = TextAlign.Center, color = UsageColors.Ink)
-                        }
-                    }
-                }
+        AppearanceHeading(R.string.settings_text_font, R.string.settings_text_font_subtitle)
+        AppearanceGrid(TextFont.entries, maxColumns = 2, minTileWidth = 112.dp) { font, tile ->
+            val selected = font == settings.textFont
+            AppearanceChoice(selected, { onTextFontChange(font) }, tile) {
+                Text(stringResource(textLabels.getValue(font)),
+                    style = font.face.style(14, 20, emphasised = selected),
+                    textAlign = TextAlign.Center, color = UsageColors.Ink)
             }
         }
     }
 
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FontPickerHeading(R.string.settings_figure_font, R.string.settings_figure_font_subtitle)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (font in FigureFont.entries) {
-                FontChoice(font == settings.figureFont, { onFigureFontChange(font) }, Modifier.weight(1f)) {
-                    Text(percentFigureText("61"), Modifier.clearAndSetSemantics {},
-                        style = font.face.FigureLarge, color = UsageColors.Ink)
-                    Text(stringResource(figureLabels.getValue(font)), style = MaterialTheme.typography.bodySmall
-                        .copy(fontSize = 11.sp, lineHeight = 14.sp), textAlign = TextAlign.Center, color = UsageColors.Muted)
-                }
+        AppearanceHeading(R.string.settings_figure_font, R.string.settings_figure_font_subtitle)
+        AppearanceGrid(FigureFont.entries, maxColumns = 3, minTileWidth = 88.dp) { font, tile ->
+            AppearanceChoice(font == settings.figureFont, { onFigureFontChange(font) }, tile) {
+                Text(percentFigureText("61"), Modifier.clearAndSetSemantics {},
+                    style = font.face.FigureLarge, color = UsageColors.Ink)
+                Text(stringResource(figureLabels.getValue(font)), style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center, color = UsageColors.Muted)
             }
         }
     }
 
     var showLicences by rememberSaveable { mutableStateOf(false) }
-    TextAction(stringResource(R.string.settings_font_licences), { showLicences = true }, Modifier.heightIn(min = 48.dp))
+    TextAction(stringResource(R.string.settings_font_licences), { showLicences = true })
     if (showLicences) FontLicences(licenceReadDispatcher) { showLicences = false }
-}
-
-@Composable
-private fun FontPickerHeading(title: Int, subtitle: Int) {
-    Column {
-        Text(stringResource(title), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
-        Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
-    }
-}
-
-@Composable
-private fun FontChoice(selected: Boolean, onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = MaterialTheme.shapes.small
-    Column(
-        modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(shape)
-            .background(if (selected) UsageColors.Raised else UsageColors.Surface)
-            .border(if (focused) 3.dp else 1.dp, if (focused || selected) UsageColors.Ink else UsageColors.Rule, shape)
-            .onFocusChanged { focused = it.isFocused }
-            .selectable(selected, interactionSource = null, indication = ripple(), role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) { content() }
 }
 
 @Composable

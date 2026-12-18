@@ -4,7 +4,7 @@ Provider adapters turn responses into shared account, quota and balance models. 
 
 ## Redesign scope
 
-This describes the integrated Android and iOS software for 0.6.0. Both native apps have Overview, Resets and Settings. List shows every usage window; Dials uses the same headline and automatic account order without List filters.
+This describes the integrated Android and iOS software for 0.6.1. Both native apps have Overview, Resets and Settings. List shows every usage window; Dials uses the same headline and automatic account order without List filters.
 
 [ADR 0001](adr/0001-one-presentation-per-usage-window.md) and [ADR 0002](adr/0002-one-account-headline-per-platform.md) define shared window presentation and account headlines. [ADR 0004](adr/0004-automatic-overview-order-and-stored-order.md) separates automatic Overview/All accounts ranking from stored pin and other selection order. [ADR 0003](adr/0003-status-icons-and-lock-screen-substitute.md#consequences) retains SystemUI's ordering limits, and [ADR 0005](adr/0005-app-and-widget-appearance.md) separates app appearance from widget styling. Retained branch histories include obsolete prototypes for provenance, not as enabled experiments.
 
@@ -71,6 +71,12 @@ Android's Claude Code figure (shown for its Color and Monochrome choices) is the
 `claudeCodeStillBitmap` exports the same art without reading app appearance. Placed Usage Bars, Account Rings and Mini Rings call it through the existing `widgetProviderImage` path for `claudecode-color` and `claudecode`. They pass the already projected headline's raw percentage left and exhaustion flag through the same steady-mood helper. Color keeps the figure's artwork; monochrome uses widget text ink, the sleeping glyph uses secondary ink, and the eyes remain transparent. Configuration and other artwork stay static; Summary, Credits and status-icon glyphs are unchanged. No widget animation or Hooray state is involved. The iOS `WidgetProviderMark` uses the existing `ClaudeCodeStill`/Canvas renderer and entry-date headline. Color retains its artwork; monochrome uses `WidgetInk`, with transparent eyes. Configured Bars has the provider slot; static Summary remains logo-free. Non-pinned rings omit the visible side caption but keep the full spoken presentation. Pinned views retain their layout contract.
 
 The quota bar's fill and segment pill read animation values during drawing. The bottom bar reads opacity and position in its layer without changing the slot height on each tick. Those reads do not trigger recomposition; `BarMotionTest` also counts zero measure passes for a fill. The side rail changes layout width, and a figure's changing width can remeasure its row and neighbouring content.
+
+### Claude Code cameo
+
+On each eligible return from the background, the Claude Code figure has a one-in-five chance to peek in from an edge or walk across the screen. The [shared decision cases](../shared/test-vectors/claude-cameo.json) exclude the first opening, reduced motion and a disabled “Animate Claude Code icon” switch. The 20-minute cooldown starts when a visible cameo ends, even if interrupted, and does not survive process death.
+
+Android allows a cameo on any route. Stopping the activity cancels it, and recreation for a configuration change does not count as a return. iOS limits it to Overview with the store loaded and no error, and skips it in UI tests. On both platforms a pending or playing Hooray takes precedence. The cameo is decorative: it has no touch handlers or accessibility actions.
 
 ## Storage and sync
 
@@ -149,7 +155,7 @@ All accounts ordering is not pin ordering. Android status icons retain the store
 
 ### iOS widgets
 
-The native WidgetKit behaviour below is included in 0.6.0.
+The native WidgetKit behaviour below is included in 0.6.1.
 
 Add Usage Limits from the Home Screen widget gallery. On iOS 17 and later, configurable Usage Bars, Account Rings and Mini Rings support account selection, provider selection and saved custom layouts. Edit a custom layout's accounts and order in app Settings; widgets using that layout share those choices. Content, transparency and text-tone choices belong to each widget. App palettes and text/figure fonts do not restyle widgets or their in-app configuration previews: those retain the widget palette, `WidgetInk` and system fonts. The bundled app fonts do not enter the extension.
 

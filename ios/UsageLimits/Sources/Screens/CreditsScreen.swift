@@ -189,7 +189,9 @@ private struct BalanceRow: View {
             .usageFont(preview ? .rowMoney : .money)
             .foregroundStyle(colors.ink)
         if let total = balance.total {
-            Text("of \(money(total))").usageFont(.body).foregroundStyle(colors.muted)
+            Text("of \(money(total))")
+                .usageFont(.body)
+                .foregroundStyle(colors.muted)
         }
         if let label = balance.label {
             Text(verbatim: DisplayText.creditUsedBalanceLabel(
@@ -229,8 +231,10 @@ struct AddCreditSheet: View {
                     if let provider { form(provider) } else { chooser }
                 }
                 .padding(16)
+                .padding(.bottom, 12)
                 .readableWidth()
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(colors.ground)
             .navigationTitle("Add credit balance")
             .navigationBarTitleDisplayMode(.inline)
@@ -347,30 +351,51 @@ struct AddCreditSheet: View {
                 NoticeLine(message: failure, dot: colors.negative)
             }
 
-            HStack(spacing: 10) {
-                Button { submit(provider) } label: {
-                    if isWorking {
-                        ActivityMark(still: .progressIndicator)
-                    } else { Text("Add") }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    addButton(provider)
+                    openConsoleButton(provider)
+                    backButton
                 }
-                .buttonStyle(InkButtonStyle())
-                .disabled(isWorking || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                Button("Open console") {
-                    if let url = URL(string: provider.consoleURL) { openURL(url) }
+                VStack(alignment: .leading, spacing: 8) {
+                    addButton(provider, fullWidth: true)
+                    openConsoleButton(provider, fullWidth: true)
+                    backButton
                 }
-                .buttonStyle(OutlineButtonStyle())
-
-                Button("Back") {
-                    key = ""
-                    teamID = ""
-                    self.provider = nil
-                    failure = nil
-                }
-                    .buttonStyle(TextActionStyle(label: colors.muted))
-                    .disabled(isWorking)
             }
         }
+    }
+
+    @ViewBuilder
+    private func addButton(_ provider: CreditProviderID, fullWidth: Bool = false) -> some View {
+        Button { submit(provider) } label: {
+            if isWorking {
+                ActivityMark(still: .progressIndicator)
+            } else {
+                Text("Add")
+            }
+        }
+        .buttonStyle(InkButtonStyle(fullWidth: fullWidth))
+        .disabled(isWorking || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    @ViewBuilder
+    private func openConsoleButton(_ provider: CreditProviderID, fullWidth: Bool = false) -> some View {
+        Button("Open console") {
+            if let url = URL(string: provider.consoleURL) { openURL(url) }
+        }
+        .buttonStyle(OutlineButtonStyle(fullWidth: fullWidth))
+    }
+
+    private var backButton: some View {
+        Button("Back") {
+            key = ""
+            teamID = ""
+            provider = nil
+            failure = nil
+        }
+        .buttonStyle(TextActionStyle(label: colors.muted))
+        .disabled(isWorking)
     }
 
     private func submit(_ provider: CreditProviderID) {
@@ -458,8 +483,10 @@ struct EditCreditSheet: View {
                     .buttonStyle(InkButtonStyle())
                 }
                 .padding(16)
+                .padding(.bottom, 12)
                 .readableWidth()
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(colors.ground)
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
