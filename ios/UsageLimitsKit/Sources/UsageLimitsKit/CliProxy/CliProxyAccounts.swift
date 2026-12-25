@@ -1,0 +1,557 @@
+import Foundation
+
+/// Which account of a CLIProxyAPI server is which account in the app.
+///
+/// The rules are the shared Android/iOS contract in `shared/test-vectors/cliproxy-accounts.json`;
+/// the names in capitals below are the names used there. Nothing here reads a clock, a store or
+/// the network.
+
+/// Who an account is. Nil means unknown, and unknown never equals anything.
+struct CliProxyIdentity: Sendable {
+    let provider: ProviderID
+    let email: String?
+    /// Claude account.uuid, Antigravity id, xAI user_id. Codex has none.
+    let stableID: String?
+    /// Codex chatgpt_account_id or Claude organization.uuid.
+    let workspace: String?
+
+    init(provider: ProviderID, email: String?, stableID: String?, workspace: String?) {
+        self.provider = provider
+        self.email = email
+        self.stableID = stableID
+        self.workspace = workspace
+    }
+
+    /// What the external id of an unsigned row or a backup row says. Not for a direct Codex row:
+    /// its external id can be a user id, so its workspace comes from its attributes.
+    init(provider: ProviderID, externalID: String) {
+        let plain = CliProxyExternalID(externalID).plain
+        let isAddress = plain.unicodeScalars.contains("@")
+        self.init(
+            provider: provider,
+            email: isAddress ? plain : nil,
+            stableID: isAddress || provider == .codex ? nil : plain,
+            workspace: !isAddress && provider == .codex ? plain : nil)
+    }
+
+    /// These values, and those of `other` where this identity knows none.
+    func filled(from other: CliProxyIdentity) -> CliProxyIdentity {
+        CliProxyIdentity(
+            provider: provider,
+            email: CliProxyText.knownEmail(email) ?? CliProxyText.knownEmail(other.email),
+            stableID: stableID ?? other.stableID,
+            workspace: workspace ?? other.workspace)
+    }
+}
+
+/// One credential of the server. Straight from the list its identity holds only what the list
+/// says; `CliProxyAccounts.identity` gives the one to group and reconcile with.
+struct CliProxyServerAccount: Sendable {
+    let id: String
+    let identity: CliProxyIdentity
+    let enabled: Bool
+    let needsSignIn: Bool
+}
+
+enum CliProxyRowKind: String, Sendable {
+    /// Has a stored sign-in.
+    case direct
+    /// Came from the server.
+    case synced
+    /// Restored from a backup, without a stored sign-in.
+    case unsigned
+}
+
+/// A stored account. `id` and `externalID` are independent: the id stays when a synced row
+/// becomes direct.
+struct CliProxyRow: Sendable {
+    let id: String
+    let kind: CliProxyRowKind
+    let externalID: String
+    let label: String?
+    let identity: CliProxyIdentity
+    let credentialIDs: [String]
+    let hidden: Bool
+}
+
+/// The record that keeps an account away which the user removed in the app.
+struct CliProxyRemoval: Sendable {
+    let id: String
+    let identity: CliProxyIdentity
+    let credentialIDs: [String]
+}
+
+/// What the app knows about one credential from an earlier identity request.
+struct CliProxyRememberedIdentity: Sendable, Codable {
+    let provider: ProviderID
+    let listedEmail: String?
+    let listedWorkspace: String?
+    let email: String?
+    let stableID: String?
+    let workspace: String?
+    let resolvedAt: Date
+}
+
+enum CliProxyGroupResult: String, Sendable {
+    case added, synced, direct, removed
+}
+
+/// One account of the server, with every credential file that belongs to it.
+struct CliProxyGroupPlan: Sendable {
+    /// Sorted by UTF-8 bytes.
+    let credentialIDs: [String]
+    let useCredentialID: String
+    /// For an added or synced group the values the row stores afterwards, for the others what
+    /// the server knows. A direct row is never changed.
+    let identity: CliProxyIdentity
+    let needsSignIn: Bool
+    let result: CliProxyGroupResult
+    /// The matched row or removal record; nil when added.
+    let matchedID: String?
+}
+
+struct CliProxyPlan: Sendable {
+    /// In order of their first credential id.
+    let groups: [CliProxyGroupPlan]
+    /// Every synced row that is hidden afterwards, also those that were hidden before. All other
+    /// synced rows are visible.
+    let hiddenRowIDs: [String]
+    /// Every record, with the values a matched one took over.
+    let removals: [CliProxyRemoval]
+}
+
+enum CliProxyAccounts {
+
+    // MARK: - Identities
+
+    static let identityLifetime: TimeInterval = 24 * 60 * 60
+
+    /// Whether the identity request has to be sent for a credential as the list gives it.
+    static func shouldAskIdentity(
+        _ listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?, now: Date
+    ) -> Bool {
+        guard listed.enabled, !listed.needsSignIn else { return false }
+        switch listed.identity.provider {
+        case .claude, .antigravity, .xai:
+            break
+        case .codex:
+            if CliProxyText.knownEmail(listed.identity.email) != nil, listed.identity.workspace != nil { return false }
+        case .kimi, .devin, .meta, .zai, .opencode, .ollama, .minimax, .ccode:
+            return false
+        }
+        guard let remembered, isSameCredential(listed, remembered) else { return true }
+        let age = now.timeIntervalSince(remembered.resolvedAt)
+        return age < 0 || age >= identityLifetime
+    }
+
+    /// What to remember after an answer to the identity request, or nil when the answer counts
+    /// as failed; then `previous` stays as it is, with its time.
+    static func remembering(
+        _ answer: CliProxyIdentity, for listed: CliProxyServerAccount,
+        previous: CliProxyRememberedIdentity?, now: Date
+    ) -> CliProxyRememberedIdentity? {
+        let provider = listed.identity.provider
+        let listedEmail = CliProxyText.knownEmail(listed.identity.email)
+        let listedWorkspace = Self.listedWorkspace(listed)
+        var email = CliProxyText.knownEmail(answer.email)
+        var workspace = provider == .codex || provider == .claude ? answer.workspace : nil
+        if provider == .codex {
+            guard listedEmail != nil || email != nil, listedWorkspace != nil || workspace != nil else { return nil }
+        } else {
+            guard let stableID = answer.stableID else { return nil }
+            if let previous, isSameCredential(listed, previous),
+               previous.stableID.map(CliProxyText.init) == CliProxyText(stableID) {
+                email = email ?? previous.email
+                workspace = workspace ?? previous.workspace
+            }
+        }
+        return CliProxyRememberedIdentity(
+            provider: provider, listedEmail: listedEmail, listedWorkspace: listedWorkspace,
+            email: email, stableID: provider == .codex ? nil : answer.stableID, workspace: workspace,
+            resolvedAt: now)
+    }
+
+    /// The identity a credential is grouped with. The age of `remembered` does not matter here.
+    static func identity(
+        of listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?
+    ) -> CliProxyIdentity {
+        let known = remembered.flatMap { isSameCredential(listed, $0) ? $0 : nil }
+        return CliProxyIdentity(
+            provider: listed.identity.provider,
+            email: CliProxyText.knownEmail(listed.identity.email) ?? CliProxyText.knownEmail(known?.email),
+            stableID: known?.stableID,
+            workspace: listedWorkspace(listed) ?? known?.workspace)
+    }
+
+    private static func listedWorkspace(_ listed: CliProxyServerAccount) -> String? {
+        listed.identity.provider == .codex ? listed.identity.workspace : nil
+    }
+
+    /// Compares list entries, not identities, so here unknown equals unknown.
+    private static func isSameCredential(
+        _ listed: CliProxyServerAccount, _ remembered: CliProxyRememberedIdentity
+    ) -> Bool {
+        listed.identity.provider == remembered.provider
+            && CliProxyText.email(listed.identity.email) == CliProxyText.email(remembered.listedEmail)
+            && listedWorkspace(listed).map(CliProxyText.init) == remembered.listedWorkspace.map(CliProxyText.init)
+    }
+
+    // MARK: - Reconcile
+
+    /// The direct Claude rows whose organization has to be read with their own sign-in before
+    /// `reconcile`, because the server lists their account in more than one organization.
+    static func ambiguousClaudeRows(accounts: [CliProxyServerAccount], rows: [CliProxyRow]) -> [String] {
+        ambiguousClaudeRows(groups: grouped(accounts), rows: rows)
+    }
+
+    /// GROUP and RECONCILE. `accounts` carry the identities of `identity(of:remembered:)`. A row
+    /// that `ambiguousClaudeRows` still names here, because its read failed, is left out.
+    static func reconcile(
+        accounts: [CliProxyServerAccount], complete: Bool, rows: [CliProxyRow], removals: [CliProxyRemoval]
+    ) -> CliProxyPlan {
+        let groups = grouped(accounts)
+        let ambiguous = Set(ambiguousClaudeRows(groups: groups, rows: rows).map(CliProxyText.init))
+        var plans = [CliProxyGroupPlan?](repeating: nil, count: groups.count)
+
+        /// Matches the groups that are still open and returns the pairs.
+        func settle(
+            _ candidates: [CliProxySubject], as result: CliProxyGroupResult, tiers: [CliProxyTier] = CliProxyTier.match
+        ) -> [(group: CliProxyGroup, candidate: CliProxySubject)] {
+            let pending = groups.indices.filter { plans[$0] == nil }
+            let partners = CliProxySubject.match(pending.map { groups[$0].subject }, candidates, tiers: tiers)
+            return zip(pending, partners).compactMap { index, partner in
+                guard let partner else { return nil }
+                plans[index] = groups[index].plan(result, matching: candidates[partner])
+                return (groups[index], candidates[partner])
+            }
+        }
+
+        let direct = rows.filter { $0.kind == .direct && !ambiguous.contains(CliProxyText($0.id)) }
+        let covered = settle(direct.map(CliProxySubject.init(row:)), as: .direct).map { $0.group.subject }
+
+        let matchedRemovals = settle(removals.map(CliProxySubject.init(removal:)), as: .removed)
+
+        // A synced row that fits an account now signed in directly is that account. Without this
+        // it could be given to another organization of the same address.
+        let openKeys = Set(groups.indices.filter { plans[$0] == nil }.compactMap { groups[$0].subject.key })
+        let synced = rows.filter { $0.kind == .synced }.map(CliProxySubject.init(row:)).filter { row in
+            if let key = row.key, openKeys.contains(key) { return true }
+            return !covered.contains { group in
+                !group.conflicts(with: row) && CliProxyTier.match.contains { group.fits(row, in: $0) }
+            }
+        }
+        let shown = Set(settle(synced, as: .synced).map { CliProxyText($0.candidate.id) })
+
+        _ = settle(
+            rows.filter { $0.kind == .unsigned }.map(CliProxySubject.init(row:)),
+            as: .synced, tiers: CliProxyTier.match + [.restoredHint])
+
+        let hidden = rows.filter {
+            $0.kind == .synced && (complete || $0.hidden) && !shown.contains(CliProxyText($0.id))
+        }
+        var kept = Dictionary(removals.map { (CliProxyText($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        for (group, record) in matchedRemovals {
+            kept[CliProxyText(record.id)] = CliProxyRemoval(
+                id: record.id, identity: group.subject.identity.filled(from: record.identity),
+                credentialIDs: record.credentialIDs.union(group.subject.credentialIDs).map(\.text)
+                    .sorted(by: CliProxyText.precedes))
+        }
+        return CliProxyPlan(
+            groups: zip(groups, plans).map { group, plan in plan ?? group.plan(.added, matching: nil) },
+            hiddenRowIDs: hidden.map(\.id).sorted(by: CliProxyText.precedes),
+            removals: kept.values.sorted { CliProxyText.precedes($0.id, $1.id) })
+    }
+
+    private static func ambiguousClaudeRows(groups: [CliProxyGroup], rows: [CliProxyRow]) -> [String] {
+        rows.filter { row in
+            guard row.kind == .direct, row.identity.provider == .claude, row.identity.workspace == nil,
+                  let stableID = CliProxySubject(row: row).stableID else { return false }
+            return groups.filter {
+                $0.subject.identity.provider == .claude && $0.subject.stableID == stableID
+            }.count > 1
+        }.map(\.id)
+    }
+
+    /// GROUP, in order of the first credential id.
+    private static func grouped(_ accounts: [CliProxyServerAccount]) -> [CliProxyGroup] {
+        var keyed: [CliProxyKey: [CliProxyServerAccount]] = [:]
+        var pending: [CliProxyGroup] = []
+        for account in accounts where account.enabled {
+            if let key = CliProxyKey(account.identity) {
+                keyed[key, default: []].append(account)
+            } else {
+                pending.append(CliProxyGroup([account]))
+            }
+        }
+        pending += keyed.values.map(CliProxyGroup.init)
+
+        var merged: [CliProxyGroup] = []
+        for tier in [CliProxyTier.stableID, .email] {
+            let partners = pending.indices.map { index -> Int? in
+                let candidates = pending.indices.filter {
+                    $0 != index && pending[index].subject.fits(pending[$0].subject, in: tier)
+                        && !pending[index].subject.conflicts(with: pending[$0].subject)
+                }
+                return candidates.count == 1 ? candidates[0] : nil
+            }
+            var rest: [CliProxyGroup] = []
+            for index in pending.indices {
+                if let partner = partners[index], partners[partner] == index {
+                    if index < partner { merged.append(CliProxyGroup(pending[index].members + pending[partner].members)) }
+                } else {
+                    rest.append(pending[index])
+                }
+            }
+            pending = rest
+        }
+        return (merged + pending).sorted { CliProxyText.precedes($0.members[0].id, $1.members[0].id) }
+    }
+}
+
+// MARK: - Matching
+
+/// Text compared by code points, as the contract and Android do. Swift's own `String` equality
+/// also equates different spellings of one character, which would merge two accounts.
+struct CliProxyText: Hashable, Sendable {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    static func == (left: CliProxyText, right: CliProxyText) -> Bool {
+        left.text.utf8.elementsEqual(right.text.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        for byte in text.utf8 { hasher.combine(byte) }
+    }
+
+    static func precedes(_ left: String, _ right: String) -> Bool {
+        left.utf8.lexicographicallyPrecedes(right.utf8)
+    }
+
+    /// The address as it is stored: trimmed, and nil when nothing is left.
+    static func knownEmail(_ email: String?) -> String? {
+        guard let trimmed = email?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// The address as it is compared.
+    static func email(_ email: String?) -> CliProxyText? {
+        knownEmail(email).map { CliProxyText($0.lowercased()) }
+    }
+}
+
+/// An external id taken apart at its first slash.
+struct CliProxyExternalID: Sendable {
+    let plain: String
+    let digest: String?
+
+    init(_ externalID: String) {
+        let scalars = externalID.unicodeScalars
+        guard let slash = scalars.firstIndex(of: "/") else {
+            plain = externalID
+            digest = nil
+            return
+        }
+        plain = String(scalars[..<slash])
+        digest = String(scalars[scalars.index(after: slash)...])
+    }
+}
+
+/// KEY. An unknown workspace is part of it, so two keys without one are equal.
+enum CliProxyKey: Hashable, Sendable {
+    case stable(ProviderID, id: CliProxyText, workspace: CliProxyText?)
+    case address(ProviderID, workspace: CliProxyText?, email: CliProxyText)
+
+    init?(_ identity: CliProxyIdentity) {
+        let workspace = identity.workspace.map(CliProxyText.init)
+        if let stableID = identity.stableID {
+            self = .stable(identity.provider, id: CliProxyText(stableID), workspace: workspace)
+        } else if let email = CliProxyText.email(identity.email) {
+            self = .address(identity.provider, workspace: workspace, email: email)
+        } else {
+            return nil
+        }
+    }
+}
+
+enum CliProxyTier: Sendable {
+    case key, stableID, credential, email
+    /// The extra last tier for unsigned rows.
+    case restoredHint
+
+    /// The four MATCH tiers.
+    static let match: [CliProxyTier] = [.key, .stableID, .credential, .email]
+}
+
+/// A group, row, record or sign-in as the matching sees it, with its comparable values prepared.
+struct CliProxySubject: Sendable {
+    let id: String
+    /// With the address of the external id where that is the row's address.
+    let identity: CliProxyIdentity
+    let email: CliProxyText?
+    let stableID: CliProxyText?
+    let workspace: CliProxyText?
+    let key: CliProxyKey?
+    let credentialIDs: Set<CliProxyText>
+    /// The hints of an unsigned row; nil for everything else.
+    let hintedDigest: CliProxyText?
+    let hintedMask: CliProxyText?
+
+    init(
+        id: String, identity: CliProxyIdentity, credentialIDs: [String],
+        hintedDigest: String? = nil, hintedMask: CliProxyText? = nil
+    ) {
+        self.id = id
+        self.identity = identity
+        email = CliProxyText.email(identity.email)
+        stableID = identity.stableID.map(CliProxyText.init)
+        workspace = identity.workspace.map(CliProxyText.init)
+        key = CliProxyKey(identity)
+        self.credentialIDs = Set(credentialIDs.map(CliProxyText.init))
+        self.hintedDigest = hintedDigest.map(CliProxyText.init)
+        self.hintedMask = hintedMask
+    }
+
+    init(removal: CliProxyRemoval) {
+        self.init(id: removal.id, identity: removal.identity, credentialIDs: removal.credentialIDs)
+    }
+
+    init(row: CliProxyRow) {
+        var identity = row.identity
+        guard row.kind != .synced else {
+            self.init(id: row.id, identity: identity, credentialIDs: row.credentialIDs)
+            return
+        }
+        let external = CliProxyExternalID(row.externalID)
+        if external.plain.unicodeScalars.contains("@") {
+            identity = CliProxyIdentity(
+                provider: identity.provider,
+                email: CliProxyText.knownEmail(identity.email) ?? external.plain,
+                stableID: nil, workspace: identity.workspace)
+        }
+        let isUnsigned = row.kind == .unsigned
+        self.init(
+            id: row.id, identity: identity, credentialIDs: row.credentialIDs,
+            hintedDigest: isUnsigned ? external.digest : nil,
+            hintedMask: isUnsigned && identity.provider == .codex ? row.label.flatMap(Self.mask(label:)) : nil)
+    }
+
+    /// The digest that tells accounts with the same plain external id apart, nil when the value
+    /// it is made of is unknown or the provider has none.
+    var ownDigest: CliProxyText? {
+        switch identity.provider {
+        case .codex: return email.map { CliProxyText(CreditAccount.shortDigest($0.text)) }
+        case .claude: return workspace.map { CliProxyText(CreditAccount.shortDigest($0.text)) }
+        case .antigravity, .xai, .kimi, .devin, .meta, .zai, .opencode, .ollama, .minimax, .ccode: return nil
+        }
+    }
+
+    /// CONFLICT, including the extra conflicts of an unsigned row on either side.
+    func conflicts(with other: CliProxySubject) -> Bool {
+        if identity.provider != other.identity.provider { return true }
+        if Self.differ(stableID, other.stableID) || Self.differ(workspace, other.workspace) { return true }
+        if Self.differ(email, other.email), stableID == nil || other.stableID == nil { return true }
+        return contradictsHints(of: other) || other.contradictsHints(of: self)
+    }
+
+    /// Whether `other` is a candidate in this tier. For `restoredHint` it is the unsigned row.
+    func fits(_ other: CliProxySubject, in tier: CliProxyTier) -> Bool {
+        switch tier {
+        case .key: return key != nil && key == other.key
+        case .stableID: return stableID != nil && stableID == other.stableID
+        case .credential: return !credentialIDs.isDisjoint(with: other.credentialIDs)
+        case .email: return email != nil && email == other.email
+        case .restoredHint:
+            guard identity.provider == .codex, workspace != nil, workspace == other.workspace else { return false }
+            return (other.hintedDigest != nil && other.hintedDigest == ownDigest)
+                || (other.hintedMask != nil && other.hintedMask == ownMask)
+        }
+    }
+
+    /// MATCH: for each left entry the index of its partner on the right.
+    static func match(_ left: [CliProxySubject], _ right: [CliProxySubject], tiers: [CliProxyTier]) -> [Int?] {
+        var partners = [Int?](repeating: nil, count: left.count)
+        var taken = [Bool](repeating: false, count: right.count)
+        for tier in tiers {
+            var suitors = [Int](repeating: 0, count: right.count)
+            var pairs: [(left: Int, right: Int)] = []
+            for leftIndex in left.indices where partners[leftIndex] == nil {
+                var candidates = 0
+                var last = 0
+                for rightIndex in right.indices where !taken[rightIndex] {
+                    guard left[leftIndex].fits(right[rightIndex], in: tier),
+                          !left[leftIndex].conflicts(with: right[rightIndex]) else { continue }
+                    suitors[rightIndex] += 1
+                    candidates += 1
+                    last = rightIndex
+                }
+                if candidates == 1 { pairs.append((leftIndex, last)) }
+            }
+            for pair in pairs where suitors[pair.right] == 1 {
+                partners[pair.left] = pair.right
+                taken[pair.right] = true
+            }
+        }
+        return partners
+    }
+
+    private static func differ(_ left: CliProxyText?, _ right: CliProxyText?) -> Bool {
+        guard let left, let right else { return false }
+        return left != right
+    }
+
+    private func contradictsHints(of row: CliProxySubject) -> Bool {
+        if let hinted = row.hintedDigest, let own = ownDigest, own != hinted { return true }
+        if let hinted = row.hintedMask, email != nil, ownMask != hinted { return true }
+        return false
+    }
+
+    /// The masked address. Not `ProviderAccount.maskedEmail`: that one keeps a whole grapheme
+    /// cluster and does not trim, while the contract takes the first code point of the trimmed
+    /// address.
+    private var ownMask: CliProxyText? {
+        guard let scalars = CliProxyText.knownEmail(identity.email)?.unicodeScalars, let first = scalars.first,
+              let at = scalars.firstIndex(of: "@"), at != scalars.startIndex else { return nil }
+        return CliProxyText((String(first) + "***" + String(scalars[at...])).lowercased())
+    }
+
+    /// A label of the form `a***@example.test`, as it is compared.
+    private static func mask(label: String) -> CliProxyText? {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let marker = "***@".unicodeScalars
+        let rest = trimmed.unicodeScalars.dropFirst()
+        guard trimmed.unicodeScalars.first != "@", rest.starts(with: marker), rest.count > marker.count else { return nil }
+        return CliProxyText(trimmed.lowercased())
+    }
+}
+
+/// The enabled credentials of one account.
+private struct CliProxyGroup {
+    /// Sorted by id, never empty.
+    let members: [CliProxyServerAccount]
+    let use: CliProxyServerAccount
+    let subject: CliProxySubject
+
+    var credentialIDs: [String] { members.map(\.id) }
+
+    init(_ accounts: [CliProxyServerAccount]) {
+        let members = accounts.sorted { CliProxyText.precedes($0.id, $1.id) }
+        let use = members.first { !$0.needsSignIn } ?? members[0]
+        self.members = members
+        self.use = use
+        subject = CliProxySubject(
+            id: members[0].id,
+            identity: members.reduce(use.identity) { $0.filled(from: $1.identity) },
+            credentialIDs: members.map(\.id))
+    }
+
+    func plan(_ result: CliProxyGroupResult, matching match: CliProxySubject?) -> CliProxyGroupPlan {
+        var identity = subject.identity
+        if result == .synced, let match { identity = identity.filled(from: match.identity) }
+        return CliProxyGroupPlan(
+            credentialIDs: credentialIDs, useCredentialID: use.id, identity: identity,
+            // The used credential needs a sign-in only when every one does.
+            needsSignIn: use.needsSignIn, result: result, matchedID: match?.id)
+    }
+}
