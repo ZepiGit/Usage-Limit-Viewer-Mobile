@@ -3,6 +3,7 @@ package com.usagelimits.providers.antigravity
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.network.JsonSupport
 import com.usagelimits.core.network.ProviderEndpoints.Antigravity
@@ -331,6 +332,7 @@ class AntigravityProvider(
         var firstError: ProviderException? = null
         var authRejection: ProviderException? = null
         var rateLimit: ProviderException.RateLimited? = null
+        var relayFailure: ProviderException.CliProxyFailed? = null
         var emptyHosts = 0
         val allRows = mutableListOf<AntigravityQuotaParser.Row>()
         for ((index, url) in Antigravity.QUOTA_URLS.withIndex()) {
@@ -348,6 +350,7 @@ class AntigravityProvider(
                 if (rows.isEmpty()) emptyHosts++
             } catch (e: ProviderException) {
                 firstError = firstError ?: e
+                if (e is ProviderException.CliProxyFailed) relayFailure = relayFailure ?: e
                 if (e is ProviderException.RateLimited &&
                     (rateLimit == null || (e.retryAfterMs ?: 0L) > (rateLimit.retryAfterMs ?: 0L))
                 ) {
@@ -362,9 +365,19 @@ class AntigravityProvider(
         val groupsWithWindows = allRows.filterNot { it.isPlaceholder }.mapNotNull { it.window.group }.toSet()
         val windows = allRows.filterNot { it.isPlaceholder && it.window.group in groupsWithWindows }
             .map { it.window }.distinctBy { it.id }
-        if (windows.isNotEmpty()) return UsageResult(windows = windows, rateLimit = rateLimit)
+        if (windows.isNotEmpty()) {
+            return UsageResult(
+                windows = windows,
+                status = if (relayFailure == null) SnapshotStatus.OK else SnapshotStatus.PARTIAL,
+                errorMessage = relayFailure?.sentence,
+                rateLimit = rateLimit,
+            )
+        }
 
         rateLimit?.let { throw it }
+        // Before a rejection: the sandbox host refuses accounts the others serve, and would turn a
+        // provider that CLIProxyAPI could not reach into "access denied".
+        relayFailure?.let { throw it }
         authRejection?.let { throw it }
         firstError?.let { throw it }
         throw ProviderException.MalformedPayload(

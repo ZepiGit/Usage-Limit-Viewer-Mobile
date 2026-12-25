@@ -3,6 +3,7 @@ package com.usagelimits.providers.codex
 import com.usagelimits.core.model.planLabel
 
 import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.cliproxy.CliProxyHaltException
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ResetCredit
@@ -374,6 +375,8 @@ class CodexProvider(
             fetchResetCredits(account, credentials)
         } catch (e: CancellationException) {
             // Cancellation is the caller's decision, not an endpoint fault to absorb.
+            throw e
+        } catch (e: CliProxyHaltException) {
             throw e
         } catch (e: Exception) {
             null

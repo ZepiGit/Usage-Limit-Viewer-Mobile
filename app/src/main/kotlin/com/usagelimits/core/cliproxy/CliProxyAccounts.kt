@@ -1,0 +1,525 @@
+package com.usagelimits.core.cliproxy
+
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.compareUnicodeScalars
+import com.usagelimits.core.model.maskEmail
+import com.usagelimits.providers.shortDigest
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+
+/*
+ * Which account of a CLIProxyAPI server is which account in the app.
+ *
+ * The rules are the shared Android/iOS contract in `shared/test-vectors/cliproxy-accounts.json`;
+ * names in capitals below are the names used there. Nothing here reads a clock, a store or the
+ * network.
+ */
+
+/** Who an account is. Null means unknown, and unknown never equals anything. */
+@Serializable
+internal data class CliProxyIdentity(
+    @Serializable(with = ProviderIdSerializer::class) val provider: ProviderId,
+    val email: String?,
+    /** Claude account.uuid, Antigravity id, xAI user_id. Codex has none. */
+    val stableId: String?,
+    /** Codex chatgpt_account_id or Claude organization.uuid. */
+    val workspace: String?,
+) {
+    /** These values, and those of [other] where this identity knows none. The email is trimmed. */
+    fun filledFrom(other: CliProxyIdentity) = CliProxyIdentity(
+        provider = provider,
+        email = knownEmail(email) ?: knownEmail(other.email),
+        stableId = stableId ?: other.stableId,
+        workspace = workspace ?: other.workspace,
+    )
+
+    companion object {
+        /**
+         * What the external id of an unsigned row or a backup account says. Not for a direct Codex
+         * row: its external id can be the token's `sub`, so its workspace comes from its attributes.
+         */
+        fun fromExternalId(provider: ProviderId, externalId: String): CliProxyIdentity {
+            val plain = externalId.substringBefore('/')
+            val isAddress = '@' in plain
+            return CliProxyIdentity(
+                provider = provider,
+                email = plain.takeIf { isAddress },
+                stableId = plain.takeIf { !isAddress && provider != ProviderId.CODEX },
+                workspace = plain.takeIf { !isAddress && provider == ProviderId.CODEX },
+            )
+        }
+    }
+}
+
+/**
+ * One credential of the server. Straight from the list its [identity] holds only what the list
+ * says; [CliProxyAccounts.identityOf] gives the one to group and reconcile with.
+ */
+internal data class CliProxyServerAccount(
+    val id: String,
+    val identity: CliProxyIdentity,
+    val enabled: Boolean,
+    val needsSignIn: Boolean,
+)
+
+internal enum class CliProxyRowKind {
+    /** Has a stored sign-in. */
+    DIRECT,
+
+    /** Came from the server. */
+    SYNCED,
+
+    /** Restored from a backup, without a stored sign-in. */
+    UNSIGNED,
+}
+
+/** A stored account. For an unsigned row [identity] is [CliProxyIdentity.fromExternalId]. */
+internal data class CliProxyRow(
+    val localId: String,
+    val kind: CliProxyRowKind,
+    val externalId: String,
+    val label: String?,
+    val identity: CliProxyIdentity,
+    val credentialIds: List<String>,
+    val hidden: Boolean,
+)
+
+/** The record that keeps an account away which the user removed in the app. */
+@Serializable
+internal data class CliProxyRemoval(
+    val id: String,
+    val identity: CliProxyIdentity,
+    val credentialIds: List<String>,
+)
+
+/** What the app knows about one credential from an earlier identity request. */
+@Serializable
+internal data class CliProxyRememberedIdentity(
+    @Serializable(with = ProviderIdSerializer::class) val provider: ProviderId,
+    val listedEmail: String?,
+    val listedWorkspace: String?,
+    val email: String?,
+    val stableId: String?,
+    val workspace: String?,
+    val resolvedAtMs: Long,
+)
+
+/** Stores [ProviderId.id], which is the on-disk contract; the generated serializer stores the enum name. */
+internal object ProviderIdSerializer : KSerializer<ProviderId> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("com.usagelimits.core.cliproxy.ProviderId", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ProviderId) = encoder.encodeString(value.id)
+
+    override fun deserialize(decoder: Decoder): ProviderId =
+        ProviderId.fromId(decoder.decodeString()) ?: throw SerializationException("unknown provider")
+}
+
+internal enum class CliProxyGroupResult { ADDED, SYNCED, DIRECT, REMOVED }
+
+/** One account of the server, with every credential file that belongs to it. */
+internal data class CliProxyGroupPlan(
+    /** Sorted by UTF-8 bytes. */
+    val credentialIds: List<String>,
+    val useCredentialId: String,
+    /**
+     * For an added or synced group the values the row stores afterwards, for the others what the
+     * server knows. A direct row is never changed.
+     */
+    val identity: CliProxyIdentity,
+    val needsSignIn: Boolean,
+    val result: CliProxyGroupResult,
+    /** The matched row or removal record, null when added. */
+    val matchedId: String?,
+)
+
+internal data class CliProxyPlan(
+    /** In order of their first credential id. */
+    val groups: List<CliProxyGroupPlan>,
+    /**
+     * Every synced row that is hidden afterwards, also those that were hidden before. All other
+     * synced rows are visible.
+     */
+    val hiddenLocalIds: List<String>,
+    /** Every record, with the values a matched one took over. */
+    val removals: List<CliProxyRemoval>,
+)
+
+internal object CliProxyAccounts {
+
+    const val IDENTITY_LIFETIME_MS = 24 * 60 * 60 * 1000L
+
+    /** Whether the identity request has to be sent for a credential as the list gives it. */
+    fun shouldAskIdentity(
+        listed: CliProxyServerAccount,
+        remembered: CliProxyRememberedIdentity?,
+        nowMs: Long,
+    ): Boolean {
+        if (!listed.enabled || listed.needsSignIn) return false
+        val needed = when (listed.identity.provider) {
+            ProviderId.CLAUDE, ProviderId.ANTIGRAVITY, ProviderId.XAI -> true
+            ProviderId.CODEX -> knownEmail(listed.identity.email) == null || listed.identity.workspace == null
+            else -> false
+        }
+        if (!needed) return false
+        return remembered == null || !isSameCredential(listed, remembered) ||
+            nowMs - remembered.resolvedAtMs !in 0 until IDENTITY_LIFETIME_MS
+    }
+
+    /**
+     * What to remember after an [answer] to the identity request, or null when the answer counts as
+     * failed; then [previous] stays as it is, with its time.
+     */
+    fun remember(
+        listed: CliProxyServerAccount,
+        answer: CliProxyIdentity,
+        previous: CliProxyRememberedIdentity?,
+        nowMs: Long,
+    ): CliProxyRememberedIdentity? {
+        val provider = listed.identity.provider
+        val listedEmail = knownEmail(listed.identity.email)
+        val listedWorkspace = listedWorkspace(listed)
+        val answeredEmail = knownEmail(answer.email)
+        // The one with the same id fills what the answer leaves out.
+        var same: CliProxyRememberedIdentity? = null
+        if (provider == ProviderId.CODEX) {
+            if (listedEmail == null && answeredEmail == null) return null
+            if (listedWorkspace == null && answer.workspace == null) return null
+        } else {
+            if (answer.stableId == null) return null
+            same = previous?.takeIf { isSameCredential(listed, it) && it.stableId == answer.stableId }
+        }
+        return CliProxyRememberedIdentity(
+            provider = provider,
+            listedEmail = listedEmail,
+            listedWorkspace = listedWorkspace,
+            email = answeredEmail ?: same?.email,
+            stableId = answer.stableId.takeIf { provider != ProviderId.CODEX },
+            workspace = when (provider) {
+                ProviderId.CODEX, ProviderId.CLAUDE -> answer.workspace ?: same?.workspace
+                else -> null
+            },
+            resolvedAtMs = nowMs,
+        )
+    }
+
+    /** The identity a credential is grouped with. The age of [remembered] does not matter here. */
+    fun identityOf(listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?): CliProxyIdentity {
+        val known = remembered?.takeIf { isSameCredential(listed, it) }
+        return CliProxyIdentity(
+            provider = listed.identity.provider,
+            email = knownEmail(listed.identity.email) ?: knownEmail(known?.email),
+            stableId = known?.stableId,
+            workspace = listedWorkspace(listed) ?: known?.workspace,
+        )
+    }
+
+    private fun listedWorkspace(listed: CliProxyServerAccount): String? =
+        listed.identity.workspace.takeIf { listed.identity.provider == ProviderId.CODEX }
+
+    /** Compares list entries, not identities, so here unknown equals unknown. */
+    private fun isSameCredential(listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity): Boolean =
+        listed.identity.provider == remembered.provider &&
+            comparedEmail(listed.identity.email) == comparedEmail(remembered.listedEmail) &&
+            listedWorkspace(listed) == remembered.listedWorkspace
+
+    /**
+     * The direct Claude rows whose organization has to be read with their own sign-in before
+     * [reconcile], because the server lists their account in more than one organization.
+     */
+    fun ambiguousClaudeRows(accounts: List<CliProxyServerAccount>, rows: List<CliProxyRow>): List<CliProxyRow> =
+        ambiguousIn(groupsOf(accounts), rows)
+
+    /**
+     * GROUP and RECONCILE. [accounts] carry the identities of [identityOf]. A row that
+     * [ambiguousClaudeRows] still names, because its read failed, is left out here.
+     */
+    fun reconcile(
+        accounts: List<CliProxyServerAccount>,
+        complete: Boolean,
+        rows: List<CliProxyRow>,
+        removals: List<CliProxyRemoval>,
+    ): CliProxyPlan {
+        val groups = groupsOf(accounts)
+        val plans = arrayOfNulls<CliProxyGroupPlan>(groups.size)
+
+        /** Matches the groups that are still open and returns the group of each matched candidate id. */
+        fun settle(
+            candidates: List<CliProxySubject>,
+            result: CliProxyGroupResult,
+            tiers: List<CliProxyTier> = CliProxyTier.MATCH,
+        ): Map<String, Group> {
+            val open = groups.indices.filter { plans[it] == null }
+            val partners = matchSubjects(open.map { groups[it].subject }, candidates, tiers)
+            return buildMap {
+                open.forEachIndexed { position, index ->
+                    val candidate = partners[position]?.let(candidates::get) ?: return@forEachIndexed
+                    plans[index] = groups[index].plan(result, candidate)
+                    put(candidate.id, groups[index])
+                }
+            }
+        }
+
+        val ambiguous = ambiguousIn(groups, rows).mapTo(HashSet()) { it.localId }
+        val direct = rows.filter { it.kind == CliProxyRowKind.DIRECT && it.localId !in ambiguous }
+        val covered = settle(direct.map(::subjectOf), CliProxyGroupResult.DIRECT).values
+
+        val matchedRemovals = settle(
+            removals.map { CliProxySubject(it.id, it.identity, it.credentialIds) },
+            CliProxyGroupResult.REMOVED,
+        )
+
+        // A synced row that fits an account now signed in directly is that account. Without this it
+        // could be given to another organization of the same address.
+        val openKeys = groups.indices.filter { plans[it] == null }.mapNotNullTo(HashSet()) { groups[it].subject.key }
+        val synced = rows.filter { it.kind == CliProxyRowKind.SYNCED }.map(::subjectOf).filter { row ->
+            row.key in openKeys || covered.none { group ->
+                !group.subject.conflictsWith(row) && CliProxyTier.MATCH.any { group.subject.fits(row, it) }
+            }
+        }
+        val shown = settle(synced, CliProxyGroupResult.SYNCED).keys
+
+        settle(
+            rows.filter { it.kind == CliProxyRowKind.UNSIGNED }.map(::subjectOf),
+            CliProxyGroupResult.SYNCED,
+            CliProxyTier.MATCH + CliProxyTier.RESTORED_HINT,
+        )
+
+        return CliProxyPlan(
+            groups = groups.mapIndexed { index, group -> plans[index] ?: group.plan(CliProxyGroupResult.ADDED, null) },
+            hiddenLocalIds = rows
+                .filter { it.kind == CliProxyRowKind.SYNCED && (complete || it.hidden) && it.localId !in shown }
+                .map { it.localId }
+                .sortedWith(::compareUnicodeScalars),
+            removals = removals.map { record ->
+                val group = matchedRemovals[record.id] ?: return@map record
+                record.copy(
+                    identity = record.identity.filledFrom(group.subject.identity),
+                    credentialIds = (record.credentialIds + group.credentialIds).distinct()
+                        .sortedWith(::compareUnicodeScalars),
+                )
+            },
+        )
+    }
+
+    private fun ambiguousIn(groups: List<Group>, rows: List<CliProxyRow>): List<CliProxyRow> = rows.filter { row ->
+        if (row.kind != CliProxyRowKind.DIRECT || row.identity.provider != ProviderId.CLAUDE) return@filter false
+        if (row.identity.workspace != null) return@filter false
+        val stableId = subjectOf(row).identity.stableId ?: return@filter false
+        groups.count {
+            it.subject.identity.provider == ProviderId.CLAUDE && it.subject.identity.stableId == stableId
+        } > 1
+    }
+
+    /** GROUP, in order of the first credential id. */
+    private fun groupsOf(accounts: List<CliProxyServerAccount>): List<Group> {
+        val (keyed, single) = accounts.filter { it.enabled }.partition { keyOf(it.identity) != null }
+        var open = keyed.groupBy { keyOf(it.identity) }.values.map(::Group) + single.map { Group(listOf(it)) }
+        val merged = mutableListOf<Group>()
+        for (tier in listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL)) {
+            val partners = open.map { group ->
+                open.indices.filter {
+                    open[it] !== group && group.subject.fits(open[it].subject, tier) &&
+                        !group.subject.conflictsWith(open[it].subject)
+                }.singleOrNull()
+            }
+            val rest = mutableListOf<Group>()
+            open.forEachIndexed { index, group ->
+                val partner = partners[index]
+                if (partner == null || partners[partner] != index) {
+                    rest += group
+                } else if (index < partner) {
+                    merged += Group(group.members + open[partner].members)
+                }
+            }
+            open = rest
+        }
+        return (merged + open).sortedWith { a, b -> compareUnicodeScalars(a.members[0].id, b.members[0].id) }
+    }
+
+    /** The enabled credentials of one account, never empty. */
+    private class Group(accounts: List<CliProxyServerAccount>) {
+        val members = accounts.sortedWith { a, b -> compareUnicodeScalars(a.id, b.id) }
+        val credentialIds = members.map { it.id }
+        private val use = members.firstOrNull { !it.needsSignIn } ?: members[0]
+        val subject = CliProxySubject(
+            id = members[0].id,
+            identity = members.fold(use.identity) { known, member -> known.filledFrom(member.identity) },
+            credentialIds = credentialIds,
+        )
+
+        fun plan(result: CliProxyGroupResult, match: CliProxySubject?) = CliProxyGroupPlan(
+            credentialIds = credentialIds,
+            useCredentialId = use.id,
+            identity = if (result == CliProxyGroupResult.SYNCED && match != null) {
+                subject.identity.filledFrom(match.identity)
+            } else {
+                subject.identity
+            },
+            // The used credential needs a sign-in only when every one does.
+            needsSignIn = use.needsSignIn,
+            result = result,
+            matchedId = match?.id,
+        )
+    }
+}
+
+/** The address as it is stored: trimmed, and null when nothing is left. */
+private fun knownEmail(email: String?): String? = email?.trim()?.ifEmpty { null }
+
+/** The address as it is compared. */
+private fun comparedEmail(email: String?): String? = knownEmail(email)?.lowercase()
+
+/** KEY. With a known [stableId] the [email] is left out; an unknown [workspace] is part of the key. */
+internal data class CliProxyKey(
+    val provider: ProviderId,
+    val stableId: String?,
+    val workspace: String?,
+    val email: String?,
+)
+
+private fun keyOf(identity: CliProxyIdentity): CliProxyKey? {
+    val email = if (identity.stableId == null) comparedEmail(identity.email) ?: return null else null
+    return CliProxyKey(identity.provider, identity.stableId, identity.workspace, email)
+}
+
+internal enum class CliProxyTier {
+    KEY,
+    STABLE_ID,
+    CREDENTIAL,
+    EMAIL,
+
+    /** The extra last tier for unsigned rows. */
+    RESTORED_HINT;
+
+    companion object {
+        /** The four MATCH tiers. */
+        val MATCH = listOf(KEY, STABLE_ID, CREDENTIAL, EMAIL)
+    }
+}
+
+/** A group, row, record or sign-in as the matching sees it. */
+internal class CliProxySubject(
+    val id: String,
+    val identity: CliProxyIdentity,
+    credentialIds: List<String>,
+    /** The hints of an unsigned row, null for everything else. */
+    val hintedDigest: String? = null,
+    val hintedMask: String? = null,
+) {
+    val key = keyOf(identity)
+    val email = comparedEmail(identity.email)
+    private val credentialIds = credentialIds.toSet()
+
+    /**
+     * The digest that tells accounts with the same plain external id apart, null when the value it
+     * is made of is unknown or the provider has none.
+     */
+    val ownDigest: String? by lazy(LazyThreadSafetyMode.NONE) {
+        when (identity.provider) {
+            ProviderId.CODEX -> email
+            ProviderId.CLAUDE -> identity.workspace
+            else -> null
+        }?.let(::shortDigest)
+    }
+
+    /** [maskEmail] neither trims nor says that an address has no masked form, so both happen here. */
+    private val ownMask: String? by lazy(LazyThreadSafetyMode.NONE) {
+        knownEmail(identity.email)?.takeIf { it.indexOf('@') > 0 }?.let(::maskEmail)?.lowercase()
+    }
+
+    /** CONFLICT, including the extra conflicts of an unsigned row on either side. */
+    fun conflictsWith(other: CliProxySubject): Boolean {
+        val mine = identity
+        val theirs = other.identity
+        return mine.provider != theirs.provider ||
+            differ(mine.stableId, theirs.stableId) ||
+            differ(mine.workspace, theirs.workspace) ||
+            (differ(email, other.email) && (mine.stableId == null || theirs.stableId == null)) ||
+            contradictsHintsOf(other) || other.contradictsHintsOf(this)
+    }
+
+    /** Whether [other] is a candidate in this tier. For RESTORED_HINT it is the unsigned row. */
+    fun fits(other: CliProxySubject, tier: CliProxyTier): Boolean = when (tier) {
+        CliProxyTier.KEY -> same(key, other.key)
+        CliProxyTier.STABLE_ID -> same(identity.stableId, other.identity.stableId)
+        CliProxyTier.CREDENTIAL -> credentialIds.any { it in other.credentialIds }
+        CliProxyTier.EMAIL -> same(email, other.email)
+        CliProxyTier.RESTORED_HINT -> identity.provider == ProviderId.CODEX &&
+            same(identity.workspace, other.identity.workspace) &&
+            (same(other.hintedDigest, ownDigest) || same(other.hintedMask, ownMask))
+    }
+
+    private fun contradictsHintsOf(row: CliProxySubject): Boolean =
+        (row.hintedDigest != null && differ(row.hintedDigest, ownDigest)) ||
+            (row.hintedMask != null && email != null && row.hintedMask != ownMask)
+
+    private fun same(a: Any?, b: Any?) = a != null && a == b
+
+    private fun differ(a: String?, b: String?) = a != null && b != null && a != b
+}
+
+/** A row with what its external id and label say about it (rowRule, unsignedRule). */
+internal fun subjectOf(row: CliProxyRow): CliProxySubject {
+    if (row.kind == CliProxyRowKind.SYNCED) return CliProxySubject(row.localId, row.identity, row.credentialIds)
+    val slash = row.externalId.indexOf('/')
+    val plain = if (slash < 0) row.externalId else row.externalId.substring(0, slash)
+    val unsigned = row.kind == CliProxyRowKind.UNSIGNED
+    return CliProxySubject(
+        id = row.localId,
+        identity = if ('@' in plain) {
+            row.identity.copy(email = knownEmail(row.identity.email) ?: plain, stableId = null)
+        } else {
+            row.identity
+        },
+        credentialIds = row.credentialIds,
+        hintedDigest = if (unsigned && slash >= 0) row.externalId.substring(slash + 1) else null,
+        hintedMask = if (unsigned && row.identity.provider == ProviderId.CODEX) maskIn(row.label) else null,
+    )
+}
+
+/** A label of the form `a***@example.test`, as it is compared. The first character is a code point. */
+private fun maskIn(label: String?): String? {
+    val text = label?.trim()
+    if (text.isNullOrEmpty() || text[0] == '@') return null
+    val marker = "***@"
+    val initialEnd = text.offsetByCodePoints(0, 1)
+    if (!text.startsWith(marker, initialEnd) || text.length == initialEnd + marker.length) return null
+    return text.lowercase()
+}
+
+/** MATCH: for each entry of [left] the index of its partner in [right], or null. */
+internal fun matchSubjects(
+    left: List<CliProxySubject>,
+    right: List<CliProxySubject>,
+    tiers: List<CliProxyTier>,
+): List<Int?> {
+    val partners = arrayOfNulls<Int>(left.size)
+    val taken = BooleanArray(right.size)
+    for (tier in tiers) {
+        val candidates = left.mapIndexed { index, entry ->
+            if (partners[index] != null) {
+                emptyList<Int>()
+            } else {
+                right.indices.filter { !taken[it] && entry.fits(right[it], tier) && !entry.conflictsWith(right[it]) }
+            }
+        }
+        val suitors = IntArray(right.size)
+        for (fitting in candidates) for (index in fitting) suitors[index]++
+        // All pairs of a tier are decided on the counts above, before any is taken.
+        candidates.forEachIndexed { index, fitting ->
+            val partner = fitting.singleOrNull() ?: return@forEachIndexed
+            if (suitors[partner] == 1) {
+                partners[index] = partner
+                taken[partner] = true
+            }
+        }
+    }
+    return partners.asList()
+}

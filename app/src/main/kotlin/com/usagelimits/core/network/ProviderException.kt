@@ -68,6 +68,12 @@ sealed class ProviderException(message: String, cause: Throwable? = null) : Exce
     class LoopbackUnavailable(cause: Throwable? = null) :
         ProviderException("Cannot open a listener for the login redirect", cause)
 
+    /**
+     * A CLIProxyAPI server could not get this account's answer from the provider. [sentence] is one
+     * of the app's own and is stored as it is.
+     */
+    class CliProxyFailed(val sentence: String) : ProviderException(sentence)
+
     /** [statusCode] is set when the surprise was an HTTP status no other case covers (a 404, say). */
     class Unexpected(message: String, cause: Throwable? = null, val statusCode: Int? = null) :
         ProviderException(message, cause)
