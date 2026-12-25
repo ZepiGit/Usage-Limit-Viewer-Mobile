@@ -271,6 +271,8 @@ actor CliProxySync: CliProxyService {
         for account in synced { try? await ledger.forget(accountID: account.id) }
         try await repository.merge([], removing: synced.map(\.id))
         try await store.replace(with: nil)
+        // A pass that waited behind the first one can have started before this was stored.
+        cancelRunning?()
     }
 
     func restoreAccount(id: String) async throws {
@@ -310,13 +312,12 @@ actor CliProxySync: CliProxyService {
 
     // MARK: - A pass
 
-    /// The server's part of a refresh. Returns the sentence to show when the user asked for it and
-    /// the server failed. Throws only `CancellationError`; everything else is stored with the
-    /// server or with the account it belongs to.
+    /// The server's part of a refresh. Returns the sentence about a server that failed. Throws only
+    /// `CancellationError`; everything else is stored with the server or with the account it
+    /// belongs to.
     func pass(automatic: Bool) async throws -> String? {
         do {
-            let failure = try await run(trigger: automatic ? .automatic : .manual).failure
-            return automatic ? nil : failure
+            return try await run(trigger: automatic ? .automatic : .manual).failure
         } catch is CancellationError where !Task.isCancelled {
             // The server was removed meanwhile. The refresh this belongs to goes on.
             return nil
@@ -331,8 +332,19 @@ actor CliProxySync: CliProxyService {
     }
 
     /// An incomplete list is no failure: its accounts were read.
-    private static func failure(_ outcome: CliProxyOutcome?) -> String? {
+    private static func sentence(_ outcome: CliProxyOutcome?) -> String? {
         outcome == .incomplete ? nil : outcome?.message?.text
+    }
+
+    /// `sentence` for the server a pass began with, or nil when that is no longer the configured
+    /// one. Waits for a change under way, because a removal deletes the key before the server.
+    private func failure(
+        generation: String, _ sentence: @Sendable (CliProxyServerState) -> String?
+    ) async -> String? {
+        await changes.acquire()
+        defer { changes.release() }
+        guard let server = try? await store.document(), server.generation == generation else { return nil }
+        return sentence(server)
     }
 
     private func run(trigger: CliProxyGate.Trigger) async throws -> PassResult {
@@ -347,7 +359,7 @@ actor CliProxySync: CliProxyService {
         else { return PassResult() }
         // Asked again before the request; here it only saves reading the key.
         guard await store.maySend(generation: server.generation, trigger: trigger) else {
-            return PassResult(failure: Self.failure(server.outcome))
+            return PassResult(failure: await failure(generation: server.generation) { Self.sentence($0.outcome) })
         }
         let gate = CliProxyPassGate(store: store, generation: server.generation, trigger: trigger)
         let credentials = self.credentials
@@ -357,18 +369,21 @@ actor CliProxySync: CliProxyService {
         do {
             listing = try await client.listAccounts()
         } catch CliProxyRefusal.keyUnavailable {
-            return PassResult(failure: StoredMessage.cliProxyKeyUnreadableMessage)
+            return PassResult(failure: await failure(generation: server.generation) { _ in
+                StoredMessage.cliProxyKeyUnreadableMessage
+            })
         } catch is CliProxyRefusal {
-            // Read again: the server can be gone since.
-            return PassResult(failure: Self.failure((try? await store.document())?.outcome))
+            return PassResult(failure: await failure(generation: server.generation) { Self.sentence($0.outcome) })
         }
         // Only the list request itself is a test.
         if trigger == .test { await gate.proceed(with: server.generation) }
         try await apply(
             listing, client: client, generation: server.generation, automatic: trigger == .automatic,
             mustReconcile: false)
+        let ended = await gate.stoppedBy ?? listing.outcome
         return PassResult(
-            outcome: listing.outcome, failure: Self.failure(await gate.stoppedBy ?? listing.outcome))
+            outcome: listing.outcome,
+            failure: await failure(generation: server.generation) { _ in Self.sentence(ended) })
     }
 
     /// The key is stored together with the address it was entered for. Key and state are two

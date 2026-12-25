@@ -244,7 +244,12 @@ class UsageRepository(
         checkNotNull(entity.toDomain())
     }
 
-    /** Writes the row of [account] as it is. Its place in the list and pending confirmation stay. */
+    /**
+     * Writes the row of [account] as it is. Its place in the list and pending confirmation stay.
+     *
+     * When a synced account becomes a direct one, its last reading stays, but not what it says about
+     * the connection: that was the sign-in on the server, and the new one has not been tried yet.
+     */
     internal suspend fun saveAccount(account: ProviderAccount) = transactions.inTransaction {
         val existing = accountDao.getById(account.localId)
         accountDao.upsert(
@@ -266,6 +271,11 @@ class UsageRepository(
                 pendingResetConfirmationAt = existing?.pendingResetConfirmationAt,
             ),
         )
+        if (existing?.isSynced() == true && !account.isCliProxy) {
+            snapshotDao.getForAccount(account.localId)?.let {
+                snapshotDao.upsert(it.copy(connectionStatus = ConnectionStatus.UNKNOWN.name, errorMessage = null))
+            }
+        }
     }
 
     /**

@@ -18,6 +18,7 @@ import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.network.ProviderEndpoints
+import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.core.sync.SyncEngine
 import com.usagelimits.providers.LoginChallenge
@@ -208,15 +209,23 @@ internal class DirectClaude : UsageProvider {
     @Volatile
     var profile = ProviderProfile("uuid-one", "ada@example.test", null, "Pro")
 
+    /** The provider answers every request of the sign-in with 401. */
+    @Volatile
+    var expired = false
+
     override val providerId = ProviderId.CLAUDE
     override suspend fun beginLogin(): LoginChallenge = error("No sign-in here")
     override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?): OAuthCredentials =
         error("No sign-in here")
-    override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials = error("Nothing expires here")
+    override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials =
+        if (expired) throw ProviderException.Unauthorized() else error("Nothing expires here")
     override suspend fun fetchProfile(credentials: OAuthCredentials) = profile
-    override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials) = UsageResult(
-        listOf(UsageWindow("direct", "Direct", WindowCategory.WEEKLY, 10.0, 604_800, null, exhausted = false)),
-    )
+    override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult {
+        if (expired) throw ProviderException.Unauthorized()
+        return UsageResult(
+            listOf(UsageWindow("direct", "Direct", WindowCategory.WEEKLY, 10.0, 604_800, null, exhausted = false)),
+        )
+    }
 }
 
 /** Answers the list from [files] and every call from [identities] and [usedPercent]. */

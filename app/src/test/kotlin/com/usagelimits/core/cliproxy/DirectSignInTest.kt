@@ -1,6 +1,9 @@
 package com.usagelimits.core.cliproxy
 
+import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.backup.AndroidBackup
 import com.usagelimits.core.backup.BackupCipher
@@ -11,9 +14,12 @@ import com.usagelimits.core.backup.BackupWidget
 import com.usagelimits.core.backup.usageRef
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.WidgetConfigEntity
+import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.WidgetScope
 import com.usagelimits.core.settings.AppSettings
+import com.usagelimits.core.sync.NotificationPublisher
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.shortDigest
@@ -23,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -31,6 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Signing in directly and restoring a backup beside the accounts of a CLIProxyAPI server. */
@@ -76,6 +84,48 @@ class DirectSignInTest {
         app.server.files = listOf(app.server.entry("a"))
         app.pass()
         assertEquals(listOf(direct.localId), app.repository.allAccounts().map { it.localId })
+    }
+
+    @Test fun `a sign-in needed on the server is not said about the direct one that replaces it`() = run { app ->
+        shadowOf(app.context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.context.getSystemService(NotificationManager::class.java)
+        val alerts = NotificationPublisher(
+            app.context, app.settings, app.db.notificationDao(), now = { app.now }, transactions = app.transactions,
+        )
+        /** Dismisses what is there and returns what this evaluation posts. */
+        suspend fun posted(): List<String> {
+            manager.cancelAll()
+            alerts.publishFor(app.repository::accountUsageOnce)
+            return manager.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+        }
+        app.server.add()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        app.server.files = listOf(app.server.entry("a", needsSignIn = true))
+        app.pass()
+        // The connection stays as it is, but the stored sentence is no longer one about the server.
+        app.server.files = listOf(app.server.entry("a"))
+        app.server.usageAnswer = app.server.delivered(429, "")
+        app.pass()
+        val synced = app.repository.snapshot(id)!!
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, synced.connectionStatus)
+        assertEquals(SnapshotStatus.FAILED, synced.status)
+        assertEquals(1, synced.windows.size)
+        assertEquals(listOf("a***@example.test needs a new sign-in in CLIProxyAPI"), posted())
+
+        assertEquals(id, app.signIn().localId)
+        assertEquals("before the next read", emptyList<String>(), posted())
+        assertEquals(
+            "only the connection and the message go",
+            synced.copy(connectionStatus = ConnectionStatus.UNKNOWN, errorMessage = null), app.repository.snapshot(id),
+        )
+
+        app.direct.expired = true
+        assertFalse(app.engine.syncAccount(id).success)
+        assertEquals("a real expiry", listOf("a***@example.test needs to be reconnected"), posted())
+        val expired = app.repository.snapshot(id)
+        app.signIn()
+        assertEquals("from direct to direct nothing changes", expired, app.repository.snapshot(id))
     }
 
     @Test fun `a failed credential write leaves every row as it was`() = run { app ->

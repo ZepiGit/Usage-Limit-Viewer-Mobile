@@ -80,6 +80,8 @@ private actor World: HTTPTransport {
     var heldUsages: Set<String>?
     /// What the provider answers to a usage request through the server.
     var usageStatus = 200
+    /// What it answers to an account signed in directly.
+    var directUsageStatus = 200
     var hasMore = false
     private(set) var lists = 0
     private(set) var calls: [String] = []
@@ -92,6 +94,7 @@ private actor World: HTTPTransport {
     func fail(profiles: Set<String>) { failedProfiles = profiles }
     func fail(usages: Set<String>, status: Int = 502) { (failedUsages, failedUsageStatus) = (usages, status) }
     func set(usageStatus: Int) { self.usageStatus = usageStatus }
+    func set(directUsageStatus: Int) { self.directUsageStatus = directUsageStatus }
     func hold(
         list: Hold? = nil, usage: Hold? = nil, of usages: Set<String>? = nil, profile: Hold? = nil, direct: Hold? = nil
     ) {
@@ -155,7 +158,7 @@ private actor World: HTTPTransport {
         switch url {
         case ProviderEndpoints.Claude.tokenURL: return (200, #"{"access_token":"direct-access","expires_in":3600}"#)
         case ProviderEndpoints.Claude.profileURL: return (200, try Self.profile(direct))
-        default: return (200, Self.usage)
+        default: return (directUsageStatus, Self.usage)
         }
     }
 }
@@ -167,7 +170,11 @@ private actor Vault: CredentialStore {
     private(set) var loads: [String] = []
     private var refusesSaves = false
     private var loadError: (any Error)?
+    private var deleteHold: Hold?
+    private var deletesBeforeHold = false
 
+    /// - Parameter deleted: whether the item is already gone while the deletion is held.
+    func hold(delete hold: Hold, deleted: Bool) { (deleteHold, deletesBeforeHold) = (hold, deleted) }
     func refuseSaves() { refusesSaves = true }
     func fail(loads error: (any Error)?) { loadError = error }
     func forgetLoads() { loads = [] }
@@ -186,7 +193,11 @@ private actor Vault: CredentialStore {
         stored[reference] = credentials
         return true
     }
-    func delete(reference: String) async throws { stored[reference] = nil }
+    func delete(reference: String) async throws {
+        if deletesBeforeHold { stored[reference] = nil }
+        await deleteHold?.wait()
+        stored[reference] = nil
+    }
     func removeAll() async throws { stored = [:] }
     func allReferences() async throws -> [String] { stored.keys.sorted() }
 }
@@ -321,9 +332,9 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
-    /// Break the `failure` that `pass` returns: nothing is reported. Return it for an automatic
-    /// pass too: that one is no longer silent.
-    func testAManualRefreshReportsAFailedServerAndAnAutomaticOneDoesNot() async throws {
+    /// Break the `failure` that `pass` returns: nothing is reported. Break `origin == .user` in
+    /// `refreshWithReport`: an automatic refresh and one after a sign-in report it too.
+    func testOnlyARefreshTheUserAskedForReportsAFailedServer() async throws {
         let failures: [(status: Int?, body: String, message: CliProxyMessage)] = [
             (401, "", .keyRejected), (403, #"{"error":"IP banned"}"#, .banned),
             (403, #"{"error":"remote management disabled"}"#, .remoteDisabled), (403, "", .blocked),
@@ -331,8 +342,8 @@ final class CliProxySyncTests: XCTestCase {
             (200, "<html>", .invalidResponse),
         ]
         let app = try await connected()
-        func reported(automatic: Bool = false) async throws -> String? {
-            try await app.refreshWithReport(automatic: automatic).serverFailure
+        func reported(_ origin: RefreshOrigin = .user) async throws -> String? {
+            try await app.refreshWithReport(for: origin).serverFailure
         }
         let good = try await reported()
         XCTAssertNil(good)
@@ -341,8 +352,10 @@ final class CliProxySyncTests: XCTestCase {
             await world.set(status: 200)
             _ = try await app.cliProxy.test()
             await world.set(status: failure.status, body: failure.body)
-            let automatic = try await reported(automatic: true)
-            XCTAssertNil(automatic, name)
+            for origin in [RefreshOrigin.automatic, .signIn] {
+                let silent = try await reported(origin)
+                XCTAssertNil(silent, "\(name), \(origin)")
+            }
             // After a rejected key or a ban this one sends nothing and still has to say why.
             let manual = try await reported()
             XCTAssertEqual(manual, failure.message.text, name)
@@ -355,7 +368,7 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertNil(incomplete, "the accounts were read")
 
         try await vault.delete(reference: "cliproxy-management-key")
-        let silent = try await reported(automatic: true)
+        let silent = try await reported(.automatic)
         XCTAssertNil(silent)
         let lost = try await reported()
         XCTAssertEqual(lost, "The stored key could not be read. Enter it again.")
@@ -386,11 +399,99 @@ final class CliProxySyncTests: XCTestCase {
             XCTAssertNotEqual(snapshot.errorMessage, CliProxyMessage.signInRequired.text, "\(status)")
             let again = try await deliver(app)
             XCTAssertEqual(again, [], "\(status)")
-            let pinned = PinnedAccountsCapture.capture(
-                snapshot: GlanceSnapshotCodec.read(fromDirectory: directory), at: now).accounts
-            XCTAssertEqual(
-                PinnedAccountText.inlineRow(pinned, texts: EnglishPinnedAccountTexts())?.text, "Sign-in needed",
-                "\(status)")
+            XCTAssertEqual(pinnedText(), "Sign-in needed", "\(status)")
+        }
+    }
+
+    func testARefreshAfterASignInReadsAccountsInARateLimitPause() async throws {
+        let app = try await connected()
+        await world.set(usageStatus: 429)
+        _ = try await app.refresh()
+        await world.set(usageStatus: 200)
+        let paused = try await app.refreshWithReport(for: .automatic).usage
+        XCTAssertEqual(paused.first?.snapshot?.status, .failed)
+        let read = try await app.refreshWithReport(for: .signIn).usage
+        XCTAssertEqual(read.first?.snapshot?.status, .ok)
+    }
+
+    private func pinnedText() -> String? {
+        let pinned = PinnedAccountsCapture.capture(
+            snapshot: GlanceSnapshotCodec.read(fromDirectory: directory), at: now).accounts
+        return PinnedAccountText.inlineRow(pinned, texts: EnglishPinnedAccountTexts())?.text
+    }
+
+    /// Break `withoutConnection` in `AccountRepository`: the user has just signed in, and a new
+    /// alert says that the account needs to be reconnected.
+    func testADirectSignInEndsTheNoticeAboutTheOneOnTheServer() async throws {
+        let app = try await connected()
+        let known = await app.usage()
+        let account = try XCTUnwrap(known.first?.account)
+        try await app.save(settings: AppSettings(statusIconsEnabled: true, pinnedAccountKeys: [account.pinKey]))
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }])
+        _ = try await app.refresh()
+        let said = try await deliver(app)
+        XCTAssertEqual(said.map(\.line), ["a***@example.test needs a new sign-in in CLIProxyAPI"])
+        await world.set(files: [.one])
+        await world.set(usageStatus: 429)
+        let limited = try await app.refresh()
+        let before = try XCTUnwrap(limited.first?.snapshot)
+        XCTAssertEqual(before.connectionStatus, .reconnectRequired)
+
+        let hold = Hold()
+        await world.hold(list: hold)
+        try await SerialScheduling.run {
+            let pass = Task { _ = try await app.refresh() }
+            await SerialScheduling.settle()
+            let direct = try await self.signIn(app)
+            XCTAssertEqual(direct.id, account.id)
+            let news = try await self.deliver(app)
+            XCTAssertEqual(news, [])
+            XCTAssertEqual(self.pinnedText(), "Error")
+            let usage = await app.usage()
+            let after = try XCTUnwrap(usage.first?.snapshot)
+            XCTAssertEqual(after.connectionStatus, .unknown)
+            XCTAssertNil(after.errorMessage)
+            XCTAssertEqual(after.status, before.status)
+            XCTAssertEqual(after.windows, before.windows)
+            XCTAssertEqual(after.fetchedAt, before.fetchedAt)
+            XCTAssertEqual(after.lastAttemptAt, before.lastAttemptAt)
+            await hold.open()
+            try await pass.value
+        }
+        let still = try await deliver(app)
+        XCTAssertEqual(still, [])
+
+        await world.set(directUsageStatus: 401)
+        _ = try await app.refresh()
+        let expired = try await deliver(app)
+        XCTAssertEqual(expired.map(\.line), ["a***@example.test needs to be reconnected"])
+        XCTAssertEqual(pinnedText(), "Sign-in expired")
+    }
+
+    /// Break `becomesDirect` in `AccountRepository`, by always clearing: the other rows lose it too.
+    func testOnlyTheStepFromSyncedToDirectClearsTheConnection() async throws {
+        let app = app()
+        for (wasSynced, isSynced) in [(true, false), (true, true), (false, false)] {
+            for isMerged in [true, false] {
+                let name = "synced \(wasSynced) to \(isSynced), merged \(isMerged)"
+                func row(synced: Bool, email: String) -> ProviderAccount {
+                    ProviderAccount(
+                        id: name, provider: .claude, externalAccountID: "one", email: email, displayName: nil,
+                        plan: nil, credentialReference: "one", createdAt: now, lastSuccessfulSync: nil,
+                        attributes: synced ? ["source": "cliproxy"] : [:])
+                }
+                let message = wasSynced ? CliProxyMessage.signInRequired.text : NotificationEvaluator.signInExpiredMessage
+                try await app.repository.upsert(row(synced: wasSynced, email: "ada@example.test"))
+                try await app.repository.record(.failure(accountID: name, message: message), at: now)
+                let new = row(synced: isSynced, email: "new@example.test")
+                if isMerged { try await app.repository.merge([new]) } else { try await app.repository.upsert(new) }
+
+                let usage = await app.usage().first { $0.account.id == name }
+                XCTAssertEqual(usage?.account.email, "new@example.test", name)
+                let isCleared = wasSynced && !isSynced
+                XCTAssertEqual(usage?.snapshot?.connectionStatus, isCleared ? .unknown : .reconnectRequired, name)
+                XCTAssertEqual(usage?.snapshot?.errorMessage, isCleared ? nil : message, name)
+            }
         }
     }
 
@@ -879,10 +980,10 @@ final class CliProxySyncTests: XCTestCase {
                 let closed = Flag()
                 let refreshed = Flag()
                 let page = Task { @MainActor in
-                    await app.refreshAfterSignIn {
+                    await app.refreshAfterSignIn(show: { _ in }, refresh: {
                         await hold.wait()
                         await refreshed.set()
-                    }
+                    })
                     closed.isSet = true
                 }
                 await SerialScheduling.settle()
@@ -893,6 +994,32 @@ final class CliProxySyncTests: XCTestCase {
                 await SerialScheduling.settle()
                 XCTAssertTrue(refreshed.isSet, "the refresh goes on alone")
             }
+        }
+    }
+
+    /// Break `show(usage)` in `refreshAfterSignIn`: the page closes without the new account.
+    func testANewAccountIsShownWhileAnEarlierPassStillWaitsForTheServer() async throws {
+        let app = try await connected([.two])
+        let hold = Hold()
+        await world.hold(list: hold)
+        let shown = Readings()
+        try await SerialScheduling.run {
+            let pass = Task { try await app.refresh() }
+            await SerialScheduling.settle()
+            let account = try await self.signIn(app)
+            let refreshed = Flag()
+            await app.refreshAfterSignIn(show: { await shown.add($0) }, refresh: {
+                _ = try? await app.refresh()
+                await refreshed.set()
+            })
+            let lists = await shown.all
+            XCTAssertEqual(lists.count, 1)
+            XCTAssertEqual(lists.first?.contains { $0.account.id == account.id }, true)
+            await hold.open()
+            let ended = try await pass.value
+            XCTAssertTrue(ended.contains { $0.account.id == account.id }, "the earlier pass does not take it away")
+            await SerialScheduling.settle()
+            XCTAssertTrue(refreshed.isSet)
         }
     }
 
@@ -1009,6 +1136,67 @@ final class CliProxySyncTests: XCTestCase {
         _ = try await app.refresh()
         let after = await world.lists
         XCTAssertEqual(after, lists)
+    }
+
+    /// The deletion of the key is held, so that the waiting pass starts before the removal is stored.
+    ///
+    /// Break the second `cancelRunning?()`, in `forgetServer`: with the key still there the waiting
+    /// pass hangs, and the new connection behind it. Return the sentence of
+    /// `.keyUnavailable` in `runAlone` without `failure`: with the key gone it is reported.
+    func testAPassThatWaitedEndsWithTheRemovedServer() async throws {
+        for isKeyGone in [false, true] {
+            let name = isKeyGone ? "the key is gone" : "the key is still there"
+            let app = try await connected()
+            let deletion = Hold()
+            await vault.hold(delete: deletion, deleted: isKeyGone)
+            // One each, because a cancelled connection opens its hold.
+            let first = Hold()
+            let second = Hold()
+            let before = await world.lists
+            try await SerialScheduling.run {
+                await self.world.hold(list: first)
+                let running = Task { try await app.refreshWithReport(for: .automatic) }
+                await SerialScheduling.settle()
+                await self.world.hold(list: second)
+                let ended = Flag()
+                let waiting = Task { @MainActor in
+                    let report = try await app.refreshWithReport()
+                    ended.isSet = true
+                    return report
+                }
+                await SerialScheduling.settle()
+                let removal = Task { try await app.cliProxy.removeServer() }
+                await SerialScheduling.settle()
+                let sent = await self.world.lists
+                XCTAssertEqual(sent, before + (isKeyGone ? 1 : 2), name)
+
+                await deletion.open()
+                try await removal.value
+                await SerialScheduling.settle()
+                XCTAssertTrue(ended.isSet, name)
+                let after = await self.world.lists
+                XCTAssertEqual(after, sent, name)
+
+                await self.world.hold()
+                let isBack = Flag()
+                let connect = Task { @MainActor in
+                    let result = try await app.cliProxy.connect(
+                        address: "https://other.example.test", key: "another-key")
+                    isBack.isSet = true
+                    return result
+                }
+                await SerialScheduling.settle()
+                XCTAssertTrue(isBack.isSet, name)
+
+                await second.open()
+                let report = try await waiting.value
+                XCTAssertNil(report.serverFailure, name)
+                _ = try await running.value
+                let result = try await connect.value
+                XCTAssertEqual(result, .answered(.complete), name)
+            }
+            try await app.cliProxy.removeServer()
+        }
     }
 
     // MARK: Removing and signing in

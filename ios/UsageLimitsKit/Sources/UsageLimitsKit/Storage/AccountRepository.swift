@@ -56,6 +56,14 @@ public actor AccountRepository {
             retainHistory(adding: UsageTrends.samples(snapshot: reading), at: time)
         }
 
+        /// Takes over `new`, which has this row's id.
+        mutating func resave(_ new: ProviderAccount) {
+            let becomesDirect = account.isCliProxy && !new.isCliProxy
+            account = AccountRepository.resaved(new, over: account)
+            // What the last reading says about the sign-in is about the one on the server.
+            if becomesDirect { snapshot = snapshot?.withoutConnection() }
+        }
+
         mutating func retainHistory(adding new: [UsageSample] = [], at time: Date) {
             guard samples != nil || !new.isEmpty else { return }
             let kept = UsageTrends.retained(samples: (samples ?? []) + new, now: time)
@@ -204,7 +212,7 @@ public actor AccountRepository {
         var stored: Stored
         if let existing = records[account.id] {
             stored = existing
-            stored.account = Self.resaved(account, over: existing.account)
+            stored.resave(account)
         } else {
             stored = Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
         }
@@ -231,9 +239,9 @@ public actor AccountRepository {
         for account in accounts {
             var stored = updated[account.id]
                 ?? Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
-            let saved = Self.resaved(account, over: stored.account)
-            guard updated[account.id] == nil || saved != stored.account else { continue }
-            stored.account = saved
+            let previous = stored.account
+            stored.resave(account)
+            guard updated[account.id] == nil || stored.account != previous else { continue }
             updated[account.id] = stored
             isChanged = true
         }
@@ -498,6 +506,17 @@ public struct RepositorySink: SyncSink {
 
     public func automaticSyncNotBefore(accountID: String) async -> TimeInterval? {
         await repository.automaticSyncNotBefore(accountID: accountID)
+    }
+}
+
+private extension UsageSnapshot {
+    /// The same reading, saying nothing about the sign-in it was made with.
+    func withoutConnection() -> UsageSnapshot {
+        UsageSnapshot(
+            accountID: accountID, fetchedAt: fetchedAt, status: status, windows: windows,
+            resetCredits: resetCredits, resetCreditCount: resetCreditCount,
+            applicableResetCreditCount: applicableResetCreditCount, errorMessage: nil,
+            connectionStatus: .unknown, lastAttemptAt: lastAttemptAt)
     }
 }
 

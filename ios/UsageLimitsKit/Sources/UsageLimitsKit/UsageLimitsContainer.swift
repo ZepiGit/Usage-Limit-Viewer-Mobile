@@ -139,7 +139,7 @@ public actor UsageLimitsContainer {
         /// The usage as it stands afterwards.
         public let usage: [AccountUsage]
         /// The stored English sentence about a CLIProxyAPI server that failed, which no account
-        /// shows. Nil after an automatic refresh, which nobody waits for.
+        /// shows. Only after a refresh the user asked for.
         public let serverFailure: String?
     }
 
@@ -148,7 +148,7 @@ public actor UsageLimitsContainer {
     public func refresh(
         automatic: Bool = false, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
     ) async throws -> [AccountUsage] {
-        try await refreshWithReport(automatic: automatic, beforeServer: beforeServer).usage
+        try await refreshWithReport(for: automatic ? .automatic : .user, beforeServer: beforeServer).usage
     }
 
     /// Refreshes connected accounts and republishes what the widget reads. Automatic passes
@@ -164,8 +164,9 @@ public actor UsageLimitsContainer {
     ///   everything else is done and the server is still being asked. One that does not answer
     ///   would otherwise hold back the other readings for over a minute.
     public func refreshWithReport(
-        automatic: Bool = false, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
+        for origin: RefreshOrigin = .user, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
     ) async throws -> RefreshReport {
+        let automatic = origin == .automatic
         try await recoverInterruptedBackup()
         let accounts = await repository.accounts()
         let hasServer = await hasCliProxyServer()
@@ -210,9 +211,10 @@ public actor UsageLimitsContainer {
                 case .own(let error):
                     ownFailure = error
                     guard isServerRunning else { continue }
-                    let usage = await repository.usage()
-                    await publishCurrent(usage)
-                    await beforeServer?(usage)
+                    await publishCurrent(await repository.usage())
+                    // Read again: an account signed in meanwhile would otherwise be missing on the
+                    // screen until the server has answered.
+                    await beforeServer?(await repository.usage())
                 }
             }
             return (ownFailure ?? serverFailure, serverSentence)
@@ -220,20 +222,26 @@ public actor UsageLimitsContainer {
 
         // Cancellation still leaves the accounts that finished recorded; the widget must get
         // them too, or it stays a generation behind the app's own cache.
-        let usage = await repository.usage()
-        await publishCurrent(usage)
+        await publishCurrent(await repository.usage())
         if let error = ended.error { throw error }
-        return RefreshReport(usage: usage, serverFailure: ended.sentence)
+        return RefreshReport(
+            usage: await repository.usage(), serverFailure: origin == .user ? ended.sentence : nil)
     }
 
     private func hasCliProxyServer() async -> Bool {
         (try? await cliProxySync.store.document()) != nil
     }
 
-    /// Starts `refresh` after a sign-in and returns when the caller may close its page. Without a
-    /// CLIProxyAPI server that is when the figures are there. With one the refresh includes a
-    /// request that can take over a minute, so it goes on alone.
-    public func refreshAfterSignIn(_ refresh: @escaping @Sendable () async -> Void) async {
+    /// Hands the stored accounts to `show`, starts `refresh` after a sign-in and returns when the
+    /// caller may close its page. The accounts first, because a pass that is already waiting for a
+    /// server would keep the new one off the screen until that server has answered.
+    ///
+    /// Without a CLIProxyAPI server that is when the figures are there. With one the refresh
+    /// includes a request that can take over a minute, so it goes on alone.
+    public func refreshAfterSignIn(
+        show: @Sendable ([AccountUsage]) async -> Void, refresh: @escaping @Sendable () async -> Void
+    ) async {
+        if let usage = try? await repository.checkedUsage() { await show(usage) }
         let hasServer = await hasCliProxyServer()
         let pass = Task { await refresh() }
         if !hasServer { await pass.value }

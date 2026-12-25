@@ -539,12 +539,16 @@ final class UsageStore: ObservableObject {
     /// it rather than being dropped: the running pass read its account list when it started, so
     /// an account signed in since then is synced, published and evaluated for alerts only by a
     /// pass that starts later (#43). Lazy, because the pass captures `self`.
-    private lazy var refreshes = RefreshCoalescer { [weak self] automatic in
-        await self?.refreshPass(automatic: automatic)
+    private lazy var refreshes = RefreshCoalescer { [weak self] origin in
+        await self?.refreshPass(for: origin)
     }
 
     /// Syncs every eligible account and waits for a pass that started after this call.
     func refresh(automatic: Bool = false) async {
+        await refresh(for: automatic ? .automatic : .user)
+    }
+
+    private func refresh(for origin: RefreshOrigin) async {
         #if DEBUG
         if MarketingDemo.isEnabled { return }
         #endif
@@ -555,18 +559,23 @@ final class UsageStore: ObservableObject {
             lastError = String(localized: "This build cannot reach its shared storage.")
             return
         }
-        await refreshes.request(automatic: automatic).value
+        await refreshes.request(origin).value
     }
 
     /// Shows an account that was just signed in and reads it. Returns when the sheet may close.
     func refreshAfterSignIn() async {
         await load()
         guard let container else { return }
-        await container.refreshAfterSignIn { [weak self] in await self?.refresh() }
+        await container.refreshAfterSignIn(
+            // `load` leaves the list alone while a refresh runs.
+            show: { [weak self] in await self?.show($0) },
+            refresh: { [weak self] in await self?.refresh(for: .signIn) })
     }
 
+    private func show(_ usage: [AccountUsage]) { accounts = usage }
+
     /// One sync, publish and alert claim. Only `refreshes` calls this, so two never overlap.
-    private func refreshPass(automatic: Bool) async {
+    private func refreshPass(for origin: RefreshOrigin) async {
         guard let container else { return }
 
         isRefreshing = true
@@ -574,12 +583,12 @@ final class UsageStore: ObservableObject {
 
         now = Date()
         #if DEBUG
-        SettingsTrace.record("presentation clock refresh now=\(now.timeIntervalSince1970) automatic=\(automatic)")
+        SettingsTrace.record("presentation clock refresh now=\(now.timeIntervalSince1970) automatic=\(origin == .automatic)")
         #endif
         do {
             // The container returns the usage as it stands after the sync, rather than leaving
             // this to re-read it: re-reading races the write that just happened.
-            let report = try await container.refreshWithReport(automatic: automatic) { [weak self] in
+            let report = try await container.refreshWithReport(for: origin) { [weak self] in
                 await self?.showBeforeServer($0, from: container)
             }
             accounts = report.usage
