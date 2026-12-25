@@ -21,7 +21,8 @@ enum CliProxyRefusal: Error, Equatable, SettledTransportError {
     var stopsFurtherRequests: Bool { true }
 }
 
-/// An api-call that failed for this account only. Its description is the sentence to store.
+/// An api-call that failed for this account only, or whose provider refused the server's sign-in.
+/// Its description is the sentence to store.
 struct CliProxyAccountError: Equatable, SettledTransportError, CustomStringConvertible {
     let message: CliProxyMessage
 
@@ -49,8 +50,11 @@ struct CliProxyClient: Sendable {
     static let bodyLimit = 8 * 1024 * 1024
     /// Longer than the server's own 60 s for the provider, so that its answer still arrives.
     static let timeout: TimeInterval = 70
+    static let maximumCalls = 3
 
     let address: CliProxyAddress
+    /// Shared by all copies of this client.
+    private let slots = CliProxySlots(CliProxyClient.maximumCalls)
     private let key: @Sendable () async throws -> String?
     private let gate: @Sendable () async -> Bool
     private let didReceive: @Sendable (CliProxyOutcome) async -> Void
@@ -85,7 +89,8 @@ struct CliProxyClient: Sendable {
         return listing
     }
 
-    /// Lets the server send one request with the token of the credential `authIndex`.
+    /// Lets the server send one request with the token of the credential `authIndex`. At most
+    /// `maximumCalls` are under way at once; the others wait.
     ///
     /// Throws `CliProxyRefusal.notAllowed` for anything outside the allowlist. `headers` must
     /// carry the placeholder as Authorization and no Host.
@@ -99,6 +104,9 @@ struct CliProxyClient: Sendable {
     ) async throws -> CliProxyCallResult {
         var payload: [String: Any] = ["auth_index": authIndex, "method": method, "url": url, "header": headers]
         if let body { payload["data"] = body }
+        try await slots.acquire()
+        // After `didReceive`, so that the call this lets in finds a stop already recorded.
+        defer { slots.release() }
         let answer = try await exchange(method: "POST", route: "/requests/api-call", call: (payload, provider))
         let result = CliProxyCallResult(status: answer.status, body: answer.body)
         if result.outcome.stopsPass { await didReceive(result.outcome) }
@@ -152,11 +160,62 @@ struct CliProxyClient: Sendable {
         } catch {
             throw CliProxyRefusal.keyUnavailable
         }
-        // A line break would end the header and start another one.
-        guard let stored, !stored.isEmpty,
-              !stored.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        // Outside printable ASCII no header can carry the key; a line break would even start
+        // another header.
+        guard let stored, stored.unicodeScalars.allSatisfy({ (" "..."~").contains($0) }),
+              stored.unicodeScalars.contains(where: { $0 != " " })
         else { throw CliProxyRefusal.keyUnavailable }
         return stored
+    }
+}
+
+/// Admits a fixed number of holders and lets the others wait in order. The unchecked conformance
+/// is sound because `free` and `waiting` are only touched under the lock.
+private final class CliProxySlots: @unchecked Sendable {
+    private let lock = NSLock()
+    private var free: Int
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    init(_ count: Int) {
+        free = count
+    }
+
+    /// Returns with a slot, which the caller must release, or throws `CancellationError` without one.
+    func acquire() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let settled = lock.withLock { () -> Result<Void, any Error>? in
+                    // Under the lock: a cancellation from before found nobody in the queue, and a
+                    // later one waits for the lock and then finds this caller there.
+                    if Task.isCancelled { return .failure(CancellationError()) }
+                    if free > 0 {
+                        free -= 1
+                        return .success(())
+                    }
+                    waiting.append((id, continuation))
+                    return nil
+                }
+                if let settled { continuation.resume(with: settled) }
+            }
+        } onCancel: {
+            let left = lock.withLock { () -> CheckedContinuation<Void, any Error>? in
+                guard let index = waiting.firstIndex(where: { $0.id == id }) else { return nil }
+                return waiting.remove(at: index).continuation
+            }
+            left?.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Hands the slot to the first in the queue. It never becomes free in between, so nobody who
+    /// comes later can overtake.
+    func release() {
+        let next = lock.withLock { () -> CheckedContinuation<Void, any Error>? in
+            guard waiting.isEmpty else { return waiting.removeFirst().continuation }
+            free += 1
+            return nil
+        }
+        next?.resume()
     }
 }
 
@@ -205,6 +264,9 @@ struct CliProxyCredentialTransport: HTTPTransport {
             headers: headers, body: body)
         switch result {
         case .delivered(let delivery):
+            // As a 401 the provider client would report an expired sign-in and ask for a renewal,
+            // but the sign-in is the server's and this app has nothing to renew.
+            if delivery.status == 401 { throw CliProxyAccountError(message: .providerRefused) }
             guard let response = HTTPURLResponse(
                 url: url, statusCode: delivery.status, httpVersion: "HTTP/1.1", headerFields: delivery.headers)
             else { throw CliProxyAccountError(message: .invalidResponse) }
@@ -244,24 +306,24 @@ extension CliProxyClient {
                 headers: ["anthropic-beta": ProviderEndpoints.Claude.betaHeader], endpoint: "claude profile")
             let account = JSONSupport.object(payload, "account")
             return CliProxyProfile(
-                stableID: JSONSupport.string(account, "uuid"),
-                workspace: JSONSupport.string(JSONSupport.object(payload, "organization"), "uuid"),
-                email: JSONSupport.string(account, "email"),
+                stableID: CliProxyJSON.text(account, "uuid"),
+                workspace: CliProxyJSON.text(JSONSupport.object(payload, "organization"), "uuid"),
+                email: CliProxyJSON.text(account, "email"),
                 plan: ClaudeUsageParser.parsePlan(payload))
         case .antigravity:
             let payload = try await Self.object(
                 http, url: ProviderEndpoints.Antigravity.userInfoEndpoint, endpoint: "google userinfo")
             return CliProxyProfile(
-                stableID: JSONSupport.string(payload, "id"), email: JSONSupport.string(payload, "email"))
+                stableID: CliProxyJSON.text(payload, "id"), email: CliProxyJSON.text(payload, "email"))
         case .xai:
             let payload = try await Self.object(http, url: ProviderEndpoints.Xai.meURL, endpoint: "xai me")
-            return CliProxyProfile(stableID: JSONSupport.string(payload, "user_id"))
+            return CliProxyProfile(stableID: CliProxyJSON.text(payload, "user_id"))
         case .codex:
             let payload = try await CodexClient(httpClient: http).usagePayload(
                 headers: CodexClient.usageHeaders(
                     credentials: Self.placeholderCredentials, attributes: attributes))
             return CliProxyProfile(
-                workspace: JSONSupport.string(payload, "account_id"), email: JSONSupport.string(payload, "email"))
+                workspace: CliProxyJSON.text(payload, "account_id"), email: CliProxyJSON.text(payload, "email"))
         case .kimi, .devin, .meta, .zai, .opencode, .ollama, .minimax, .ccode:
             throw CliProxyRefusal.notAllowed
         }

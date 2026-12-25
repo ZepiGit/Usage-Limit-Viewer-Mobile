@@ -50,7 +50,7 @@ final class CliProxyClientTests: XCTestCase {
 
     private let now = Date(timeIntervalSince1970: 1_757_000_000)
 
-    private func usageCall(_ client: CliProxyClient) async throws -> CliProxyCallResult {
+    private static func usageCall(_ client: CliProxyClient) async throws -> CliProxyCallResult {
         try await client.call(
             authIndex: "00000000000000a1", provider: .claude, method: "GET",
             url: ProviderEndpoints.Claude.usageURL, headers: ["Authorization": "Bearer $TOKEN$"], body: nil)
@@ -83,10 +83,76 @@ final class CliProxyClientTests: XCTestCase {
 
     /// The stored server state as far as the gate needs it.
     private actor ServerState {
+        /// Everything the client reported.
         private(set) var outcomes: [CliProxyOutcome] = []
-        func record(_ outcome: CliProxyOutcome) { outcomes.append(outcome) }
+        private var stored: CliProxyOutcome?
+
+        func record(_ outcome: CliProxyOutcome) {
+            outcomes.append(outcome)
+            if CliProxyGate.replaces(stored, minutesSince: 0, with: outcome) { stored = outcome }
+        }
+
         func maySend() -> Bool {
-            CliProxyGate.maySend(last: outcomes.last, minutesSince: 0, trigger: .automatic)
+            CliProxyGate.maySend(last: stored, minutesSince: 0, trigger: .automatic)
+        }
+    }
+
+    /// Holds every request until the test lets it go, by the order of arrival.
+    private actor Turnstile {
+        private var arrivals = 0
+        private var released: Set<Int> = []
+        private var isOpen = false
+        private var held: [Int: CheckedContinuation<Void, Never>] = [:]
+
+        /// Returns the number of the arrival, the first being 1.
+        func pass() async -> Int {
+            arrivals += 1
+            let arrival = arrivals
+            if !isOpen, !released.contains(arrival) { await withCheckedContinuation { held[arrival] = $0 } }
+            return arrival
+        }
+
+        func release(_ arrival: Int) {
+            released.insert(arrival)
+            held.removeValue(forKey: arrival)?.resume()
+        }
+
+        func open() {
+            isOpen = true
+            held.values.forEach { $0.resume() }
+            held = [:]
+        }
+    }
+
+    /// One call in a task of its own. `ended` stays nil while it is under way.
+    @MainActor
+    private final class Attempt {
+        private(set) var ended: Result<CliProxyCallResult, any Error>?
+        private var task: Task<Void, Never>?
+
+        init(_ client: CliProxyClient) {
+            task = Task { @MainActor in
+                do {
+                    self.ended = .success(try await CliProxyClientTests.usageCall(client))
+                } catch {
+                    self.ended = .failure(error)
+                }
+            }
+        }
+
+        var result: CliProxyCallResult? { try? ended?.get() }
+
+        var error: (any Error)? {
+            if case .failure(let error)? = ended { return error }
+            return nil
+        }
+
+        func cancel() { task?.cancel() }
+
+        /// Also ends a call that a broken limit would leave in the queue for good.
+        func finish() async {
+            task?.cancel()
+            await task?.value
         }
     }
 
@@ -131,7 +197,7 @@ final class CliProxyClientTests: XCTestCase {
             let afterList = await script.requests.count
             XCTAssertEqual(afterList, 1, name)
 
-            let result = try await usageCall(client)
+            let result = try await Self.usageCall(client)
             XCTAssertEqual(result, .failed(expected.call), name)
             let afterCall = await script.requests.count
             XCTAssertEqual(afterCall, 2, name)
@@ -201,7 +267,8 @@ final class CliProxyClientTests: XCTestCase {
     func testWithoutAUsableKeyNothingIsSent() async throws {
         struct Locked: Error {}
         let keys: [(name: String, read: @Sendable () async throws -> String?)] = [
-            ("none", { nil }), ("empty", { "" }), ("a line break", { "a\r\nX-Other: b" }), ("locked", { throw Locked() }),
+            ("none", { nil }), ("empty", { "" }), ("blank", { "   " }), ("a line break", { "a\r\nX-Other: b" }),
+            ("an umlaut", { "schl\u{FC}ssel" }), ("a no-break space", { "a\u{A0}b" }), ("locked", { throw Locked() }),
         ]
         for key in keys {
             let script = CliProxyScript { _ in (200, #"{"files":[]}"#) }
@@ -234,9 +301,9 @@ final class CliProxyClientTests: XCTestCase {
             gate: { await state.maySend() },
             didReceive: { await state.record($0) })
 
-        let waiting = Task { try await usageCall(client) }
+        let waiting = Task { try await Self.usageCall(client) }
         await latch.arrival()
-        let rejected = try await usageCall(client)
+        let rejected = try await Self.usageCall(client)
         XCTAssertEqual(rejected, .failed(.keyRejected))
         await latch.open()
 
@@ -276,6 +343,250 @@ final class CliProxyClientTests: XCTestCase {
             }
             let recorded = await state.outcomes
             XCTAssertEqual(recorded, [], "\(code)")
+        }
+    }
+
+    /// What the server has answered counts, whether or not anybody still waits for it: forgotten,
+    /// the wrong key would be sent again by the next pass.
+    func testAnAnswerThatArrivedIsRecordedAfterACancellation() async throws {
+        let requests: [(name: String, send: @Sendable (CliProxyClient) async throws -> Void)] = [
+            ("list", { _ = try await $0.listAccounts() }), ("call", { _ = try await Self.usageCall($0) }),
+        ]
+        for request in requests {
+            let latch = Latch()
+            let state = ServerState()
+            let script = CliProxyScript { _ in
+                await latch.wait()
+                return (401, "")
+            }
+            let client = cliProxyClient(script, didReceive: { await state.record($0) })
+            let task = Task { try await request.send(client) }
+            await latch.arrival()
+            task.cancel()
+            await latch.open()
+            _ = await task.result
+
+            let recorded = await state.outcomes
+            XCTAssertEqual(recorded, [.keyRejected], request.name)
+        }
+    }
+
+    func testACancellationDuringTheKeyReadSendsNothing() async throws {
+        let latch = Latch()
+        let script = CliProxyScript { _ in (200, #"{"files":[]}"#) }
+        let client = cliProxyClient(script, key: {
+            await latch.wait()
+            return cliProxyTestKey
+        })
+        let task = Task { try await client.listAccounts() }
+        await latch.arrival()
+        task.cancel()
+        await latch.open()
+
+        do {
+            _ = try await task.value
+            XCTFail("the cancelled request was sent")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        let sent = await script.requests.count
+        XCTAssertEqual(sent, 0)
+    }
+
+    func testAfterARejectedListEverythingIsHeld() async throws {
+        let state = ServerState()
+        let script = CliProxyScript { _ in (401, "") }
+        let client = cliProxyClient(
+            script, gate: { await state.maySend() }, didReceive: { await state.record($0) })
+        let listing = try await client.listAccounts()
+        XCTAssertEqual(listing.outcome, .keyRejected)
+
+        do {
+            _ = try await Self.usageCall(client)
+            XCTFail("the call was sent")
+        } catch {
+            XCTAssertEqual(error as? CliProxyRefusal, .held)
+        }
+        do {
+            _ = try await client.listAccounts()
+            XCTFail("the list was sent")
+        } catch {
+            XCTAssertEqual(error as? CliProxyRefusal, .held)
+        }
+        let sent = await script.requests.count
+        XCTAssertEqual(sent, 1)
+    }
+
+    // MARK: Three at once
+
+    private static let delivered = #"{"status_code":200,"body":"{}"}"#
+
+    func testAtMostThreeCallsAreUnderWay() async {
+        await SerialScheduling.run {
+            let turnstile = Turnstile()
+            let script = CliProxyScript { _ in
+                _ = await turnstile.pass()
+                return (200, Self.delivered)
+            }
+            let client = cliProxyClient(script)
+            let attempts = (1...5).map { _ in Attempt(client) }
+
+            await SerialScheduling.settle()
+            let first = await script.requests.count
+            XCTAssertEqual(first, 3)
+            await turnstile.release(2)
+            await SerialScheduling.settle()
+            let second = await script.requests.count
+            XCTAssertEqual(second, 4, "one answer lets one call go")
+            await turnstile.open()
+            await SerialScheduling.settle()
+            let all = await script.requests.count
+            XCTAssertEqual(all, 5)
+            for attempt in attempts {
+                XCTAssertEqual(attempt.result?.outcome, .delivered)
+                await attempt.finish()
+            }
+        }
+    }
+
+    /// The fourth call waits for a slot while the first is rejected. The rejection takes a moment
+    /// to be recorded, and until then the slot must not be handed on.
+    func testACallThatWaitedForASlotIsHeldAfterARejection() async {
+        await SerialScheduling.run {
+            let turnstile = Turnstile()
+            let recording = Latch()
+            let state = ServerState()
+            let script = CliProxyScript { _ in
+                if await turnstile.pass() == 1 { return (401, "") }
+                return (200, Self.delivered)
+            }
+            let client = cliProxyClient(
+                script,
+                gate: { await state.maySend() },
+                didReceive: {
+                    await recording.wait()
+                    await state.record($0)
+                })
+            let attempts = (1...4).map { _ in Attempt(client) }
+            await SerialScheduling.settle()
+            await turnstile.release(1)
+            await SerialScheduling.settle()
+            let whileRecording = await script.requests.count
+            XCTAssertEqual(whileRecording, 3, "the slot was free before the rejection was recorded")
+
+            await recording.open()
+            await SerialScheduling.settle()
+            XCTAssertEqual(attempts[3].error as? CliProxyRefusal, .held)
+            let sent = await script.requests.count
+            XCTAssertEqual(sent, 3)
+
+            await turnstile.open()
+            for attempt in attempts { await attempt.finish() }
+        }
+    }
+
+    /// Two calls are under way. The first answer rejects the key, the second one is a lost
+    /// connection, which alone would hold nothing back.
+    func testALateFailureDoesNotLiftTheHoldOfARejectedKey() async {
+        await SerialScheduling.run {
+            let turnstile = Turnstile()
+            let state = ServerState()
+            let script = CliProxyScript { _ in
+                if await turnstile.pass() == 1 { return (401, "") }
+                return (nil, "")
+            }
+            let client = cliProxyClient(
+                script, gate: { await state.maySend() }, didReceive: { await state.record($0) })
+            let attempts = (1...2).map { _ in Attempt(client) }
+            await SerialScheduling.settle()
+            await turnstile.release(1)
+            await SerialScheduling.settle()
+            await turnstile.release(2)
+            await SerialScheduling.settle()
+            let recorded = await state.outcomes
+            XCTAssertEqual(recorded, [.keyRejected, .unreachable])
+
+            await turnstile.open()
+            let next = Attempt(client)
+            await SerialScheduling.settle()
+            XCTAssertEqual(next.error as? CliProxyRefusal, .held)
+            let sent = await script.requests.count
+            XCTAssertEqual(sent, 2)
+            for attempt in attempts + [next] { await attempt.finish() }
+        }
+    }
+
+    func testACancelledWaiterLeavesAtOnceAndTakesNoSlot() async {
+        await SerialScheduling.run {
+            let turnstile = Turnstile()
+            let script = CliProxyScript { _ in
+                _ = await turnstile.pass()
+                return (200, Self.delivered)
+            }
+            let client = cliProxyClient(script)
+            let attempts = (1...5).map { _ in Attempt(client) }
+            await SerialScheduling.settle()
+
+            attempts[3].cancel()
+            await SerialScheduling.settle()
+            XCTAssertTrue(attempts[3].error is CancellationError, "still in the queue")
+            let whileFull = await script.requests.count
+            XCTAssertEqual(whileFull, 3, "a cancellation frees no slot")
+
+            await turnstile.release(1)
+            await SerialScheduling.settle()
+            let afterOne = await script.requests.count
+            XCTAssertEqual(afterOne, 4, "the slot went to the cancelled call")
+
+            await turnstile.open()
+            for attempt in attempts { await attempt.finish() }
+        }
+    }
+
+    /// Every way out of a call is taken more often than there are slots. Afterwards there must be
+    /// three of them, no fewer and no more.
+    func testEveryWayOutGivesTheSlotBack() async {
+        enum Way: CaseIterable { case delivered, stopped, lost, noKey, held, cancelled }
+        actor Current {
+            var way = Way.delivered
+            func set(_ way: Way) { self.way = way }
+        }
+        await SerialScheduling.run {
+            let current = Current()
+            let turnstile = Turnstile()
+            let script = CliProxyScript { _ in
+                switch await current.way {
+                case .stopped: return (404, "")
+                case .lost: return (nil, "")
+                case .cancelled: throw CancellationError()
+                case .delivered, .noKey, .held:
+                    _ = await turnstile.pass()
+                    return (200, Self.delivered)
+                }
+            }
+            let client = cliProxyClient(
+                script,
+                key: { await current.way == .noKey ? nil : cliProxyTestKey },
+                gate: { await current.way != .held })
+
+            for way in Way.allCases where way != .delivered {
+                await current.set(way)
+                for _ in 1...4 {
+                    let attempt = Attempt(client)
+                    await SerialScheduling.settle()
+                    XCTAssertNotNil(attempt.ended, "\(way) kept a slot")
+                    await attempt.finish()
+                }
+            }
+
+            await current.set(.delivered)
+            let before = await script.requests.count
+            let attempts = (1...4).map { _ in Attempt(client) }
+            await SerialScheduling.settle()
+            let after = await script.requests.count
+            XCTAssertEqual(after - before, 3)
+            await turnstile.open()
+            for attempt in attempts { await attempt.finish() }
         }
     }
 
@@ -343,6 +654,74 @@ final class CliProxyClientTests: XCTestCase {
         }
     }
 
+    /// Fails the test instead of hanging it when `work` never ends.
+    private func withDeadline<Value: Sendable>(
+        _ work: @Sendable @escaping () async throws -> Value
+    ) async throws -> Value {
+        let ended = expectation(description: "the request ended")
+        let task = Task {
+            defer { ended.fulfill() }
+            return try await work()
+        }
+        await fulfillment(of: [ended], timeout: 30)
+        task.cancel()
+        return try await task.value
+    }
+
+    /// Redirects the server's address to a second host, which would answer with a good list.
+    private final class RedirectProtocol: URLProtocol {
+        /// The hosts asked, in order. The unchecked conformance is sound because of the lock.
+        final class Hosts: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [String] = []
+            func append(_ host: String) { lock.withLock { values.append(host) } }
+            func take() -> [String] {
+                lock.withLock {
+                    defer { values = [] }
+                    return values
+                }
+            }
+        }
+
+        static let hosts = Hosts()
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        override func startLoading() {
+            guard let url = request.url, let target = URL(string: "https://evil.example.test/") else { return }
+            Self.hosts.append(url.host ?? "")
+            let redirects = url.host != target.host
+            guard let response = HTTPURLResponse(
+                url: url, statusCode: redirects ? 307 : 200, httpVersion: "HTTP/1.1",
+                headerFields: redirects ? ["Location": target.absoluteString] : [:])
+            else { return }
+            #if !canImport(FoundationNetworking)
+            // swift-corelibs-foundation traps here: there only its own HTTP protocol can redirect.
+            if redirects {
+                client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+            }
+            #endif
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !redirects { client?.urlProtocol(self, didLoad: Data(#"{"files":[]}"#.utf8)) }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    /// On Linux this shows only that a 307 ends as an outcome; there the refusal itself is covered
+    /// by `testTheSessionDelegateRefusesARedirect`.
+    func testARedirectReachesNoSecondHost() async throws {
+        let configuration = CliProxyTransport.configuration()
+        configuration.protocolClasses = [RedirectProtocol.self]
+        let client = cliProxyClient(CliProxyTransport(configuration: configuration))
+        _ = RedirectProtocol.hosts.take()
+
+        let listing = try await withDeadline { try await client.listAccounts() }
+        XCTAssertEqual(listing.outcome, .redirected)
+        XCTAssertEqual(RedirectProtocol.hosts.take(), ["proxy.example.test"])
+    }
+
     func testTheSessionStopsReadingAboveTheLimit() async throws {
         let configuration = CliProxyTransport.configuration()
         configuration.protocolClasses = [ChunkProtocol.self]
@@ -362,8 +741,8 @@ final class CliProxyClientTests: XCTestCase {
         }
 
         // This answer never ends, so only the limit can settle it.
-        let (cut, _) = try await CliProxyTransport(configuration: configuration, bodyLimit: 10)
-            .send(URLRequest(url: endless))
+        let small = CliProxyTransport(configuration: configuration, bodyLimit: 10)
+        let cut = try await withDeadline { try await small.send(URLRequest(url: endless)).0 }
         XCTAssertGreaterThan(cut.count, 10)
     }
 
@@ -480,14 +859,16 @@ final class CliProxyClientTests: XCTestCase {
 
     /// Not "No usage could be read (…)", whichever way the client combines its hosts or views.
     func testAFailureOfTheAccountKeepsItsSentence() async throws {
-        let failures: [(status: Int, message: CliProxyMessage)] = [
-            (400, .credentialUnavailable), (502, .relayFailed), (200, .invalidResponse),
+        // The last one is the provider's own 401, which must not read as an expired sign-in.
+        let failures: [(status: Int, body: String, message: CliProxyMessage)] = [
+            (400, "", .credentialUnavailable), (502, "", .relayFailed), (200, "", .invalidResponse),
+            (200, #"{"status_code":401,"body":""}"#, .providerRefused),
         ]
         let requests: [ProviderID: Int] = [.claude: 1, .codex: 1, .xai: 2, .antigravity: 3]
         for id in Self.providers {
             for failure in failures {
                 let name = "\(id.rawValue) \(failure.message.rawValue)"
-                let script = CliProxyScript { _ in (failure.status, "") }
+                let script = CliProxyScript { _ in (failure.status, failure.body) }
                 do {
                     _ = try await provider(id, bridge(script, id))
                         .fetchUsage(credentials: CliProxyClient.placeholderCredentials, attributes: Self.attributes)
@@ -504,20 +885,46 @@ final class CliProxyClientTests: XCTestCase {
 
     func testAFailureOfOneViewIsNamedBesideTheOther() async throws {
         let failing = [ProviderID.xai: ProviderEndpoints.Xai.billingURL,
+                       .codex: ProviderEndpoints.Codex.resetCreditsURL,
                        .antigravity: ProviderEndpoints.Antigravity.quotaURLs[2]]
+        let failures: [(status: Int, body: String, message: CliProxyMessage)] = [
+            (502, "", .relayFailed), (200, #"{"status_code":401,"body":""}"#, .providerRefused),
+        ]
         for (id, url) in failing {
-            let working = server(Self.usage)
-            let script = CliProxyScript { request in
-                if try cliProxyBody(request)["url"] as? String == url { return (502, "") }
-                let (data, _) = try await working.send(request)
-                return (200, String(decoding: data, as: UTF8.self))
+            for failure in failures {
+                let name = "\(id.rawValue) \(failure.message.rawValue)"
+                let working = server(Self.usage)
+                let script = CliProxyScript { request in
+                    if try cliProxyBody(request)["url"] as? String == url { return (failure.status, failure.body) }
+                    let (data, _) = try await working.send(request)
+                    return (200, String(decoding: data, as: UTF8.self))
+                }
+                let result = try await provider(id, bridge(script, id))
+                    .fetchUsage(credentials: CliProxyClient.placeholderCredentials, attributes: Self.attributes)
+                XCTAssertFalse(result.windows.isEmpty, name)
+                XCTAssertEqual(result.status, .partial, name)
+                XCTAssertEqual(result.errorMessage, failure.message.text, name)
+                XCTAssertEqual(result.connectionStatus, .connected, name)
             }
-            let result = try await provider(id, bridge(script, id))
-                .fetchUsage(credentials: CliProxyClient.placeholderCredentials, attributes: Self.attributes)
-            XCTAssertFalse(result.windows.isEmpty, id.rawValue)
-            XCTAssertEqual(result.status, .partial, id.rawValue)
-            XCTAssertEqual(result.errorMessage, CliProxyMessage.relayFailed.text, id.rawValue)
         }
+    }
+
+    /// The copy of the count in the usage answer makes the reading complete, but not the request.
+    func testAFailedCreditReadIsNamedAlsoWhenTheCountIsKnown() async throws {
+        let script = CliProxyScript { request in
+            guard try cliProxyBody(request)["url"] as? String == ProviderEndpoints.Codex.usageURL else { return (502, "") }
+            let answer = try JSONSerialization.data(withJSONObject: ["status_code": 200, "body": """
+                {"rate_limit":{"primary_window":{"used_percent":40,"limit_window_seconds":18000}},
+                 "rate_limit_reset_credits":{"available_count":2}}
+                """] as [String: Any])
+            return (200, String(decoding: answer, as: UTF8.self))
+        }
+        let result = try await provider(.codex, bridge(script, .codex))
+            .fetchUsage(credentials: CliProxyClient.placeholderCredentials, attributes: Self.attributes)
+        XCTAssertEqual(result.windows.map(\.usedPercent), [40])
+        XCTAssertEqual(result.resetCreditCount, 2)
+        XCTAssertEqual(result.status, .partial)
+        XCTAssertEqual(result.errorMessage, CliProxyMessage.relayFailed.text)
     }
 
     /// Wherever in the account's requests it comes, an outcome about the server is the last one.
@@ -600,5 +1007,25 @@ final class CliProxyClientTests: XCTestCase {
         }
         let sent = await script.requests.count
         XCTAssertEqual(sent, expected.count)
+    }
+
+    /// A number or a boolean is no id: read as text, it could make two accounts one.
+    func testAnIdentityCountsOnlyAsText() async throws {
+        let script = server { url in
+            switch url {
+            case ProviderEndpoints.Claude.profileURL:
+                return (200, [:], #"{"account":{"uuid":7,"email":true},"organization":{"uuid":8}}"#)
+            case ProviderEndpoints.Antigravity.userInfoEndpoint:
+                return (200, [:], #"{"id":9,"email":10}"#)
+            case ProviderEndpoints.Xai.meURL:
+                return (200, [:], #"{"user_id":11}"#)
+            default:
+                return (200, [:], #"{"account_id":12,"email":false}"#)
+            }
+        }
+        for id in Self.providers {
+            let read = try await cliProxyClient(script).profile(authIndex: "00000000000000a1", provider: id)
+            XCTAssertEqual(read, CliProxyProfile(), id.rawValue)
+        }
     }
 }

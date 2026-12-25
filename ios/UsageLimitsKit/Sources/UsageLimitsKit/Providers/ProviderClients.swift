@@ -295,8 +295,9 @@ public struct CodexClient: SyncProvider, Sendable {
             resetCreditCount: credits.available,
             applicableResetCreditCount: CodexUsageParser.applicableCreditCount(embedded),
             plan: plan,
-            status: credits.unknown ? .partial : .ok,
-            errorMessage: credits.unknown ? "Some usage data could not be read" : nil
+            status: credits.unknown || credits.settledFailure != nil ? .partial : .ok,
+            errorMessage: credits.settledFailure?.errorDescription
+                ?? (credits.unknown ? "Some usage data could not be read" : nil)
         )
     }
 
@@ -349,11 +350,14 @@ public struct CodexClient: SyncProvider, Sendable {
     /// authorisation rejection, which would be odd given the call above just succeeded with
     /// the same token — degrades to the slightly stale embedded copy rather than discarding
     /// the whole result. Try the optional read once per pass rather than retrying it within
-    /// the pass or pausing the main reading on a throttle.
+    /// the pass or pausing the main reading on a throttle. A failure the transport settled is
+    /// returned beside the copy, so that its own words reach the account.
     private func fetchResetCredits(
         headers: [String: String],
         embedded: [String: Any]?
-    ) async throws -> (rows: [ResetCredit], available: Int?, unknown: Bool) {
+    ) async throws -> (
+        rows: [ResetCredit], available: Int?, unknown: Bool, settledFailure: (any SettledTransportError)?
+    ) {
         do {
             let response = try await ProviderHTTP.request(
                 httpClient,
@@ -368,7 +372,8 @@ public struct CodexClient: SyncProvider, Sendable {
             return (
                 rows: CodexUsageParser.parseResetCredits(payload),
                 available: CodexUsageParser.availableCreditCount(payload),
-                unknown: false
+                unknown: false,
+                settledFailure: nil
             )
         } catch let error as CancellationError {
             // Cancellation is the caller's decision, not an endpoint fault to absorb.
@@ -379,7 +384,7 @@ public struct CodexClient: SyncProvider, Sendable {
             let rows = CodexUsageParser.parseResetCredits(embedded)
             let available = CodexUsageParser.availableCreditCount(embedded)
                 ?? (embedded?["credits"] is [Any] ? rows.count : nil)
-            return (rows, available, available == nil)
+            return (rows, available, available == nil, error as? any SettledTransportError)
         }
     }
 }

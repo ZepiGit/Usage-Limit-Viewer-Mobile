@@ -205,7 +205,8 @@ enum CliProxyAccounts {
     }
 
     /// GROUP and RECONCILE. `accounts` carry the identities of `identity(of:remembered:)`. A row
-    /// that `ambiguousClaudeRows` still names here, because its read failed, is left out.
+    /// that `ambiguousClaudeRows` still names here, because its read failed, takes no part in the
+    /// matching; what nothing else matches of its account is not added either.
     static func reconcile(
         accounts: [CliProxyServerAccount], complete: Bool, rows: [CliProxyRow], removals: [CliProxyRemoval]
     ) -> CliProxyPlan {
@@ -231,8 +232,8 @@ enum CliProxyAccounts {
 
         let matchedRemovals = settle(removals.map(CliProxySubject.init(removal:)), as: .removed)
 
-        // A synced row that fits an account now signed in directly is that account. Without this
-        // it could be given to another organization of the same address.
+        // A synced row that fits an account with a direct row belongs to that account, never to
+        // another organization of the same address.
         let openKeys = Set(groups.indices.filter { plans[$0] == nil }.compactMap { groups[$0].subject.key })
         let synced = rows.filter { $0.kind == .synced }.map(CliProxySubject.init(row:)).filter { row in
             if let key = row.key, openKeys.contains(key) { return true }
@@ -246,13 +247,26 @@ enum CliProxyAccounts {
             rows.filter { $0.kind == .unsigned }.map(CliProxySubject.init(row:)),
             as: .synced, tiers: CliProxyTier.match + [.restoredHint])
 
+        // One of these groups is the undecided row's own account, and nothing says which. Added,
+        // that account would be shown twice; the next successful read decides.
+        let undecided = rows.filter { $0.kind == .direct && ambiguous.contains(CliProxyText($0.id)) }
+            .map(CliProxySubject.init(row:)).sorted { CliProxyText.precedes($0.id, $1.id) }
+        for index in groups.indices where plans[index] == nil {
+            let subject = groups[index].subject
+            if let row = undecided.first(where: {
+                $0.identity.provider == subject.identity.provider && $0.stableID == subject.stableID
+            }) {
+                plans[index] = groups[index].plan(.direct, matching: row)
+            }
+        }
+
         let hidden = rows.filter {
             $0.kind == .synced && (complete || $0.hidden) && !shown.contains(CliProxyText($0.id))
         }
         var kept = Dictionary(removals.map { (CliProxyText($0.id), $0) }, uniquingKeysWith: { first, _ in first })
         for (group, record) in matchedRemovals {
             kept[CliProxyText(record.id)] = CliProxyRemoval(
-                id: record.id, identity: group.subject.identity.filled(from: record.identity),
+                id: record.id, identity: record.identity.filled(from: group.subject.identity),
                 credentialIDs: record.credentialIDs.union(group.subject.credentialIDs).map(\.text)
                     .sorted(by: CliProxyText.precedes))
         }
@@ -329,9 +343,21 @@ struct CliProxyText: Hashable, Sendable {
         left.utf8.lexicographicallyPrecedes(right.utf8)
     }
 
+    /// Without space, tab, LF and CR at both ends. Not `.whitespacesAndNewlines`: that set and
+    /// Kotlin's `trim()` disagree on U+001C to U+001F and U+0085, and both apps must read the same
+    /// id. By scalars, because CR LF is one Character.
+    static func trimmed(_ text: String) -> String {
+        func isKept(_ scalar: Unicode.Scalar) -> Bool {
+            scalar != " " && scalar != "\t" && scalar != "\n" && scalar != "\r"
+        }
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: isKept), let last = scalars.lastIndex(where: isKept) else { return "" }
+        return String(scalars[first...last])
+    }
+
     /// The address as it is stored: trimmed, and nil when nothing is left.
     static func knownEmail(_ email: String?) -> String? {
-        guard let trimmed = email?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        guard let trimmed = email.map(Self.trimmed), !trimmed.isEmpty else { return nil }
         return trimmed
     }
 
@@ -518,7 +544,7 @@ struct CliProxySubject: Sendable {
 
     /// A label of the form `a***@example.test`, as it is compared.
     private static func mask(label: String) -> CliProxyText? {
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = CliProxyText.trimmed(label)
         let marker = "***@".unicodeScalars
         let rest = trimmed.unicodeScalars.dropFirst()
         guard trimmed.unicodeScalars.first != "@", rest.starts(with: marker), rest.count > marker.count else { return nil }

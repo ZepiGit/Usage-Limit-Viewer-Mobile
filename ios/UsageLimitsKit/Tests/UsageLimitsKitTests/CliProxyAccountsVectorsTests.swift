@@ -22,18 +22,32 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
             let renewed = vector.answer.flatMap {
                 CliProxyAccounts.remembering($0, for: vector.credential, previous: vector.remembered, now: Self.now)
             }
+            // Null when no request was needed, so then there must be no answer to store either.
+            XCTAssertEqual(vector.ask ? renewed != nil : nil, vector.stored, "stored: \(vector.name)")
+            if let renewed { XCTAssertEqual(renewed.resolvedAt, Self.now, "time: \(vector.name)") }
             let identity = CliProxyAccounts.identity(of: vector.credential, remembered: renewed ?? vector.remembered)
             XCTAssertEqual(Values(identity), vector.identity, "identity: \(vector.name)")
         }
     }
 
     func testEveryReconcileCaseInAnyOrder() throws {
-        for vector in try Self.load().reconcile {
+        let vectors = try Self.load().reconcile
+        // Both keys are optional, so losing them all would otherwise go unnoticed.
+        XCTAssertTrue(vectors.contains { $0.groups.contains { $0.identity != nil } })
+        XCTAssertTrue(vectors.contains { $0.removedRecordsAfter != nil })
+        for vector in vectors {
             let plan = CliProxyAccounts.reconcile(
                 accounts: vector.server, complete: vector.complete, rows: vector.rows, removals: vector.removed)
-            XCTAssertEqual(plan.groups.map(Group.init), vector.groups, "groups: \(vector.name)")
+            XCTAssertEqual(plan.groups.map(Group.Match.init), vector.groups.map(\.match), "groups: \(vector.name)")
+            for (group, expected) in zip(plan.groups, vector.groups) {
+                guard let identity = expected.identity else { continue }
+                XCTAssertEqual(Values(group.identity), identity, "identity of \(expected.match.use): \(vector.name)")
+            }
             XCTAssertEqual(plan.hiddenRowIDs, vector.hidden, "hidden: \(vector.name)")
             XCTAssertEqual(plan.removals.map(\.id), vector.removedAfter, "removedAfter: \(vector.name)")
+            if let records = vector.removedRecordsAfter {
+                XCTAssertEqual(plan.removals.map(Record.init), records.map(Record.init), "records: \(vector.name)")
+            }
 
             let orders: [([CliProxyServerAccount], [CliProxyRow])] = [
                 (vector.server.reversed(), vector.rows),
@@ -265,10 +279,12 @@ private struct IdentityVector: Decodable {
     let remembered: CliProxyRememberedIdentity?
     let ask: Bool
     let answer: CliProxyIdentity?
+    /// Whether the answer is remembered; nil when no request was needed.
+    let stored: Bool?
     let identity: Values
 
     init(from decoder: Decoder) throws {
-        try requireExactKeys(decoder, ["name", "credential", "remembered", "ask", "answer", "identity"])
+        try requireExactKeys(decoder, ["name", "credential", "remembered", "ask", "answer", "stored", "identity"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         let credential = try c.decode(Credential.self, forKey: Keys("credential")).account
@@ -279,6 +295,7 @@ private struct IdentityVector: Decodable {
             CliProxyIdentity(
                 provider: credential.identity.provider, email: $0.email, stableID: $0.stableID, workspace: $0.workspace)
         }
+        stored = try c.decodeIfPresent(Bool.self, forKey: Keys("stored"))
         identity = try c.decode(Values.self, forKey: Keys("identity"))
     }
 
@@ -344,29 +361,53 @@ private struct Row: Decodable {
     }
 }
 
-private struct Group: Decodable, Equatable {
-    let credentials: [String]
-    let use: String
-    let result: String
-    let row: String?
-    let needsSignIn: Bool
-
-    init(_ plan: CliProxyGroupPlan) {
-        credentials = plan.credentialIDs
-        use = plan.useCredentialID
-        result = plan.result.rawValue
-        row = plan.matchedID
-        needsSignIn = plan.needsSignIn
+private struct Group: Decodable {
+    struct Match: Equatable {
+        let credentials: [String]
+        let use: String
+        let result: String
+        let row: String?
+        let needsSignIn: Bool
     }
 
+    let match: Match
+    /// Nil where the vector does not state it.
+    let identity: Values?
+
     init(from decoder: Decoder) throws {
-        try requireExactKeys(decoder, ["credentials", "use", "result", "row", "needsSignIn"])
+        try requireExactKeys(
+            decoder, ["credentials", "use", "result", "row", "needsSignIn"], optional: ["identity"])
         let c = try decoder.container(keyedBy: Keys.self)
-        credentials = try c.decode([String].self, forKey: Keys("credentials"))
-        use = try c.decode(String.self, forKey: Keys("use"))
-        result = try c.decode(String.self, forKey: Keys("result"))
-        row = try c.decodeIfPresent(String.self, forKey: Keys("row"))
-        needsSignIn = try c.decode(Bool.self, forKey: Keys("needsSignIn"))
+        match = Match(
+            credentials: try c.decode([String].self, forKey: Keys("credentials")),
+            use: try c.decode(String.self, forKey: Keys("use")),
+            result: try c.decode(String.self, forKey: Keys("result")),
+            row: try c.decodeIfPresent(String.self, forKey: Keys("row")),
+            needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")))
+        identity = try c.decodeIfPresent(Values.self, forKey: Keys("identity"))
+    }
+}
+
+extension Group.Match {
+    init(_ plan: CliProxyGroupPlan) {
+        self.init(
+            credentials: plan.credentialIDs, use: plan.useCredentialID, result: plan.result.rawValue,
+            row: plan.matchedID, needsSignIn: plan.needsSignIn)
+    }
+}
+
+/// A removal record as it is compared.
+private struct Record: Equatable {
+    let id: String
+    let provider: ProviderID
+    let values: Values
+    let credentialIDs: [String]
+
+    init(_ removal: CliProxyRemoval) {
+        id = removal.id
+        provider = removal.identity.provider
+        values = Values(removal.identity)
+        credentialIDs = removal.credentialIDs
     }
 }
 
@@ -379,11 +420,13 @@ private struct ReconcileVector: Decodable {
     let groups: [Group]
     let hidden: [String]
     let removedAfter: [String]
+    /// Nil where the vector does not state it.
+    let removedRecordsAfter: [CliProxyRemoval]?
 
     init(from decoder: Decoder) throws {
         try requireExactKeys(decoder, [
             "name", "complete", "server", "rows", "removed", "groups", "hidden", "removedAfter",
-        ])
+        ], optional: ["removedRecordsAfter"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         complete = try c.decode(Bool.self, forKey: Keys("complete"))
@@ -393,6 +436,8 @@ private struct ReconcileVector: Decodable {
         groups = try c.decode([Group].self, forKey: Keys("groups"))
         hidden = try c.decode([String].self, forKey: Keys("hidden"))
         removedAfter = try c.decode([String].self, forKey: Keys("removedAfter"))
+        removedRecordsAfter = try c.decodeIfPresent([Removed].self, forKey: Keys("removedRecordsAfter"))?
+            .map(\.removal)
     }
 
     private struct Server: Decodable {
@@ -451,12 +496,9 @@ private struct SignInVector: Decodable {
         stored = try c.decodeIfPresent(Values.self, forKey: Keys("identity"))
         deleted = try c.decode([String].self, forKey: Keys("deleted"))
         error = try c.decode(Bool.self, forKey: Keys("error"))
-        // Every placement is direct and shown, so the plan has no field for either.
-        let kind = try c.decodeIfPresent(String.self, forKey: Keys("kind"))
-        let hidden = try c.decodeIfPresent(Bool.self, forKey: Keys("hidden"))
-        guard kind == (error ? nil : "direct"), hidden == (error ? nil : false) else {
-            throw VectorFileError(description: "a sign-in that is not direct and shown: \(name)")
-        }
+        // Decoded but not compared: the plan has no field for either, storing it does.
+        _ = try c.decodeIfPresent(String.self, forKey: Keys("kind"))
+        _ = try c.decodeIfPresent(Bool.self, forKey: Keys("hidden"))
     }
 }
 

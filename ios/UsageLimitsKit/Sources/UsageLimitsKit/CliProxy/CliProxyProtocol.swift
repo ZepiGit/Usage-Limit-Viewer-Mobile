@@ -84,8 +84,8 @@ public enum CliProxyMessage: String, Sendable, CaseIterable {
 // MARK: - Strict JSON
 
 /// Reads a value only as the type the server wrote. `JSONSupport` accepts a number for a string
-/// and the reverse, which suits usage payloads and not a list that decides what is hidden.
-private enum CliProxyJSON {
+/// and the reverse, which suits usage payloads and not answers that decide which account is which.
+enum CliProxyJSON {
     static func object(_ body: Data) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
     }
@@ -93,7 +93,7 @@ private enum CliProxyJSON {
     /// Trimmed; empty counts as missing.
     static func text(_ source: [String: Any]?, _ name: String) -> String? {
         guard let raw = source?[name] as? String else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = CliProxyText.trimmed(raw)
         return trimmed.isEmpty ? nil : trimmed
     }
 
@@ -296,8 +296,8 @@ enum CliProxyCallResult: Sendable, Equatable {
             return
         }
         var headers: [String: String] = [:]
-        // Sorted, so that two spellings of one name always give the same answer.
-        for (name, values) in (object["header"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
+        // Of several spellings of one name the first by bytes that has a value counts.
+        for (name, values) in (object["header"] as? [String: Any] ?? [:]).sorted(by: { CliProxyText.precedes($0.key, $1.key) }) {
             guard let first = (values as? [Any])?.first as? String, headers[name.lowercased()] == nil else { continue }
             headers[name.lowercased()] = first
         }
@@ -363,9 +363,28 @@ enum CliProxyGate {
     }
 
     static func maySend(last: CliProxyOutcome?, at time: Date, now: Date, trigger: Trigger) -> Bool {
-        let minutes = (now.timeIntervalSince(time) / 60).rounded(.down)
-        // Clamped, because converting a stored time that makes no sense would trap.
-        return maySend(last: last, minutesSince: Int(min(max(minutes, -1), Double(banMinutes))), trigger: trigger)
+        maySend(last: last, minutesSince: minutes(from: time, to: now), trigger: trigger)
+    }
+
+    /// Whether `received` takes the place of the stored outcome, with its own time. Several calls
+    /// are under way at once, and one that fails later must not lift the hold of a rejected key or
+    /// a ban. A newly saved key starts without a stored outcome.
+    static func replaces(_ stored: CliProxyOutcome?, minutesSince: Int, with received: CliProxyOutcome) -> Bool {
+        // A list that was read proves that the server accepted the key.
+        if received == .complete || received == .incomplete { return true }
+        guard !maySend(last: stored, minutesSince: minutesSince, trigger: .automatic) else { return true }
+        return stored == .banned && (received == .keyRejected || received == .banned)
+    }
+
+    static func replaces(
+        _ stored: CliProxyOutcome?, at time: Date, now: Date, with received: CliProxyOutcome
+    ) -> Bool {
+        replaces(stored, minutesSince: minutes(from: time, to: now), with: received)
+    }
+
+    /// Whole minutes, clamped, because converting a stored time that makes no sense would trap.
+    private static func minutes(from time: Date, to now: Date) -> Int {
+        Int(min(max((now.timeIntervalSince(time) / 60).rounded(.down), -1), Double(banMinutes)))
     }
 }
 
@@ -415,7 +434,19 @@ enum CliProxyAllowlist {
         else { return false }
         let authorizations = header.filter { $0.key.lowercased() == "authorization" }.values
         guard authorizations.count == 1, authorizations.allSatisfy({ same($0, authorization) }) else { return false }
+        // The server puts the token wherever it finds the placeholder, not only in Authorization.
+        let others = header.filter { $0.key.lowercased() != "authorization" }
+        guard !others.contains(where: { holdsPlaceholder($0.key) || holdsPlaceholder($0.value) }) else { return false }
+        if let data = body["data"] as? String {
+            guard !same(method, "GET"), !holdsPlaceholder(data) else { return false }
+        }
         return upstream.contains { $0.provider == provider && same($0.method, method) && same($0.url, url) }
+    }
+
+    /// By bytes, as the server looks for it: a combining mark after the last `$` would hide the
+    /// placeholder from a search by Character.
+    private static func holdsPlaceholder(_ text: String) -> Bool {
+        text.utf8.contains(tokenPlaceholder.utf8)
     }
 
     private static func same(_ first: String, _ second: String) -> Bool {

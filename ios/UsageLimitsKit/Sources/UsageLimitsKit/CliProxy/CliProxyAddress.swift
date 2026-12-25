@@ -18,10 +18,8 @@ public struct CliProxyAddress: Sendable, Hashable {
     }
 
     public static func parse(_ input: String) -> Result<CliProxyAddress, CliProxyAddressError> {
-        // Scalars, not Characters: CR LF is one Character, and a combining mark hides in one.
-        var trimmed = input[...].unicodeScalars
-        while let first = trimmed.first, isTrimmed(first) { trimmed.removeFirst() }
-        while let last = trimmed.last, isTrimmed(last) { trimmed.removeLast() }
+        // Scalars, not Characters: a combining mark hides in a Character.
+        let trimmed = CliProxyText.trimmed(input).unicodeScalars
         guard !trimmed.isEmpty else { return .failure(.empty) }
 
         let kept = trimmed.prefix { $0 != "#" && $0 != "?" }
@@ -53,10 +51,6 @@ public struct CliProxyAddress: Sendable, Hashable {
             return .failure(.invalid)
         }
         return .success(CliProxyAddress(base: "https://" + origin + prefix))
-    }
-
-    private static func isTrimmed(_ scalar: Unicode.Scalar) -> Bool {
-        scalar == " " || scalar == "\t" || scalar == "\n" || scalar == "\r"
     }
 
     // MARK: Host and port

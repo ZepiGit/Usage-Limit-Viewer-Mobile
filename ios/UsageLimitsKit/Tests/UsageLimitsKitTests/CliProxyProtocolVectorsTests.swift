@@ -150,41 +150,54 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         }
     }
 
-    /// Each body is offered to the bridge as far as a provider client could express it. What then
-    /// leaves the app must be nothing, or a body with none of the denied parts.
-    func testADeniedBodyIsNeverWhatTheClientSends() async throws {
+    /// Every denied body the parameters of `call` can express is refused there too, unsent.
+    func testADeniedBodyNeverReachesTheTransport() async throws {
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: requestData()) as? [String: Any])
         let vectors = try XCTUnwrap(file["deniedBodies"] as? [[String: Any]])
-        XCTAssertFalse(vectors.isEmpty)
-
+        var offered = 0
         for vector in vectors {
-            XCTAssertEqual(Set(vector.keys), ["name", "body"])
+            XCTAssertEqual(Set(vector.keys).subtracting(["provider"]), ["name", "body"])
             let name = try XCTUnwrap(vector["name"] as? String)
             let denied = try XCTUnwrap(vector["body"] as? [String: Any], name)
-            XCTAssertFalse(CliProxyAllowlist.allowsCall(denied, provider: .claude), name)
+            var provider = ProviderID.claude
+            if let named = vector["provider"] {
+                provider = try XCTUnwrap((named as? String).flatMap(ProviderID.init(rawValue:)), name)
+            }
+            XCTAssertFalse(CliProxyAllowlist.allowsCall(denied, provider: provider), name)
+            guard Set(denied.keys).isSubset(of: ["auth_index", "method", "url", "header", "data"]) else { continue }
 
+            offered += 1
             let script = CliProxyScript { _ in (200, #"{"status_code":200,"body":"{}"}"#) }
-            let authIndex = denied["auth_index"] as? String ?? ""
-            let http = cliProxyClient(script).httpClient(authIndex: authIndex, provider: .claude)
             do {
-                _ = try await http.request(
-                    url: try XCTUnwrap(denied["url"] as? String, name),
+                _ = try await cliProxyClient(script).call(
+                    authIndex: denied["auth_index"] as? String ?? "", provider: provider,
                     method: try XCTUnwrap(denied["method"] as? String, name),
-                    headers: try XCTUnwrap(denied["header"] as? [String: String], name))
-                XCTAssertFalse(authIndex.isEmpty, name)
+                    url: try XCTUnwrap(denied["url"] as? String, name),
+                    headers: try XCTUnwrap(denied["header"] as? [String: String], name),
+                    body: denied["data"] as? String)
+                XCTFail("sent: \(name)")
             } catch {
                 XCTAssertEqual(error as? CliProxyRefusal, .notAllowed, name)
-                XCTAssertTrue(authIndex.isEmpty, name)
             }
-
-            let sent = await script.requests
-            XCTAssertEqual(sent.count, authIndex.isEmpty ? 0 : 1, name)
-            for request in sent {
-                let body = try cliProxyBody(request)
-                XCTAssertEqual(Set(body.keys), ["auth_index", "method", "url", "header"], name)
-                XCTAssertEqual(body["header"] as? [String: String], ["Authorization": "Bearer $TOKEN$"], name)
-            }
+            let sent = await script.requests.count
+            XCTAssertEqual(sent, 0, name)
         }
+        XCTAssertGreaterThan(offered, 0)
+    }
+
+    /// What the vectors do not state about the placeholder and the data.
+    func testOnlyTheWholePlaceholderIsRefusedAndItCannotHide() {
+        func allows(_ provider: ProviderID, _ method: String, _ url: String, data: String) -> Bool {
+            CliProxyAllowlist.allowsCall([
+                "auth_index": "00000000000000a1", "method": method, "url": url,
+                "header": ["Authorization": "Bearer $TOKEN$"], "data": data,
+            ], provider: provider)
+        }
+        let quota = ProviderEndpoints.Antigravity.quotaURLs[0]
+        XCTAssertTrue(allows(.antigravity, "POST", quota, data: "$TOKEN"))
+        // The mark makes one Character with the last sign, and the server still replaces it.
+        XCTAssertFalse(allows(.antigravity, "POST", quota, data: "$TOKEN$\u{301}"))
+        XCTAssertFalse(allows(.claude, "GET", ProviderEndpoints.Claude.usageURL, data: ""))
     }
 
     // MARK: - Responses
@@ -194,18 +207,20 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         let call: [CallVector]
         let readings: [ReadingVector]
         let gate: [GateVector]
+        let recording: [RecordingVector]
         let messages: [String: String]
 
         init(from decoder: Decoder) throws {
             let texts = ["description", "textRule", "statusRule", "listRule", "entryRule", "reconcileRule",
                          "callRule", "readingsRule", "gateRule", "messagesRule", "schema"]
-            try requireExactKeys(decoder, Set(texts + ["list", "call", "readings", "gate", "messages"]))
+            try requireExactKeys(decoder, Set(texts + ["list", "call", "readings", "gate", "recording", "messages"]))
             let c = try decoder.container(keyedBy: Keys.self)
             for text in texts { _ = try c.decode(String.self, forKey: Keys(text)) }
             list = try c.decode([ListVector].self, forKey: Keys("list"))
             call = try c.decode([CallVector].self, forKey: Keys("call"))
             readings = try c.decode([ReadingVector].self, forKey: Keys("readings"))
             gate = try c.decode([GateVector].self, forKey: Keys("gate"))
+            recording = try c.decode([RecordingVector].self, forKey: Keys("recording"))
             messages = try c.decode([String: String].self, forKey: Keys("messages"))
         }
     }
@@ -315,7 +330,7 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
 
     private struct GateVector: Decodable {
         let name: String
-        let last: CliProxyOutcome
+        let last: CliProxyOutcome?
         let minutesSince: Int
         let trigger: String
         let send: Bool
@@ -324,10 +339,28 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
             try requireExactKeys(decoder, ["name", "last", "minutesSince", "trigger", "send"])
             let c = try decoder.container(keyedBy: Keys.self)
             name = try c.decode(String.self, forKey: Keys("name"))
-            last = try c.decode(CliProxyOutcome.self, forKey: Keys("last"))
+            last = try c.decodeIfPresent(CliProxyOutcome.self, forKey: Keys("last"))
             minutesSince = try c.decode(Int.self, forKey: Keys("minutesSince"))
             trigger = try c.decode(String.self, forKey: Keys("trigger"))
             send = try c.decode(Bool.self, forKey: Keys("send"))
+        }
+    }
+
+    private struct RecordingVector: Decodable {
+        let name: String
+        let stored: CliProxyOutcome?
+        let minutesSince: Int
+        let received: CliProxyOutcome
+        let kept: String
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["name", "stored", "minutesSince", "received", "kept"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: Keys("name"))
+            stored = try c.decodeIfPresent(CliProxyOutcome.self, forKey: Keys("stored"))
+            minutesSince = try c.decode(Int.self, forKey: Keys("minutesSince"))
+            received = try c.decode(CliProxyOutcome.self, forKey: Keys("received"))
+            kept = try c.decode(String.self, forKey: Keys("kept"))
         }
     }
 
@@ -407,12 +440,31 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         }
     }
 
+    func testWhichOutcomeStaysStoredIsAsTheVectorsSay() throws {
+        let vectors = try responses().recording
+        XCTAssertFalse(vectors.isEmpty)
+        let now = Date(timeIntervalSince1970: 1_767_225_600)
+        for vector in vectors {
+            XCTAssertTrue(["stored", "received"].contains(vector.kept), vector.name)
+            let isReplaced = vector.kept == "received"
+            XCTAssertEqual(
+                CliProxyGate.replaces(vector.stored, minutesSince: vector.minutesSince, with: vector.received),
+                isReplaced, vector.name)
+            for seconds in [0.0, 59.0] {
+                let time = now.addingTimeInterval(-(Double(vector.minutesSince) * 60 + seconds))
+                XCTAssertEqual(
+                    CliProxyGate.replaces(vector.stored, at: time, now: now, with: vector.received),
+                    isReplaced, "\(vector.name), \(seconds) s into the minute")
+            }
+        }
+    }
+
     func testEverySentenceIsTheSharedOne() throws {
         let messages = try responses().messages
         XCTAssertEqual(Set(messages.keys), Set(CliProxyMessage.allCases.map(\.rawValue)))
         for message in CliProxyMessage.allCases {
             XCTAssertEqual(message.text, messages[message.rawValue], message.rawValue)
-            XCTAssertFalse(message.text.contains("expired"), message.rawValue)
+            XCTAssertFalse(message.text.lowercased().contains("expired"), message.rawValue)
         }
     }
 
