@@ -27,6 +27,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -39,6 +40,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -54,7 +56,7 @@ internal typealias CliProxyClientFactory = (
  *
  * Two locks: [passes] is held for a whole pass, so there is one list request at a time.
  * [CliProxyRows.exclusively] is held only while something is stored, so removing the server never
- * waits for it to answer.
+ * waits for it to answer. Removing it also ends whatever holds [passes] or waits for it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CliProxySync(
@@ -72,6 +74,9 @@ internal class CliProxySync(
 ) : CliProxyService {
 
     private val passes = Mutex()
+
+    /** One for each caller of [alone]. */
+    private val running = ConcurrentHashMap.newKeySet<Job>()
 
     /** Held while an outcome is compared with the last one and kept. */
     private val records = Mutex()
@@ -170,30 +175,54 @@ internal class CliProxySync(
         // The stored key typed again is a test of it, so that a rejection is stored and holds.
         val stored = if (unchanged) contained("reading the key") { storedKey(target) } else null
         if (entered.isEmpty() || entered == stored) {
-            return test()?.let(CliProxyConnectResult::Answered) ?: CliProxyConnectResult.KeyMissing
+            return test()?.let(CliProxyConnectResult::Answered)
+                ?: if (configured() == null) CliProxyConnectResult.Removed else CliProxyConnectResult.KeyMissing
         }
-        return passes.withLock {
+        return alone<CliProxyConnectResult> {
             // Nothing is reported: until it is saved, this is not the server the stored outcome is about.
             val list = newClient(target, { entered }, { true }, { }).listAccounts()
-            if (list.entries == null) return@withLock CliProxyConnectResult.Answered(list.outcome)
-            val caller = currentCoroutineContext().job
+            if (list.entries == null) return@alone CliProxyConnectResult.Answered(list.outcome)
+            val requests = currentCoroutineContext().job
             // From here on the accounts of the previous server must not stay under the new address,
-            // also when the user leaves the page. Only the requests still end with the caller.
+            // also when the user leaves the page. Only the requests still end with the caller
+            // or the removal of the server.
             withContext<CliProxyConnectResult>(NonCancellable) {
-                if (!save(target, entered, list.outcome)) return@withContext CliProxyConnectResult.StorageFailed
-                passAndPublish(CliProxyTrigger.MANUAL, list, requests = caller)
+                if (!save(target, entered, list.outcome, requests)) return@withContext CliProxyConnectResult.StorageFailed
+                passAndPublish(CliProxyTrigger.MANUAL, list, requests)
                 CliProxyConnectResult.Answered(list.outcome)
             }
+        } ?: CliProxyConnectResult.Removed
+    }
+
+    /** Null when nothing was sent or the server was removed meanwhile. */
+    override suspend fun test(): CliProxyOutcome? {
+        if (configured() == null) return null
+        return alone { passAndPublish(CliProxyTrigger.TEST) }
+    }
+
+    /**
+     * Runs [work] while no other one runs. Null also when [removeServer] ended it, which is no
+     * failure; a cancellation of the caller is passed on.
+     */
+    private suspend fun <T : Any> alone(work: suspend () -> T?): T? {
+        val task = Job(currentCoroutineContext().job)
+        running.add(task)
+        return try {
+            withContext(task) { passes.withLock { work() } }
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            running.remove(task)
+            task.complete()
         }
     }
 
-    /** Null when nothing was sent. */
-    override suspend fun test(): CliProxyOutcome? {
-        if (configured() == null) return null
-        return passes.withLock { passAndPublish(CliProxyTrigger.TEST) }
-    }
+    private fun endRunning() = running.forEach { it.cancel() }
 
     override suspend fun removeServer() {
+        // What they bring no longer counts, and a server that hangs must not hold up the next one.
+        endRunning()
         contained("removing the server") {
             rows.exclusively {
                 credentialStore.delete(KEY_REFERENCE)
@@ -204,6 +233,9 @@ internal class CliProxySync(
                     transactions.inTransaction { synced.forEach { repository.deleteAccount(it) } }
                 }
                 store.update { CliProxyDocument() }
+                // Again, for what began before the server was gone. A connect that waits for this
+                // lock must find itself ended, or it would store its server after the removal.
+                endRunning()
             }
         }
         // Widgets are told, they do not observe: also when the user has left the screen.
@@ -216,7 +248,7 @@ internal class CliProxySync(
                 store.update { document -> document.copy(removals = document.removals.filterNot { it.id == id }) }
             }
         } ?: return
-        passes.withLock { passAndPublish(CliProxyTrigger.MANUAL) }
+        alone { passAndPublish(CliProxyTrigger.MANUAL) }
     }
 
     /**
@@ -281,7 +313,7 @@ internal class CliProxySync(
             forgetOrphanedKey()
             emptyList()
         } else {
-            passes.withLock { newPass(trigger)?.execute(only = only) }.orEmpty()
+            alone { newPass(trigger)?.execute(only = only) }.orEmpty()
         }
     } catch (e: CancellationException) {
         throw e
@@ -663,9 +695,12 @@ internal class CliProxySync(
      * Another server can use the same credential ids for other accounts, so a new address forgets
      * them all. The rows come before the state: a crash in between leaves the old address without
      * ids, which the next list brings back, and never the new address with old ones.
+     *
+     * Throws and stores nothing when [requests] has ended before it could begin.
      */
-    private suspend fun save(address: CliProxyAddress, key: String, outcome: CliProxyOutcome): Boolean =
+    private suspend fun save(address: CliProxyAddress, key: String, outcome: CliProxyOutcome, requests: Job): Boolean =
         rows.exclusively {
+            requests.ensureActive()
             // Unknown is not absent: putting nothing back would delete the key of the server that stays.
             // The list tells the two apart.
             val stored = contained("reading the previous key") { listOfNotNull(credentialStore.load(KEY_REFERENCE)) }
@@ -684,7 +719,7 @@ internal class CliProxySync(
                     val synced = repository.allAccounts().filter { it.isCliProxy }
                     transactions.inTransaction {
                         for (account in synced) {
-                            repository.saveAccount(account.copy(attributes = account.attributes - CREDENTIAL_ATTRIBUTES))
+                            repository.saveAccount(account.copy(attributes = account.attributes - CliProxyAttributes.CREDENTIALS))
                         }
                     }
                     forgotten = synced
@@ -730,10 +765,6 @@ internal class CliProxySync(
         const val SERVER_ID = "cliproxy"
 
         private const val KEY_ADDRESS = "address"
-
-        /** What a synced row says about its files on the server. */
-        private val CREDENTIAL_ATTRIBUTES =
-            setOf(CliProxyAttributes.CREDENTIAL, CliProxyAttributes.CREDENTIALS, CliProxyAttributes.AUTH_INDEX)
 
         private const val MINUTE_MS = 60_000L
         private const val TAG = "CliProxySync"
@@ -781,9 +812,7 @@ private fun syncedAccount(
         lastSuccessfulSync = existing?.lastSuccessfulSync,
         attributes = buildMap {
             put(CliProxyAttributes.SOURCE, CliProxyAttributes.SOURCE_CLIPROXY)
-            put(CliProxyAttributes.CREDENTIAL, entry.id)
             put(CliProxyAttributes.CREDENTIALS, encodeCredentialIds(group.credentialIds))
-            entry.authIndex?.let { put(CliProxyAttributes.AUTH_INDEX, it) }
             identity.stableId?.let { put(CliProxyAttributes.STABLE_ID, it) }
             identity.workspace?.let {
                 put(CliProxyAttributes.WORKSPACE, it)

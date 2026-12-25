@@ -38,6 +38,7 @@ class CliProxyAccountsVectorsTest {
         val reconcile: List<ReconcileCase>,
         val signIn: List<SignInCase>,
         val restore: List<RestoreCase>,
+        val restoreAll: List<RestoreAllCase>,
         val pins: List<PinsCase>,
     )
 
@@ -189,7 +190,17 @@ class CliProxyAccountsVectorsTest {
     private data class RestoreCase(val name: String, val backup: Backup, val rows: List<Row>, val row: String?)
 
     @Serializable
-    private data class Backup(val provider: String, val externalId: String, val label: String?)
+    private data class RestoreAllCase(
+        val name: String,
+        val backups: List<Backup>,
+        val rows: List<Row>,
+        val expected: List<String?>,
+    )
+
+    @Serializable
+    private data class Backup(val provider: String, val externalId: String, val label: String?) {
+        fun toAccount() = CliProxyBackupAccount(providerOf(provider), externalId, label)
+    }
 
     @Serializable
     private data class PinsCase(
@@ -293,14 +304,16 @@ class CliProxyAccountsVectorsTest {
     @Test
     fun `restoring a backup account`() {
         for (case in vectors.restore.notEmpty("restore")) {
-            val backup = case.backup
-            assertEquals(
-                case.name,
-                case.row,
-                CliProxySignIn.restoreTarget(
-                    providerOf(backup.provider), backup.externalId, backup.label, case.rows.map { it.toRow() },
-                ),
-            )
+            val rows = case.rows.map { it.toRow() }
+            assertEquals(case.name, listOf(case.row), CliProxySignIn.restoreTargets(listOf(case.backup.toAccount()), rows))
+        }
+    }
+
+    @Test
+    fun `restoring several backup accounts`() {
+        for (case in vectors.restoreAll.notEmpty("restoreAll")) {
+            val rows = case.rows.map { it.toRow() }
+            assertEquals(case.name, case.expected, CliProxySignIn.restoreTargets(case.backups.map { it.toAccount() }, rows))
         }
     }
 

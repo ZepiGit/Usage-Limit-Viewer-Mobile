@@ -405,5 +405,7 @@ fun ProviderException.userMessage(): String = when (this) {
     is ProviderException.LoopbackUnavailable ->
         "The sign-in could not open a local listener for the browser's reply. Try again."
     is ProviderException.CliProxyFailed -> sentence
+    is ProviderException.AmbiguousAccount ->
+        "This account cannot be told apart from another one that is already here. Nothing was changed."
     is ProviderException.Unexpected -> "Refresh failed"
 }

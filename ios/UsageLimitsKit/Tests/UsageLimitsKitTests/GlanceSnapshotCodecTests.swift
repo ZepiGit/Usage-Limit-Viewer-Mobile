@@ -109,6 +109,22 @@ final class GlanceSnapshotCodecTests: XCTestCase {
         XCTAssertEqual(republished.selecting(scope: .allAccounts, now: now).accounts.map(\.id), ["tight", "healthy"])
     }
 
+    func testWhereASignInHappensSurvivesTheFileAndMayBeMissing() throws {
+        let account = ProviderAccount(id: "a", provider: .codex, externalAccountID: "cliproxy:a",
+            email: nil, displayName: nil, plan: nil, credentialReference: "cliproxy:none",
+            createdAt: now, lastSuccessfulSync: nil, attributes: ["source": "cliproxy"])
+        let export = GlanceModel.build([AccountUsage(account: account, snapshot: nil)], now: now, scope: .allAccounts)
+        XCTAssertEqual(
+            GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(export)).accounts.map(\.signInOnServer), [true])
+
+        var json = try encodedJSON(export)
+        json["accounts"] = try XCTUnwrap(json["accounts"] as? [[String: Any]]).map { account in
+            account.filter { $0.key != "signInOnServer" }
+        }
+        let old = GlanceSnapshotCodec.decode(try JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.accounts.map(\.signInOnServer), [false])
+    }
+
     func testSnapshotWrittenBeforePercentDisplayStillDecodesAsLeft() throws {
         // The file already on a user's phone at the moment of upgrade. If the missing key failed
         // the decode, every widget would go blank until the app next ran and republished.

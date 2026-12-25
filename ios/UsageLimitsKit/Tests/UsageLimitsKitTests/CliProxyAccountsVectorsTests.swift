@@ -81,9 +81,14 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
     func testEveryRestoreCase() throws {
         for vector in try Self.load().restore {
             XCTAssertEqual(
-                CliProxySignIn.restoreTarget(
-                    provider: vector.provider, externalID: vector.externalID, label: vector.label, rows: vector.rows),
-                vector.row, vector.name)
+                CliProxySignIn.restoreTargets([vector.backup], rows: vector.rows), [vector.row], vector.name)
+        }
+    }
+
+    func testEveryRestoreOfSeveralAccounts() throws {
+        for vector in try Self.load().restoreAll {
+            XCTAssertEqual(
+                CliProxySignIn.restoreTargets(vector.backups, rows: vector.rows), vector.expected, vector.name)
         }
     }
 
@@ -212,7 +217,7 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
 // MARK: - The file
 
 private struct VectorFile: Decodable {
-    static let sections = ["identities", "reconcile", "signIn", "restore", "pins"]
+    static let sections = ["identities", "reconcile", "signIn", "restore", "restoreAll", "pins"]
     private static let texts = [
         "description", "identityRule", "keyRule", "conflictRule", "matchRule", "rowRule", "unsignedRule",
         "identitiesRule", "legacyClaudeRule", "groupRule", "reconcileRule", "unresolvedRule", "hidingRule", "removedRule",
@@ -223,6 +228,7 @@ private struct VectorFile: Decodable {
     let reconcile: [ReconcileVector]
     let signIn: [SignInVector]
     let restore: [RestoreVector]
+    let restoreAll: [RestoreAllVector]
     let pins: [PinVector]
 
     init(from decoder: Decoder) throws {
@@ -233,9 +239,11 @@ private struct VectorFile: Decodable {
         reconcile = try c.decode([ReconcileVector].self, forKey: Keys("reconcile"))
         signIn = try c.decode([SignInVector].self, forKey: Keys("signIn"))
         restore = try c.decode([RestoreVector].self, forKey: Keys("restore"))
+        restoreAll = try c.decode([RestoreAllVector].self, forKey: Keys("restoreAll"))
         pins = try c.decode([PinVector].self, forKey: Keys("pins"))
         for names in [
-            identities.map(\.name), reconcile.map(\.name), signIn.map(\.name), restore.map(\.name), pins.map(\.name),
+            identities.map(\.name), reconcile.map(\.name), signIn.map(\.name), restore.map(\.name),
+            restoreAll.map(\.name), pins.map(\.name),
         ] where names.isEmpty || Set(names).count != names.count {
             throw VectorFileError(description: "every section must be nonempty and uniquely named")
         }
@@ -512,9 +520,7 @@ private struct SignInVector: Decodable {
 
 private struct RestoreVector: Decodable {
     let name: String
-    let provider: ProviderID
-    let externalID: String
-    let label: String?
+    let backup: CliProxyBackupAccount
     let rows: [CliProxyRow]
     let row: String?
 
@@ -522,26 +528,38 @@ private struct RestoreVector: Decodable {
         try requireExactKeys(decoder, ["name", "backup", "rows", "row"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
-        let backup = try c.decode(Backup.self, forKey: Keys("backup"))
-        provider = backup.provider
-        externalID = backup.externalID
-        label = backup.label
+        backup = try c.decode(Backup.self, forKey: Keys("backup")).account
         rows = try c.decode([Row].self, forKey: Keys("rows")).map(\.row)
         row = try c.decodeIfPresent(String.self, forKey: Keys("row"))
     }
+}
 
-    private struct Backup: Decodable {
-        let provider: ProviderID
-        let externalID: String
-        let label: String?
+private struct RestoreAllVector: Decodable {
+    let name: String
+    let backups: [CliProxyBackupAccount]
+    let rows: [CliProxyRow]
+    let expected: [String?]
 
-        init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["provider", "externalId", "label"])
-            let c = try decoder.container(keyedBy: Keys.self)
-            provider = try c.decode(ProviderID.self, forKey: Keys("provider"))
-            externalID = try c.decode(String.self, forKey: Keys("externalId"))
-            label = try c.decodeIfPresent(String.self, forKey: Keys("label"))
-        }
+    init(from decoder: Decoder) throws {
+        try requireExactKeys(decoder, ["name", "backups", "rows", "expected"])
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: Keys("name"))
+        backups = try c.decode([Backup].self, forKey: Keys("backups")).map(\.account)
+        rows = try c.decode([Row].self, forKey: Keys("rows")).map(\.row)
+        expected = try c.decode([String?].self, forKey: Keys("expected"))
+    }
+}
+
+private struct Backup: Decodable {
+    let account: CliProxyBackupAccount
+
+    init(from decoder: Decoder) throws {
+        try requireExactKeys(decoder, ["provider", "externalId", "label"])
+        let c = try decoder.container(keyedBy: Keys.self)
+        account = CliProxyBackupAccount(
+            provider: try c.decode(ProviderID.self, forKey: Keys("provider")),
+            externalID: try c.decode(String.self, forKey: Keys("externalId")),
+            label: try c.decodeIfPresent(String.self, forKey: Keys("label")))
     }
 }
 

@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.usagelimits.core.cliproxy.CliProxyBackupAccount
 import com.usagelimits.core.cliproxy.CliProxyRows
 import com.usagelimits.core.cliproxy.CliProxySignIn
 import com.usagelimits.core.cliproxy.isCliProxy
@@ -99,10 +100,12 @@ internal class AndroidBackup(
                     // Hidden accounts too, so that none is added a second time.
                     val stored = rows.read()
                     val existing = stored.associate { it.account.localId to it.account }
-                    val matchable = stored.map { it.row }
+                    val targets = CliProxySignIn.restoreTargets(
+                        document.usage.map { CliProxyBackupAccount(it.providerId, it.externalId, it.label) },
+                        stored.map { it.row },
+                    )
                     document.usage.forEachIndexed { index, row ->
-                        val match = CliProxySignIn.restoreTarget(row.providerId, row.externalId, row.label, matchable)
-                            ?.let(existing::getValue)
+                        val match = targets[index]?.let(existing::getValue)
                         val account = if (match != null) {
                             require(match.backupRegion()?.id == row.region)
                             match

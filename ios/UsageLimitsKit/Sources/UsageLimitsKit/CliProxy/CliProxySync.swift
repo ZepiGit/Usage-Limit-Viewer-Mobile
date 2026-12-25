@@ -233,7 +233,7 @@ actor CliProxySync: CliProxyService {
     func test() async throws -> CliProxyOutcome? {
         try? await owner.container?.recoverInterruptedBackup()
         do {
-            let outcome = try await run(trigger: .test)
+            let outcome = try await run(trigger: .test).outcome
             await owner.publish()
             return outcome
         } catch {
@@ -310,29 +310,45 @@ actor CliProxySync: CliProxyService {
 
     // MARK: - A pass
 
-    /// The server's part of a refresh. Throws only `CancellationError`; everything else is stored
-    /// with the server or with the account it belongs to.
-    func pass(automatic: Bool) async throws {
+    /// The server's part of a refresh. Returns the sentence to show when the user asked for it and
+    /// the server failed. Throws only `CancellationError`; everything else is stored with the
+    /// server or with the account it belongs to.
+    func pass(automatic: Bool) async throws -> String? {
         do {
-            _ = try await run(trigger: automatic ? .automatic : .manual)
+            let failure = try await run(trigger: automatic ? .automatic : .manual).failure
+            return automatic ? nil : failure
         } catch is CancellationError where !Task.isCancelled {
             // The server was removed meanwhile. The refresh this belongs to goes on.
+            return nil
         }
     }
 
-    /// The list outcome, or nil when nothing was sent.
-    private func run(trigger: CliProxyGate.Trigger) async throws -> CliProxyOutcome? {
+    private struct PassResult: Sendable {
+        /// Of the list request; nil when nothing was sent.
+        var outcome: CliProxyOutcome?
+        /// Why the server's accounts were not all read, as far as that is about the server.
+        var failure: String?
+    }
+
+    /// An incomplete list is no failure: its accounts were read.
+    private static func failure(_ outcome: CliProxyOutcome?) -> String? {
+        outcome == .incomplete ? nil : outcome?.message?.text
+    }
+
+    private func run(trigger: CliProxyGate.Trigger) async throws -> PassResult {
         await dropOrphanedKey()
-        guard (try? await store.document()) != nil else { return nil }
+        guard (try? await store.document()) != nil else { return PassResult() }
         return try await exclusively { try await self.runAlone(trigger: trigger) }
     }
 
-    private func runAlone(trigger: CliProxyGate.Trigger) async throws -> CliProxyOutcome? {
+    private func runAlone(trigger: CliProxyGate.Trigger) async throws -> PassResult {
         guard let server = try? await store.document(),
-              case .success(let address) = CliProxyAddress.parse(server.address),
-              // Asked again before the request; here it only saves reading the key.
-              await store.maySend(generation: server.generation, trigger: trigger)
-        else { return nil }
+              case .success(let address) = CliProxyAddress.parse(server.address)
+        else { return PassResult() }
+        // Asked again before the request; here it only saves reading the key.
+        guard await store.maySend(generation: server.generation, trigger: trigger) else {
+            return PassResult(failure: Self.failure(server.outcome))
+        }
         let gate = CliProxyPassGate(store: store, generation: server.generation, trigger: trigger)
         let credentials = self.credentials
         let client = self.client(
@@ -340,15 +356,19 @@ actor CliProxySync: CliProxyService {
         let listing: CliProxyListing
         do {
             listing = try await client.listAccounts()
+        } catch CliProxyRefusal.keyUnavailable {
+            return PassResult(failure: StoredMessage.cliProxyKeyUnreadableMessage)
         } catch is CliProxyRefusal {
-            return nil
+            // Read again: the server can be gone since.
+            return PassResult(failure: Self.failure((try? await store.document())?.outcome))
         }
         // Only the list request itself is a test.
         if trigger == .test { await gate.proceed(with: server.generation) }
         try await apply(
             listing, client: client, generation: server.generation, automatic: trigger == .automatic,
             mustReconcile: false)
-        return listing.outcome
+        return PassResult(
+            outcome: listing.outcome, failure: Self.failure(await gate.stoppedBy ?? listing.outcome))
     }
 
     /// The key is stored together with the address it was entered for. Key and state are two
@@ -390,9 +410,16 @@ actor CliProxySync: CliProxyService {
             try await readMissingOrganizations(found.accounts, generation: generation, mustReconcile: mustReconcile)
             let reads = try await reconcile(
                 listing, found, client: client, generation: generation, mustReconcile: mustReconcile)
-            try await engine.sync(
-                reads, automatic: automatic,
-                sink: CliProxySink(repository: repository, store: store, changes: changes, generation: generation))
+            let sink = CliProxySink(repository: repository, store: store, changes: changes, generation: generation)
+            // The engine returns only once every read has ended, also when it throws, so what is
+            // waiting then is the rest. It is stored after a cancellation too.
+            do {
+                try await engine.sync(reads, automatic: automatic, sink: sink)
+            } catch {
+                await sink.storeWaiting()
+                throw error
+            }
+            await sink.storeWaiting()
         } catch let error as CancellationError {
             throw error
         } catch {
@@ -555,9 +582,15 @@ actor CliProxySync: CliProxyService {
             }
         }
 
-        let written = Dictionary(uniqueKeysWithValues: try await accounts().map { ($0.id, $0) })
-        return shown.compactMap { row in
-            guard let account = written[row.id] else { return nil }
+        let written = Dictionary(uniqueKeysWithValues: try await repository.allUsage().map { ($0.account.id, $0) })
+        // iOS can end a pass before every account is read, so the one that has waited longest is
+        // first. By attempt and not by success: one that keeps failing would stay in front.
+        func lastAttempt(_ id: String) -> Date { written[id]?.snapshot?.lastAttemptAt ?? .distantPast }
+        let ordered = shown.enumerated().sorted {
+            (lastAttempt($0.element.id), $0.offset) < (lastAttempt($1.element.id), $1.offset)
+        }
+        return ordered.compactMap { _, row in
+            guard let account = written[row.id]?.account else { return nil }
             guard !row.needsSignIn else { return CliProxyRead(account: account, usage: nil) }
             // Index and provider come from one entry of this list: with another provider the
             // server would hand one provider's token to another.
@@ -597,8 +630,8 @@ actor CliProxyPassGate {
     /// Nil while a new key is tested. Its outcomes belong to no stored server.
     private var generation: String?
     private var trigger: CliProxyGate.Trigger
-    /// An outage holds back nothing later, but it ends this pass.
-    private var isStopped = false
+    /// The first outcome that ended this pass. An outage holds back nothing later.
+    private(set) var stoppedBy: CliProxyOutcome?
 
     init(store: CliProxyStateStore, generation: String? = nil, trigger: CliProxyGate.Trigger = .test) {
         self.store = store
@@ -607,14 +640,14 @@ actor CliProxyPassGate {
     }
 
     func maySend() async -> Bool {
-        guard !isStopped else { return false }
+        guard stoppedBy == nil else { return false }
         guard let generation else { return true }
         let isOpen = await store.maySend(generation: generation, trigger: trigger)
-        return isOpen && !isStopped
+        return isOpen && stoppedBy == nil
     }
 
     func received(_ outcome: CliProxyOutcome) async {
-        if outcome.stopsPass { isStopped = true }
+        if outcome.stopsPass, stoppedBy == nil { stoppedBy = outcome }
         if let generation { await store.record(outcome, generation: generation) }
     }
 
@@ -627,18 +660,43 @@ actor CliProxyPassGate {
 
 /// Stores the readings of one pass, as long as its server is still the configured one and the
 /// account still comes from it.
-struct CliProxySink: SyncSink {
-    let repository: AccountRepository
-    let store: CliProxyStateStore
-    let changes: CliProxyChanges
-    let generation: String
+///
+/// In groups, because every write replaces the file with the history of all accounts. Not only at
+/// the end: iOS can kill the app during a pass, and the next one would start with the same accounts.
+///
+/// No account has a second reading while one waits here: a pass reads each account once, and the
+/// next pass starts after `storeWaiting`.
+actor CliProxySink: SyncSink {
+    static let groupSize = 10
+
+    private let repository: AccountRepository
+    private let store: CliProxyStateStore
+    private let changes: CliProxyChanges
+    private let generation: String
+    private var waiting: [SyncReading] = []
+
+    init(repository: AccountRepository, store: CliProxyStateStore, changes: CliProxyChanges, generation: String) {
+        self.repository = repository
+        self.store = store
+        self.changes = changes
+        self.generation = generation
+    }
 
     func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date, accountInstanceID: String?) async {
+        waiting.append(SyncReading(
+            outcome: outcome, time: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID))
+        if waiting.count >= Self.groupSize { await storeWaiting() }
+    }
+
+    /// Writes what is waiting. The caller of the pass does this once more at its end.
+    func storeWaiting() async {
+        guard !waiting.isEmpty else { return }
+        let group = waiting
+        waiting = []
         await changes.acquire()
         defer { changes.release() }
         guard let server = try? await store.document(), server.generation == generation else { return }
-        try? await repository.record(
-            outcome, at: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID, synced: true)
+        try? await repository.record(group, synced: true)
     }
 
     func automaticSyncNotBefore(accountID: String) async -> TimeInterval? {

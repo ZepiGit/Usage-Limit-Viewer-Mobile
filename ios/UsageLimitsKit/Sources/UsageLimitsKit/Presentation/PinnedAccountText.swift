@@ -37,7 +37,7 @@ public enum PinnedAccountText {
 
     private static func errorText(_ entry: PinnedAccountEntry, texts: any PinnedAccountTexts) -> String {
         guard entry.account.connectionStatus == .reconnectRequired else { return texts.error }
-        return StoredMessage.comesFromCliProxy(entry.account.statusMessage) ? texts.signInNeeded : texts.signInExpired
+        return entry.account.signInOnServer ? texts.signInNeeded : texts.signInExpired
     }
 
     /// The inline accessory's row: one glyph and one line of text, because that family shows a

@@ -77,6 +77,10 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
             CliProxyConnectResult.KeyInvalid -> CliProxyNotice(R.string.cliproxy_error_key_invalid)
             CliProxyConnectResult.KeyMissing -> CliProxyNotice(R.string.cliproxy_error_key_missing)
             CliProxyConnectResult.StorageFailed -> CliProxyNotice(R.string.cliproxy_error_storage)
+            CliProxyConnectResult.Removed -> {
+                stopEditing()
+                null
+            }
             is CliProxyConnectResult.Answered -> when (result.outcome) {
                 CliProxyOutcome.COMPLETE, CliProxyOutcome.INCOMPLETE -> {
                     stopEditing()

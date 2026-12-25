@@ -19,9 +19,7 @@ internal object CliProxyAttributes {
     const val SOURCE = "source"
     const val SOURCE_CLIPROXY = "cliproxy"
     const val HIDDEN = "cliproxyHidden"
-    const val CREDENTIAL = "cliproxyCredential"
     const val CREDENTIALS = "cliproxyCredentials"
-    const val AUTH_INDEX = "cliproxyAuthIndex"
     const val STABLE_ID = "stableId"
 
     /** Also on a direct Claude account: the organization. */

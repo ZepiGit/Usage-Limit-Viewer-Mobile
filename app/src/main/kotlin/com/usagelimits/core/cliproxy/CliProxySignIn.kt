@@ -18,6 +18,9 @@ internal data class CliProxySignInPlacement(
     val deletedLocalIds: List<String>,
 )
 
+/** A usage account of a backup. */
+internal data class CliProxyBackupAccount(val provider: ProviderId, val externalId: String, val label: String?)
+
 /** SIGN-IN and RESTORE of `shared/test-vectors/cliproxy-accounts.json`. */
 internal object CliProxySignIn {
 
@@ -53,19 +56,34 @@ internal object CliProxySignIn {
         return CliProxySignInPlacement(found?.localId, free, identity, emptyList())
     }
 
-    /** The row a usage account of a backup belongs to, or null for a new unsigned row. */
-    fun restoreTarget(provider: ProviderId, externalId: String, label: String?, rows: List<CliProxyRow>): String? {
-        val candidates = rows.filter { it.identity.provider == provider }
-        candidates.firstOrNull { it.kind != CliProxyRowKind.SYNCED && it.externalId == externalId }
+    /**
+     * The row each usage account of one backup belongs to, or null for a new unsigned row, in the
+     * order of [accounts]. No row is given twice.
+     */
+    fun restoreTargets(accounts: List<CliProxyBackupAccount>, rows: List<CliProxyRow>): List<String?> {
+        val targets = arrayOfNulls<String>(accounts.size)
+        val free = rows.toMutableList()
+        // One that names its organization or member goes first, or a plain id could take its row.
+        for (index in accounts.indices.sortedByDescending { '/' in accounts[it].externalId }) {
+            val target = restoreTarget(accounts[index], free) ?: continue
+            targets[index] = target
+            free.removeAll { it.localId == target }
+        }
+        return targets.asList()
+    }
+
+    private fun restoreTarget(account: CliProxyBackupAccount, rows: List<CliProxyRow>): String? {
+        val candidates = rows.filter { it.identity.provider == account.provider }
+        candidates.firstOrNull { it.kind != CliProxyRowKind.SYNCED && it.externalId == account.externalId }
             ?.let { return it.localId }
 
         val backup = subjectOf(
             CliProxyRow(
-                localId = externalId,
+                localId = account.externalId,
                 kind = CliProxyRowKind.UNSIGNED,
-                externalId = externalId,
-                label = label,
-                identity = CliProxyIdentity.fromExternalId(provider, externalId),
+                externalId = account.externalId,
+                label = account.label,
+                identity = CliProxyIdentity.fromExternalId(account.provider, account.externalId),
                 credentialIds = emptyList(),
                 hidden = false,
             ),

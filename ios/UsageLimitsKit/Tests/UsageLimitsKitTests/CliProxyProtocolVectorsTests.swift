@@ -401,23 +401,156 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         }
     }
 
-    func testEveryReadingIsStoredAsTheVectorsSay() throws {
+    /// What an account stores before the pass under test.
+    private enum Earlier: String, CaseIterable {
+        case nothing, reading, signInRequired
+
+        func record(for id: String, in repository: AccountRepository, at time: Date) async throws {
+            guard self != .nothing else { return }
+            let window = UsageWindow(
+                id: "earlier", label: "Weekly", category: .weekly, usedPercent: 40, periodSeconds: nil,
+                resetAt: nil, exhausted: false)
+            try await repository.record(.success(accountID: id, result: UsageResult(windows: [window])), at: time)
+            guard self == .signInRequired else { return }
+            try await repository.record(
+                .failure(accountID: id, message: CliProxyMessage.signInRequired.text), at: time)
+        }
+    }
+
+    private static let usageBody = #"{"five_hour":{"utilization":21.0},"seven_day":{"utilization":63.0}}"#
+
+    /// The server's answer that is read as `outcome`.
+    private static func reply(_ outcome: CliProxyOutcome, innerStatus: Int?) throws -> (status: Int?, body: String) {
+        switch outcome {
+        case .delivered:
+            let inner = try XCTUnwrap(innerStatus)
+            return (200, try json(["status_code": inner, "body": inner == 200 ? usageBody : ""]))
+        case .credentialUnavailable: return (400, "")
+        case .relayFailed: return (502, "")
+        case .invalidResponse: return (200, "<html>")
+        case .keyRejected: return (401, "")
+        case .banned: return (403, #"{"error":"IP banned"}"#)
+        case .remoteDisabled: return (403, #"{"error":"remote management disabled"}"#)
+        case .blocked: return (403, "")
+        case .notFound: return (404, "")
+        case .redirected: return (302, "")
+        // A 5xx is the relay's own failure.
+        case .serverError: return (429, "")
+        case .unreachable: return (nil, "")
+        case .complete, .incomplete: throw VectorFileError(description: "\(outcome) is no call outcome")
+        }
+    }
+
+    private static func json(_ value: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("readings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    private func account(_ now: Date, reference: String, attributes: [String: String]) -> ProviderAccount {
+        ProviderAccount(
+            id: "account", provider: .claude, externalAccountID: "cliproxy:one", email: "ada@example.test",
+            displayName: nil, plan: nil, credentialReference: reference, createdAt: now, lastSuccessfulSync: nil,
+            attributes: attributes)
+    }
+
+    /// What an account signed in directly stores after the provider answered `status`.
+    private func directSnapshot(status: Int, earlier: Earlier, now: Date) async throws -> UsageSnapshot? {
+        let repository = AccountRepository(directory: try temporaryDirectory(), now: { now })
+        try await repository.upsert(account(now, reference: "direct", attributes: [:]))
+        try await earlier.record(for: "account", in: repository, at: now.addingTimeInterval(-3600))
+        let script = CliProxyScript { _ in (status, status == 200 ? Self.usageBody : "") }
+        let engine = SyncEngine(
+            providers: ["claude": ClaudeClient(
+                httpClient: UsageHTTPClient(transport: script, maxRetries: 0, now: { now }), now: { now })],
+            credentials: InMemoryCredentialStore(credentials: ["direct": OAuthCredentials(accessToken: "synthetic")]),
+            sink: RepositorySink(repository: repository), now: { now })
+        _ = try await engine.sync(accounts: await repository.accounts())
+        return await repository.usage().first?.snapshot
+    }
+
+    /// Every case runs as a manual refresh of the app: list, identity, reconcile and reading.
+    func testEveryReadingIsStoredAsTheVectorsSay() async throws {
         let vectors = try responses().readings
         XCTAssertFalse(vectors.isEmpty)
+        let now = Date(timeIntervalSince1970: 1_767_225_600)
+        guard case .success(let address) = CliProxyAddress.parse("https://proxy.example.test") else {
+            return XCTFail("the test address is valid")
+        }
         for vector in vectors {
-            let unsent = CliProxyReading.withoutRequest(needsSignIn: vector.needsSignIn)
-            XCTAssertEqual(unsent == nil, vector.send, vector.name)
-            let reading: CliProxyReading
-            if let unsent {
-                reading = unsent
-            } else {
-                let outcome = try XCTUnwrap(vector.outcome, vector.name)
-                reading = .after(outcome, innerStatus: vector.innerStatus)
-                XCTAssertEqual(outcome.stopsPass, !vector.stored, vector.name)
+            XCTAssertEqual(vector.outcome != nil, vector.send, vector.name)
+            let list = try Self.json(["files": [[
+                "id": "one.json", "type": "claude", "auth_index": "one", "email": "ada@example.test",
+                "disabled": false, "requires_sign_in": vector.needsSignIn,
+            ] as [String: Any]]])
+            let profile = try Self.json(["status_code": 200, "body": try Self.json([
+                "account": ["uuid": "uuid-one", "email": "ada@example.test"], "organization": ["uuid": "org-one"],
+            ])])
+            let usage: (status: Int?, body: String) = try vector.outcome.map { try Self.reply($0, innerStatus: vector.innerStatus) } ?? (200, "")
+
+            for earlier in Earlier.allCases {
+                let name = "\(vector.name), before: \(earlier.rawValue)"
+                let script = CliProxyScript { request in
+                    guard request.httpMethod == "POST" else { return (200, list) }
+                    let target = try cliProxyBody(request)["url"] as? String
+                    if target == ProviderEndpoints.Claude.profileURL { return (200, profile) }
+                    return usage
+                }
+                let directory = try temporaryDirectory()
+                let app = UsageLimitsContainer(
+                    directory: directory,
+                    credentials: InMemoryCredentialStore(credentials: [
+                        "cliproxy-management-key": OAuthCredentials(
+                            accessToken: cliProxyTestKey, providerData: ["address": address.base]),
+                    ]),
+                    transport: script,
+                    presets: WidgetPresetStore(fileURL: directory.appendingPathComponent("widgets.json")),
+                    now: { now })
+                try await app.cliProxySync.store.replace(
+                    with: CliProxyServerState(address: address.base, generation: "one"))
+                try await app.repository.upsert(account(now, reference: "cliproxy:none", attributes: [
+                    "source": "cliproxy", "cliproxyCredentials": #"["one.json"]"#, "stableId": "uuid-one",
+                    "workspace": "org-one",
+                ]))
+                try await earlier.record(for: "account", in: app.repository, at: now.addingTimeInterval(-3600))
+                let before = await app.usage().first?.snapshot
+
+                let report = try await app.refreshWithReport()
+
+                XCTAssertEqual(report.usage.map(\.account.id), ["account"], name)
+                let after = report.usage.first?.snapshot
+                let targets = try await script.requests.filter { $0.httpMethod == "POST" }
+                    .map { try cliProxyBody($0)["url"] as? String }
+                XCTAssertEqual(
+                    targets.filter { $0 == ProviderEndpoints.Claude.usageURL }.count, vector.send ? 1 : 0, name)
+                XCTAssertEqual(report.serverFailure, vector.stored ? nil : vector.outcome?.message?.text, name)
+                guard vector.stored else {
+                    XCTAssertEqual(after, before, name)
+                    continue
+                }
+                if vector.connection == "asDirect" {
+                    XCTAssertNil(vector.message, name)
+                    let direct = try await directSnapshot(
+                        status: try XCTUnwrap(vector.innerStatus, name), earlier: earlier, now: now)
+                    XCTAssertNotNil(direct, name)
+                    XCTAssertEqual(after, direct, name)
+                    continue
+                }
+                let message = try XCTUnwrap(vector.message.flatMap(CliProxyMessage.init(rawValue:)), name)
+                XCTAssertEqual(after?.errorMessage, message.text, name)
+                XCTAssertEqual(after?.lastAttemptAt, now, name)
+                XCTAssertEqual(after?.windows, before?.windows ?? [], name)
+                switch vector.connection {
+                case "reconnectRequired": XCTAssertEqual(after?.connectionStatus, .reconnectRequired, name)
+                case "unchanged": XCTAssertEqual(after?.connectionStatus, before?.connectionStatus ?? .unknown, name)
+                default: XCTFail("unknown connection \(vector.connection)")
+                }
             }
-            XCTAssertEqual(reading.message?.rawValue, vector.message, vector.name)
-            XCTAssertEqual(reading.connection.rawValue, vector.connection, vector.name)
-            XCTAssertEqual(reading.stored, vector.stored, vector.name)
         }
     }
 

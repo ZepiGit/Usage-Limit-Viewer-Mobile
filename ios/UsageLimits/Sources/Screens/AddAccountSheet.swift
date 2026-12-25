@@ -518,8 +518,7 @@ struct AddAccountSheet: View {
             }
             do {
                 _ = try await container.completePastedKeyLogin(provider: provider, key: key, region: region)
-                await store.load()
-                await store.refresh()
+                await store.refreshAfterSignIn()
                 dismiss()
             } catch is CancellationError {
                 // The sheet was closed.
@@ -580,8 +579,7 @@ struct AddAccountSheet: View {
                 await store.adoptSettings(changedSince: settingsBefore)
                 // Straight into a refresh: an account that appears with no numbers looks like it
                 // failed, when in fact nothing has asked yet.
-                await store.load()
-                await store.refresh()
+                await store.refreshAfterSignIn()
                 dismiss()
             } catch is CancellationError {
                 // Dismissing only the browser leaves this sheet open. A cancelled

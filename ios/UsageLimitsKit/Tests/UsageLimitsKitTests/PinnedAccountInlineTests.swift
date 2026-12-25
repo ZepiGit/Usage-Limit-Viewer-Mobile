@@ -75,7 +75,8 @@ final class PinnedAccountInlineTests: XCTestCase {
         let onServer = PinnedAccountEntry(
             account: GlanceAccount(
                 id: "synced", title: "Claude", subtitle: nil, rows: [], severity: .error, providerID: "claude",
-                connectionStatus: .reconnectRequired, statusMessage: CliProxyMessage.signInRequired.text),
+                connectionStatus: .reconnectRequired, statusMessage: StoredMessage.rateLimitedPauseMessage,
+                signInOnServer: true),
             presentation: .absent(.left),
             content: .of(headline: nil, validity: .error, needsReauthentication: true))
         XCTAssertEqual(english([onServer])?.text, "Sign-in needed")

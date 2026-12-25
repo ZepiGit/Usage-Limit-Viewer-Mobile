@@ -305,41 +305,6 @@ enum CliProxyCallResult: Sendable, Equatable {
     }
 }
 
-// MARK: - What an account stores
-
-/// What a synced account stores after its part of a pass.
-struct CliProxyReading: Sendable, Equatable {
-    enum Connection: String, Sendable {
-        case reconnectRequired, unchanged, asDirect
-    }
-
-    /// Whether anything is written to the account at all.
-    let stored: Bool
-    /// Nil also when the account is handled like one signed in directly.
-    let message: CliProxyMessage?
-    let connection: Connection
-
-    /// What is stored without sending anything, or nil if the account's usage is to be asked for.
-    static func withoutRequest(needsSignIn: Bool) -> CliProxyReading? {
-        needsSignIn
-            ? CliProxyReading(stored: true, message: .signInRequired, connection: .reconnectRequired) : nil
-    }
-
-    /// - Parameter innerStatus: the provider's status, for a delivered answer.
-    static func after(_ outcome: CliProxyOutcome, innerStatus: Int?) -> CliProxyReading {
-        switch outcome {
-        case .delivered where innerStatus == 401:
-            return CliProxyReading(stored: true, message: .providerRefused, connection: .unchanged)
-        case .delivered:
-            return CliProxyReading(stored: true, message: nil, connection: .asDirect)
-        case .credentialUnavailable, .relayFailed, .invalidResponse:
-            return CliProxyReading(stored: true, message: outcome.message, connection: .unchanged)
-        default:
-            return CliProxyReading(stored: false, message: nil, connection: .unchanged)
-        }
-    }
-}
-
 // MARK: - The gate
 
 /// Whether a request may leave the device, given how the last one ended.

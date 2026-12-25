@@ -37,7 +37,8 @@ class CliProxyProtocolVectorsTest {
         val schema: String,
         val list: List<ListCase>,
         val call: List<CallCase>,
-        val readings: List<ReadingCase>,
+        /** Run by [CliProxyReadingsVectorsTest], which has accounts to store them in. */
+        val readings: List<JsonObject>,
         val gate: List<GateCase>,
         val recording: List<RecordingCase>,
         val messages: Map<String, String>,
@@ -64,18 +65,6 @@ class CliProxyProtocolVectorsTest {
 
     @Serializable
     private data class Delivered(val status: Int, val retryAfter: String?, val body: String)
-
-    @Serializable
-    private data class ReadingCase(
-        val name: String,
-        val needsSignIn: Boolean,
-        val outcome: String?,
-        val innerStatus: Int?,
-        val send: Boolean,
-        val message: String?,
-        val connection: String,
-        val stored: Boolean,
-    )
 
     @Serializable
     private data class GateCase(
@@ -192,17 +181,6 @@ class CliProxyProtocolVectorsTest {
                 case.delivered,
                 reply.delivered?.let { Delivered(it.status, it.retryAfter, it.body) },
             )
-        }
-    }
-
-    @Test
-    fun `every shared outcome stores what is expected`() {
-        for (case in responses.readings) {
-            val reading = CliProxyProtocol.reading(case.needsSignIn, case.outcome?.let(::outcome), case.innerStatus)
-            assertEquals("${case.name}: send", case.send, reading.send)
-            assertEquals("${case.name}: message", case.message, reading.message?.vectorName())
-            assertEquals("${case.name}: connection", case.connection, reading.connection.vectorName())
-            assertEquals("${case.name}: stored", case.stored, reading.stored)
         }
     }
 

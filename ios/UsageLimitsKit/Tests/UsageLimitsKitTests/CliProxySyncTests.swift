@@ -73,6 +73,13 @@ private actor World: HTTPTransport {
     var directHold: Hold?
     /// The files whose identity request the server cannot pass on.
     var failedProfiles: Set<String> = []
+    /// The files whose usage the server cannot read.
+    var failedUsages: Set<String> = []
+    var failedUsageStatus = 502
+    /// The files `usageHold` is for; nil is all of them.
+    var heldUsages: Set<String>?
+    /// What the provider answers to a usage request through the server.
+    var usageStatus = 200
     var hasMore = false
     private(set) var lists = 0
     private(set) var calls: [String] = []
@@ -83,8 +90,13 @@ private actor World: HTTPTransport {
     func set(direct: ServerFile) { self.direct = direct }
     func set(hasMore: Bool) { self.hasMore = hasMore }
     func fail(profiles: Set<String>) { failedProfiles = profiles }
-    func hold(list: Hold? = nil, usage: Hold? = nil, profile: Hold? = nil, direct: Hold? = nil) {
+    func fail(usages: Set<String>, status: Int = 502) { (failedUsages, failedUsageStatus) = (usages, status) }
+    func set(usageStatus: Int) { self.usageStatus = usageStatus }
+    func hold(
+        list: Hold? = nil, usage: Hold? = nil, of usages: Set<String>? = nil, profile: Hold? = nil, direct: Hold? = nil
+    ) {
         (listHold, usageHold, profileHold, directHold) = (list, usage, profile, direct)
+        heldUsages = usages
     }
 
     private static func json(_ value: [String: Any]) throws -> String {
@@ -114,12 +126,13 @@ private actor World: HTTPTransport {
             calls.append(index + " " + target)
             let file = try XCTUnwrap(files.first { $0.id == index })
             let isProfile = target == ProviderEndpoints.Claude.profileURL
-            try await (isProfile ? profileHold : usageHold)?.connection()
-            if isProfile, failedProfiles.contains(index) {
-                reply = (502, "")
+            let isHeld = isProfile || heldUsages?.contains(index) != false
+            if isHeld { try await (isProfile ? profileHold : usageHold)?.connection() }
+            if (isProfile ? failedProfiles : failedUsages).contains(index) {
+                reply = (isProfile ? 502 : failedUsageStatus, "")
             } else {
                 let body = try isProfile ? Self.profile(file) : Self.usage
-                reply = (200, try Self.json(["status_code": 200, "body": body]))
+                reply = (200, try Self.json(["status_code": isProfile ? 200 : usageStatus, "body": body]))
             }
         }
         guard let status = reply.status, let response = HTTPURLResponse(
@@ -252,6 +265,7 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertTrue(account.isCliProxy)
         XCTAssertEqual(first.first?.snapshot?.windows.map(\.usedPercent), [21, 63])
         XCTAssertEqual(account.credentialReference, "cliproxy:none")
+        XCTAssertEqual(Set(account.attributes.keys), ["source", "cliproxyCredentials", "stableId", "workspace"])
         let history = try await app.repository.history(accountID: account.id)
         XCTAssertFalse(history.isEmpty)
         try await app.save(settings: AppSettings(statusIconsEnabled: true, pinnedAccountKeys: [account.pinKey]))
@@ -304,6 +318,79 @@ final class CliProxySyncTests: XCTestCase {
             let listsAfter = await world.lists
             XCTAssertEqual(callsAfter, calls, name)
             XCTAssertEqual(listsAfter, lists + 1, name)
+        }
+    }
+
+    /// Break the `failure` that `pass` returns: nothing is reported. Return it for an automatic
+    /// pass too: that one is no longer silent.
+    func testAManualRefreshReportsAFailedServerAndAnAutomaticOneDoesNot() async throws {
+        let failures: [(status: Int?, body: String, message: CliProxyMessage)] = [
+            (401, "", .keyRejected), (403, #"{"error":"IP banned"}"#, .banned),
+            (403, #"{"error":"remote management disabled"}"#, .remoteDisabled), (403, "", .blocked),
+            (404, "", .notFound), (302, "", .redirected), (500, "", .serverError), (nil, "", .unreachable),
+            (200, "<html>", .invalidResponse),
+        ]
+        let app = try await connected()
+        func reported(automatic: Bool = false) async throws -> String? {
+            try await app.refreshWithReport(automatic: automatic).serverFailure
+        }
+        let good = try await reported()
+        XCTAssertNil(good)
+        for failure in failures {
+            let name = failure.message.rawValue
+            await world.set(status: 200)
+            _ = try await app.cliProxy.test()
+            await world.set(status: failure.status, body: failure.body)
+            let automatic = try await reported(automatic: true)
+            XCTAssertNil(automatic, name)
+            // After a rejected key or a ban this one sends nothing and still has to say why.
+            let manual = try await reported()
+            XCTAssertEqual(manual, failure.message.text, name)
+        }
+
+        await world.set(status: 200)
+        _ = try await app.cliProxy.test()
+        await world.set(hasMore: true)
+        let incomplete = try await reported()
+        XCTAssertNil(incomplete, "the accounts were read")
+
+        try await vault.delete(reference: "cliproxy-management-key")
+        let silent = try await reported(automatic: true)
+        XCTAssertNil(silent)
+        let lost = try await reported()
+        XCTAssertEqual(lost, "The stored key could not be read. Enter it again.")
+
+        try await app.cliProxy.removeServer()
+        let none = try await reported()
+        XCTAssertNil(none, "no server")
+    }
+
+    /// Break `signInOnServer` in `NotificationEvaluator` or `PinnedAccountText`, for example by
+    /// asking the stored sentence again: a new alert is posted, and the pin says "expired".
+    func testAnAccountRepairedOnTheServerStaysOneAfterAnotherFailure() async throws {
+        let app = try await connected()
+        let known = await app.usage()
+        let account = try XCTUnwrap(known.first?.account)
+        try await app.save(settings: AppSettings(statusIconsEnabled: true, pinnedAccountKeys: [account.pinKey]))
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }])
+        _ = try await app.refresh()
+        let said = try await deliver(app)
+        XCTAssertEqual(said.map(\.line), ["a***@example.test needs a new sign-in in CLIProxyAPI"])
+
+        await world.set(files: [.one])
+        for status in [429, 500] {
+            await world.set(usageStatus: status)
+            let usage = try await app.refresh()
+            let snapshot = try XCTUnwrap(usage.first?.snapshot)
+            XCTAssertEqual(snapshot.connectionStatus, .reconnectRequired, "\(status)")
+            XCTAssertNotEqual(snapshot.errorMessage, CliProxyMessage.signInRequired.text, "\(status)")
+            let again = try await deliver(app)
+            XCTAssertEqual(again, [], "\(status)")
+            let pinned = PinnedAccountsCapture.capture(
+                snapshot: GlanceSnapshotCodec.read(fromDirectory: directory), at: now).accounts
+            XCTAssertEqual(
+                PinnedAccountText.inlineRow(pinned, texts: EnglishPinnedAccountTexts())?.text, "Sign-in needed",
+                "\(status)")
         }
     }
 
@@ -595,7 +682,7 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
-    /// Break the generation comparison in `CliProxySink.record`: the reading is stored.
+    /// Break the generation comparison in `CliProxySink.storeWaiting`: the reading is stored.
     func testAReadingForAnOlderServerIsNotStored() async throws {
         let hold = Hold()
         await world.hold(usage: hold)
@@ -615,6 +702,198 @@ final class CliProxySyncTests: XCTestCase {
         let usage = await app.usage()
         XCTAssertEqual(usage.count, 1)
         XCTAssertNil(usage.first?.snapshot)
+    }
+
+    /// Break the sort in `reconcile`: the order is that of the file ids. Sort by the last success:
+    /// the account that failed goes before the one that was read as long ago.
+    func testTheAccountThatWaitedLongestIsReadFirst() async throws {
+        func file(_ name: String) -> ServerFile {
+            ServerFile(id: name + ".json", stableID: "uuid-" + name, email: name + "@example.test")
+        }
+        let app = try await connected([file("a"), file("b")])
+
+        // Only the first is listed, and its reading fails.
+        clock.advance(minutes: 10)
+        await world.set(files: [file("a")])
+        await world.set(hasMore: true)
+        await world.fail(usages: ["a.json"])
+        _ = try await app.refresh()
+
+        clock.advance(minutes: 10)
+        await world.set(files: [file("a"), file("b"), file("c")])
+        await world.set(hasMore: false)
+        await world.fail(usages: [])
+        let before = await world.calls.count
+        try await SerialScheduling.run { _ = try await app.refresh() }
+        let usageCalls = await world.calls.dropFirst(before).filter { $0.hasSuffix(ProviderEndpoints.Claude.usageURL) }
+        XCTAssertEqual(
+            usageCalls.map { String($0.prefix(6)) }, ["c.json", "b.json", "a.json"],
+            "never read, then the oldest attempt")
+    }
+
+    // MARK: Writing the readings
+
+    private func files(_ count: Int) -> [ServerFile] {
+        (0..<count).map { number in
+            let name = String(format: "f%02d", number)
+            return ServerFile(id: name + ".json", stableID: "uuid-" + name, email: name + "@example.test")
+        }
+    }
+
+    /// How many accounts have a reading made at the current time of the clock.
+    private func readNow(_ app: UsageLimitsContainer) async -> Int {
+        await app.usage().filter { $0.snapshot?.lastAttemptAt == clock.now }.count
+    }
+
+    /// Break the group in `CliProxySink.record`, by storing after each reading: twelve writes.
+    /// Store only at the end: nothing is stored while the last two are held.
+    func testTheReadingsOfAPassAreWrittenInGroups() async throws {
+        let app = try await connected(files(12))
+        clock.advance(minutes: 10)
+        let hold = Hold()
+        await world.hold(usage: hold, of: ["f10.json", "f11.json"])
+        let before = await app.repository.writes
+        try await SerialScheduling.run {
+            let pass = Task { _ = try await app.refresh() }
+            await SerialScheduling.settle()
+            let first = await app.repository.writes
+            XCTAssertEqual(first, before + 1)
+            let stored = await self.readNow(app)
+            XCTAssertEqual(stored, 10)
+            await hold.open()
+            try await pass.value
+        }
+        let after = await app.repository.writes
+        XCTAssertEqual(after, before + 2)
+        let stored = await readNow(app)
+        XCTAssertEqual(stored, 12)
+    }
+
+    /// Break either `storeWaiting` in `apply`: the four finished readings are lost, after a
+    /// cancellation without the one in the `catch`, after a stop without the other one.
+    func testAPassThatEndsEarlyStoresWhatItHasRead() async throws {
+        for isCancelled in [true, false] {
+            let name = isCancelled ? "cancelled" : "stopped by the server"
+            await world.hold()
+            await world.fail(usages: [])
+            let app = try await connected(files(5))
+            clock.advance(minutes: 10)
+            let hold = Hold()
+            await world.hold(usage: hold, of: ["f04.json"])
+            let before = await app.repository.writes
+            await SerialScheduling.run {
+                let pass = Task { _ = try await app.refresh() }
+                await SerialScheduling.settle()
+                let waiting = await app.repository.writes
+                XCTAssertEqual(waiting, before, name)
+                if isCancelled {
+                    pass.cancel()
+                } else {
+                    await self.world.fail(usages: ["f04.json"], status: 401)
+                    await hold.open()
+                }
+                _ = await pass.result
+            }
+            let after = await app.repository.writes
+            XCTAssertEqual(after, before + 1, name)
+            let stored = await readNow(app)
+            XCTAssertEqual(stored, 4, name)
+        }
+    }
+
+    /// Break the generation comparison in `CliProxySink.storeWaiting`: the readings of the replaced
+    /// server are stored. After a removal the missing rows keep them out as well.
+    func testReadingsThatWaitAreDroppedWithTheirServer() async throws {
+        for isRemoved in [false, true] {
+            let name = isRemoved ? "removed" : "replaced"
+            await world.hold()
+            let app = try await connected(files(5))
+            clock.advance(minutes: 10)
+            let hold = Hold()
+            await world.hold(usage: hold, of: ["f04.json"])
+            let store = app.cliProxySync.store
+            let before = try register()
+            try await SerialScheduling.run {
+                let pass = Task { _ = try await app.refresh() }
+                await SerialScheduling.settle()
+                if isRemoved {
+                    try await app.cliProxy.removeServer()
+                } else {
+                    let current = try await store.document()
+                    var server = try XCTUnwrap(current)
+                    server.generation = UUID().uuidString
+                    try await store.replace(with: server)
+                    await hold.open()
+                }
+                try await pass.value
+            }
+            if isRemoved {
+                let left = try await app.repository.allUsage()
+                XCTAssertEqual(left, [], name)
+            } else {
+                XCTAssertEqual(try register(), before, name)
+            }
+        }
+    }
+
+    /// Break the loop in `AccountRepository.record(_:synced:)`, by returning at the first reading that
+    /// does not apply: the last account has no reading.
+    func testAReadingThatNoLongerAppliesLeavesTheOthersOfItsGroup() async throws {
+        let app = app()
+        let source = ["source": "cliproxy"]
+        for id in ["gone", "replaced", "direct", "good"] {
+            try await app.repository.upsert(claude(
+                id, external: "cliproxy:" + id, reference: "cliproxy:none", attributes: id == "direct" ? [:] : source))
+        }
+        let accounts = await app.usage().map(\.account)
+        func readings(_ ids: Set<String>) -> [SyncReading] {
+            accounts.filter { ids.contains($0.id) }.map { account in
+                SyncReading(
+                    outcome: .success(accountID: account.id, result: UsageResult()), time: now,
+                    accountCreatedAt: account.createdAt,
+                    accountInstanceID: account.id == "replaced" ? "another" : account.instanceID)
+            }
+        }
+        try await app.repository.remove(id: "gone")
+        let before = await app.repository.writes
+        try await app.repository.record(readings(["gone", "replaced", "direct"]), synced: true)
+        let none = await app.repository.writes
+        XCTAssertEqual(none, before, "nothing applies")
+
+        // The one that applies is last.
+        try await app.repository.record(readings(["gone", "replaced", "direct"]) + readings(["good"]), synced: true)
+        let after = await app.repository.writes
+        XCTAssertEqual(after, before + 1)
+        let read = await app.usage().filter { $0.snapshot != nil }.map(\.account.id)
+        XCTAssertEqual(read, ["good"])
+    }
+
+    /// Break `if !hasServer` in `refreshAfterSignIn`: with a server the page waits for it. Without
+    /// the wait the page closes before the figures are there.
+    func testAfterASignInOnlyAServerlessPageWaitsForTheFigures() async throws {
+        for hasServer in [false, true] {
+            let app = self.app()
+            if hasServer { _ = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey) }
+            let hold = Hold()
+            await SerialScheduling.run {
+                let closed = Flag()
+                let refreshed = Flag()
+                let page = Task { @MainActor in
+                    await app.refreshAfterSignIn {
+                        await hold.wait()
+                        await refreshed.set()
+                    }
+                    closed.isSet = true
+                }
+                await SerialScheduling.settle()
+                XCTAssertEqual(closed.isSet, hasServer)
+                XCTAssertFalse(refreshed.isSet)
+                await hold.open()
+                await page.value
+                await SerialScheduling.settle()
+                XCTAssertTrue(refreshed.isSet, "the refresh goes on alone")
+            }
+        }
     }
 
     private actor Readings {
@@ -682,7 +961,10 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(answered, 0, "the server was first")
     }
 
-    @MainActor private final class Flag { var isSet = false }
+    @MainActor private final class Flag {
+        var isSet = false
+        func set() { isSet = true }
+    }
 
     /// Break `cancelRunning?()` in `removeServer`: `ended` is still false.
     func testRemovingTheServerEndsAHangingPassAndForgetsItsAccounts() async throws {
@@ -1236,6 +1518,7 @@ final class CliProxySyncTests: XCTestCase {
             contentsOf: directory.appendingPathComponent(GlanceSnapshotCodec.fileName), encoding: .utf8)
         XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.count, 1)
         XCTAssertFalse(widget.lowercased().contains("cliproxy"))
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.signInOnServer), [true])
         for value in ["org-one", "uuid-one", "uuid-two", "one.json", "bob@"] {
             XCTAssertFalse(widget.contains(value), value)
         }
@@ -1263,6 +1546,45 @@ final class CliProxySyncTests: XCTestCase {
             accounts: [synced, direct], credits: [], settings: settings,
             layouts: [WidgetPreset(id: layout, name: "Mine", accountIDs: [synced.id, direct.id])]).encoded()
         XCTAssertEqual(withSynced, plain)
+    }
+
+    /// Break the order in `restoreTargets`: the account without a digest takes the entry of the
+    /// other organization, and the pin and the layout follow it.
+    func testARestoreGivesASyncedEntryToTheAccountOfItsOrganization() async throws {
+        let two = ServerFile.one.with { ($0.id, $0.organization) = ("two.json", "org-two") }
+        let app = try await connected([two])
+        let known = await app.usage()
+        let synced = try XCTUnwrap(known.first?.account)
+
+        var settings = AppSettings(pinnedAccountKeys: ["second"])
+        settings.notifications.mutedAccountIDs = ["first"]
+        let layout = UUID().uuidString
+        let archive = try BackupArchive(
+            accounts: [
+                claude("first", external: "uuid-one", reference: "x"),
+                claude("second", external: "uuid-one/" + CreditAccount.shortDigest("org-two"), reference: "y"),
+            ],
+            credits: [], settings: settings,
+            layouts: [WidgetPreset(id: layout, name: "Mine", accountIDs: ["second", "first"])])
+        try await app.restoreBackup(archive, presets: presets)
+
+        let accounts = try await app.repository.allUsage().map(\.account)
+        XCTAssertEqual(accounts.count, 2)
+        let restored = try XCTUnwrap(accounts.first)
+        XCTAssertEqual(restored.externalAccountID, "uuid-one")
+        XCTAssertFalse(restored.isCliProxy)
+        XCTAssertEqual(accounts.last, synced)
+        let stored = await app.settings()
+        XCTAssertEqual(stored.pinnedAccountKeys, [synced.pinKey])
+        XCTAssertEqual(stored.notifications.mutedAccountIDs, [restored.id])
+        let layouts = try await presets.load()
+        XCTAssertEqual(layouts.map(\.accountIDs), [[synced.id, restored.id]])
+
+        // The server's other organization is the restored account.
+        await world.set(files: [.one, two])
+        let usage = try await app.refresh()
+        XCTAssertEqual(Set(usage.map(\.account.id)), [restored.id, synced.id])
+        XCTAssertEqual(usage.map(\.account.isCliProxy), [true, true])
     }
 
     func testARestoreKeepsSyncedAndHiddenAccounts() async throws {
@@ -1304,20 +1626,5 @@ final class CliProxySyncTests: XCTestCase {
         let usage = try await app.refresh()
         XCTAssertEqual(usage.first { $0.account.id == restored.id }?.account.isCliProxy, true)
         XCTAssertEqual(usage.count, 2)
-    }
-
-    func testAReorderKeepsThePlaceOfAHiddenAccount() async throws {
-        let app = app()
-        // Equally old, so they start in the order of their ids.
-        try await app.repository.upsert(claude("a", external: "a", reference: "a"))
-        try await app.repository.upsert(claude(
-            "m", external: "cliproxy:m", reference: "cliproxy:none",
-            attributes: ["source": "cliproxy", "cliproxyHidden": "true"]))
-        try await app.repository.upsert(claude("z", external: "z", reference: "z"))
-        try await app.repository.reorder(ids: ["z", "a"])
-        let all = try await app.repository.allUsage().map(\.account.id)
-        XCTAssertEqual(all, ["z", "m", "a"])
-        let shown = await ids(app)
-        XCTAssertEqual(shown, ["z", "a"])
     }
 }

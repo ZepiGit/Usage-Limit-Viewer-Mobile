@@ -127,6 +127,35 @@ class DirectSignInTest {
         assertEquals("""["${synced.localId}"]""", widget.customAccountIdsJson)
     }
 
+    private suspend fun CliProxyTestApp.codexWithoutWorkspace() = signIn.store(
+        ProviderId.CODEX, ProviderProfile("user-one", "ada@example.test", null, "Plus"),
+        OAuthCredentials("direct-token", null, null, null),
+    )
+
+    @Test fun `the user id of a restored Codex account is not stored as its workspace`() = run { app ->
+        val document = BackupDocument(
+            1, listOf(BackupUsage("codex", "user-one", null, null)), emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap()), emptyList(),
+        )
+        backup(app).applyDocument(document, emptyMap())
+        val restored = app.repository.accounts().single()
+
+        val account = app.codexWithoutWorkspace()
+
+        assertEquals(restored.localId, account.localId)
+        assertEquals(emptyMap<String, String>(), account.attributes)
+    }
+
+    @Test fun `a Codex sign-in without a workspace keeps the one of its entry`() = run { app ->
+        val synced = app.repository.upsertFromLogin(
+            ProviderId.CODEX, "cliproxy:one", "ada@example.test", null, null,
+            mapOf("source" to "cliproxy", "workspace" to "workspace-one", "chatgpt_account_id" to "workspace-one"),
+        )
+        val account = app.codexWithoutWorkspace()
+        assertEquals(synced.localId, account.localId)
+        assertEquals(mapOf("chatgpt_account_id" to "workspace-one"), account.attributes)
+    }
+
     private fun backup(app: CliProxyTestApp) = AndroidBackup(
         app.context, app.db, app.settings,
         object : Publication {
@@ -193,6 +222,50 @@ class DirectSignInTest {
         assertEquals("[\"$own\",\"$s\",\"$h\"]", custom(1))
         assertEquals("the placed one was not custom", "[\"$own\"]", custom(2))
         assertEquals("the restored one is not custom", "[]", custom(3))
+    }
+
+    @Test fun `a restore gives a synced entry to the account that names its organization`() = run { app ->
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        val synced = app.repository.accounts().single()
+        app.db.widgetConfigDao().upsert(WidgetConfigEntity(1, WidgetScope.CUSTOM.name, null, null, 0))
+        val document = BackupDocument(
+            1,
+            listOf(
+                BackupUsage("claude", "uuid-one", "First", null),
+                BackupUsage("claude", "uuid-one/${shortDigest("org-two")}", "Second", null),
+            ),
+            emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap())
+                .copy(pins = listOf(usageRef(1), usageRef(0)), muted = setOf(usageRef(0))),
+            listOf(
+                BackupWidget(
+                    "MiniRingsWidget", 0, WidgetScope.CUSTOM, null, null, listOf(usageRef(0), usageRef(1)), null,
+                    0xff000000.toInt(), 100, WidgetTextTone.AUTO,
+                ),
+            ),
+        )
+
+        assertEquals(1, backup(app).applyDocument(document, mapOf("MiniRingsWidget" to listOf(1))).newAccounts)
+
+        val first = app.repository.allAccounts().single { it.localId != synced.localId }
+        assertEquals("uuid-one", first.externalAccountId)
+        assertEquals("First", first.displayName)
+        assertEquals(synced, app.repository.account(synced.localId))
+        val settings = app.settings.settings.first()
+        assertEquals(listOf(synced.localId, first.localId), settings.pinnedAccountIds)
+        assertEquals(setOf(first.localId), settings.mutedAccountIds)
+        assertEquals(
+            "[\"${first.localId}\",\"${synced.localId}\"]", app.db.widgetConfigDao().get(1)!!.customAccountIdsJson,
+        )
+
+        // The new entry is the other organization, so the server fills it in instead of adding a third.
+        app.server.add("a", organization = "org-one")
+        app.pass()
+        assertEquals(
+            mapOf(first.localId to "org-one", synced.localId to "org-two"),
+            app.repository.accounts().associate { it.localId to it.attributes["workspace"] },
+        )
     }
 
     @Test fun `a restore keeps synced and hidden rows and points to the one it matches`() = run { app ->

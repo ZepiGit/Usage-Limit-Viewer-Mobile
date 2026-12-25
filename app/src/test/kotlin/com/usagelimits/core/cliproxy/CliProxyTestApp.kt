@@ -228,6 +228,10 @@ internal class ScriptedServer : Dispatcher() {
     @Volatile
     var listAnswer: MockResponse? = null
 
+    /** Replaces the answer to every usage request. */
+    @Volatile
+    var usageAnswer: MockResponse? = null
+
     /** Account and organization by auth index; without an entry the identity request fails. */
     val identities = ConcurrentHashMap<String, Pair<String, String>>()
 
@@ -267,13 +271,13 @@ internal class ScriptedServer : Dispatcher() {
         calls += index to url
         holdIf(url)
         if (url == ProviderEndpoints.Claude.USAGE_URL) {
-            return delivered(200, """{"five_hour":{"utilization":$usedPercent}}""")
+            return usageAnswer?.clone() ?: delivered(200, """{"five_hour":{"utilization":$usedPercent}}""")
         }
         val (account, organization) = identities[index] ?: return delivered(500, "")
         return delivered(200, """{"account":{"uuid":"$account"},"organization":{"uuid":"$organization"}}""")
     }
 
-    private fun delivered(status: Int, body: String) = MockResponse().setBody(
+    fun delivered(status: Int, body: String) = MockResponse().setBody(
         buildJsonObject {
             put("status_code", status)
             putJsonObject("header") {}

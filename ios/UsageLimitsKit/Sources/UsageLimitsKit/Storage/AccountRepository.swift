@@ -67,6 +67,8 @@ public actor AccountRepository {
     private let now: @Sendable () -> Date
     private var records: [String: Stored] = [:]
     private var isLoaded = false
+    /// How often the file was replaced. Only the tests read it.
+    private(set) var writes = 0
     /// Set while the file exists and could not be read or decoded. Cleared by a successful load.
     private var lastLoadFailure: AccountStoreError?
 
@@ -300,22 +302,36 @@ public actor AccountRepository {
     ///   when the account has changed sides since, because it says nothing about the other one.
     func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date?,
                 accountInstanceID: String?, synced: Bool?) throws {
+        let reading = SyncReading(
+            outcome: outcome, time: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID)
+        try record([reading], synced: synced)
+    }
+
+    /// Records several readings in one file replacement. One that no longer applies is left out;
+    /// without any that does, nothing is written.
+    func record(_ readings: [SyncReading], synced: Bool?) throws {
         try requireLoaded()
-        if let synced, let stored = records[outcome.accountID], stored.account.isCliProxy != synced { return }
         var updated = records
-        switch outcome {
-        case .success(let accountID, let result):
-            guard var stored = updated[accountID],
-                  accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
-                    && stored.account.instanceID == accountInstanceID) else { return }
+        var isChanged = false
+        for reading in readings {
+            if Self.apply(reading, synced: synced, to: &updated) { isChanged = true }
+        }
+        if isChanged { try persist(updated) }
+    }
+
+    /// Returns false, with `updated` as it was, when the reading is about no account that is there now.
+    private static func apply(_ reading: SyncReading, synced: Bool?, to updated: inout [String: Stored]) -> Bool {
+        let time = reading.time
+        guard var stored = updated[reading.outcome.accountID],
+              synced == nil || stored.account.isCliProxy == synced,
+              reading.accountCreatedAt == nil || (stored.account.createdAt == reading.accountCreatedAt
+                && stored.account.instanceID == reading.accountInstanceID) else { return false }
+        switch reading.outcome {
+        case .success(_, let result):
             stored.record(result, at: time)
-            updated[accountID] = stored
 
         case .failure(let accountID, let message), .rateLimited(let accountID, let message, _):
-            guard var stored = updated[accountID],
-                  accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
-                    && stored.account.instanceID == accountInstanceID) else { return }
-            if case .rateLimited(_, _, let retryAfter) = outcome {
+            if case .rateLimited(_, _, let retryAfter) = reading.outcome {
                 stored.automaticSyncNotBefore = RateLimitCooldown.deadline(from: time, retryAfter: retryAfter)
             }
             let previous = stored.snapshot
@@ -331,13 +347,12 @@ public actor AccountRepository {
                 resetCreditCount: previous?.resetCreditCount,
                 applicableResetCreditCount: previous?.applicableResetCreditCount,
                 errorMessage: message,
-                connectionStatus: Self.connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
+                connectionStatus: connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
                 lastAttemptAt: time)
             stored.retainHistory(at: time)
-            updated[accountID] = stored
         }
-
-        try persist(updated)
+        updated[reading.outcome.accountID] = stored
+        return true
     }
 
     /// The connection state a failed read leaves. An expired sign-in asks for a new one. A refused
@@ -377,28 +392,13 @@ public actor AccountRepository {
     /// Ids this caller does not know about are left alone: an account added on another screen
     /// while the overview was open keeps whatever place it had rather than being renumbered to
     /// the front. Same rule as the Android repository.
-    ///
-    /// A hidden account is not among `ids` either, but it keeps its position between the others
-    /// for the day it comes back.
     public func reorder(ids: [String]) throws {
         try requireLoaded()
         var updated = records
-        var seen = Set<String>()
-        let wanted = ids.filter { records[$0] != nil && seen.insert($0).inserted }
-        var next = wanted.makeIterator()
-        var position = 0
-        for row in ordered() {
-            let id: String
-            if seen.contains(row.account.id) {
-                guard let moved = next.next() else { break }
-                id = moved
-            } else if row.account.isCliProxyHidden {
-                id = row.account.id
-            } else {
-                continue
-            }
-            updated[id]?.sortOrder = position
-            position += 1
+        for (index, id) in ids.enumerated() {
+            guard var stored = updated[id] else { continue }
+            stored.sortOrder = index
+            updated[id] = stored
         }
         try persist(updated)
     }
@@ -426,6 +426,7 @@ public actor AccountRepository {
             .write(to: fileURL, options: ContainerFile.writingOptions)
 
         records = updated
+        writes += 1
     }
 
     /// What a read attempt found.
@@ -459,6 +460,15 @@ public actor AccountRepository {
         // uniquing keeps the later record rather than trapping.
         return .loaded(Dictionary(stored.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later }))
     }
+}
+
+/// One outcome with the time it was made and the account it was made for.
+struct SyncReading: Sendable {
+    let outcome: SyncOutcome
+    let time: Date
+    /// Nil applies to whatever account has the id now.
+    let accountCreatedAt: Date?
+    let accountInstanceID: String?
 }
 
 /// Why the account register could not be used.

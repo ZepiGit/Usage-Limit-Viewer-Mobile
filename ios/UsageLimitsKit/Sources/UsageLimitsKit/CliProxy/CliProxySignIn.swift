@@ -12,6 +12,13 @@ struct CliProxySignInPlacement: Sendable {
     let deletedRowIDs: [String]
 }
 
+/// A usage account as a backup names it.
+struct CliProxyBackupAccount: Sendable {
+    let provider: ProviderID
+    let externalID: String
+    let label: String?
+}
+
 /// SIGN-IN and RESTORE of `shared/test-vectors/cliproxy-accounts.json`.
 enum CliProxySignIn {
 
@@ -55,19 +62,35 @@ enum CliProxySignIn {
         return CliProxyIdentity(provider: .claude, email: known.email, stableID: known.stableID, workspace: nil)
     }
 
-    /// The row a usage account of a backup belongs to, or nil for a new unsigned row.
-    static func restoreTarget(
-        provider: ProviderID, externalID: String, label: String?, rows: [CliProxyRow]
-    ) -> String? {
-        let rows = rows.filter { $0.identity.provider == provider }
+    /// For each usage account of one backup the row it belongs to, or nil for a new unsigned row.
+    /// No row is given to two accounts.
+    static func restoreTargets(_ backups: [CliProxyBackupAccount], rows: [CliProxyRow]) -> [String?] {
+        var free = rows
+        var targets = [String?](repeating: nil, count: backups.count)
+        func place(_ index: Int) {
+            guard let id = restoreTarget(backups[index], rows: free) else { return }
+            targets[index] = id
+            free.removeAll { CliProxyText($0.id) == CliProxyText(id) }
+        }
+        // An account with a digest says which organization or member it is, so one without must
+        // not take its row first.
+        let withDigest = backups.map { CliProxyExternalID($0.externalID).digest != nil }
+        for index in backups.indices where withDigest[index] { place(index) }
+        for index in backups.indices where !withDigest[index] { place(index) }
+        return targets
+    }
+
+    private static func restoreTarget(_ account: CliProxyBackupAccount, rows: [CliProxyRow]) -> String? {
+        let externalID = account.externalID
+        let rows = rows.filter { $0.identity.provider == account.provider }
         if let same = rows.first(where: {
             $0.kind != .synced && CliProxyText($0.externalID) == CliProxyText(externalID)
         }) {
             return same.id
         }
         let backup = CliProxySubject(row: CliProxyRow(
-            id: externalID, kind: .unsigned, externalID: externalID, label: label,
-            identity: CliProxyIdentity(provider: provider, externalID: externalID), credentialIDs: [], hidden: false))
+            id: externalID, kind: .unsigned, externalID: externalID, label: account.label,
+            identity: CliProxyIdentity(provider: account.provider, externalID: externalID), credentialIDs: [], hidden: false))
         let tiers: [CliProxyTier] = [.stableID, .email, .restoredHint]
         return only(rows.filter { row in
             guard row.kind == .synced else { return false }

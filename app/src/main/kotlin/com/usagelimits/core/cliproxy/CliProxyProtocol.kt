@@ -96,16 +96,6 @@ internal data class CliProxyDelivered(val status: Int, val retryAfter: String?, 
 /** [delivered] is set exactly when [outcome] is DELIVERED. */
 internal data class CliProxyReply(val outcome: CliProxyOutcome, val delivered: CliProxyDelivered?)
 
-internal enum class CliProxyConnection { RECONNECT_REQUIRED, UNCHANGED, AS_DIRECT }
-
-/** What a synced account stores. A null [message] with [stored] set means: as for a direct account. */
-internal data class CliProxyReading(
-    val send: Boolean,
-    val message: CliProxyMessage?,
-    val connection: CliProxyConnection,
-    val stored: Boolean,
-)
-
 internal enum class CliProxyTrigger { AUTOMATIC, MANUAL, TEST }
 
 /** How answers are read and when nothing may be sent: `shared/test-vectors/cliproxy-responses.json`. */
@@ -205,27 +195,6 @@ internal object CliProxyProtocol {
         404 -> CliProxyOutcome.NOT_FOUND
         in 300..399 -> CliProxyOutcome.REDIRECTED
         else -> CliProxyOutcome.SERVER_ERROR
-    }
-
-    /**
-     * What an account stores after [outcome], a call outcome. It is null only for an account that
-     * [needsSignIn], because nothing is sent for one. [innerStatus] is the delivered status.
-     */
-    fun reading(needsSignIn: Boolean, outcome: CliProxyOutcome?, innerStatus: Int?): CliProxyReading {
-        if (needsSignIn) {
-            return CliProxyReading(
-                send = false, CliProxyMessage.SIGN_IN_REQUIRED, CliProxyConnection.RECONNECT_REQUIRED, stored = true,
-            )
-        }
-        val result = requireNotNull(outcome) { "a sent request has an outcome" }
-        return when {
-            result.stopsPass -> CliProxyReading(send = true, null, CliProxyConnection.UNCHANGED, stored = false)
-            result == CliProxyOutcome.DELIVERED && innerStatus == 401 ->
-                CliProxyReading(send = true, CliProxyMessage.PROVIDER_REFUSED, CliProxyConnection.UNCHANGED, stored = true)
-            result == CliProxyOutcome.DELIVERED ->
-                CliProxyReading(send = true, null, CliProxyConnection.AS_DIRECT, stored = true)
-            else -> CliProxyReading(send = true, result.message, CliProxyConnection.UNCHANGED, stored = true)
-        }
     }
 
     /** Whether a request may leave the device, [minutesSince] the stored [last] outcome. */

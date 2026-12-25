@@ -25,9 +25,13 @@ import com.usagelimits.providers.scriptedHttp
 import com.usagelimits.statusicon.StatusIconPublisher
 import com.usagelimits.widget.WidgetDataBuilder
 import com.usagelimits.widget.withHiddenIds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -54,6 +58,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [36])
@@ -73,6 +78,13 @@ class CliProxySyncTest {
         val added = app.repository.accounts().single()
         assertTrue(added.isCliProxy)
         assertEquals("cliproxy:none", added.credentialReference)
+        assertEquals(
+            "nothing else about the server is stored with it",
+            mapOf(
+                "source" to "cliproxy", "cliproxyCredentials" to "[\"a\"]", "stableId" to "uuid-one", "workspace" to "org-one",
+            ),
+            added.attributes,
+        )
         assertEquals(58.0, app.repository.snapshot(added.localId)!!.windows.single().remainingPercent!!, 0.0)
         app.settings.setPinnedAccounts(listOf(added.localId))
         app.settings.setAccountNotifications(added.localId, false)
@@ -222,9 +234,11 @@ class CliProxySyncTest {
         app.connect()
         app.now += 30 * 60_000L
         app.server.held = ScriptedServer.LIST
-        val pass = launch(start = CoroutineStart.UNDISPATCHED) { app.sync.sync(automatic = true) }
+        var ended: Result<Any>? = null
+        val pass = launch(start = CoroutineStart.UNDISPATCHED) { ended = runCatching { app.sync.sync(automatic = true) } }
         app.server.arrived.receive()
         pass.cancelAndJoin()
+        assertTrue("passed on, got $ended", ended?.exceptionOrNull() is CancellationException)
         assertTrue(app.sync.isDue(emptyList(), 30, app.now))
     }
 
@@ -424,18 +438,92 @@ class CliProxySyncTest {
         assertEquals("nothing follows the identity request", 1, app.server.calls.size)
     }
 
-    @Test fun `removing the server does not wait for a pass and the pass brings nothing back`() = run { app ->
+    @Test fun `removing the server ends a connect that asks who an account is`() =
+        removalEndsConnect(ProviderEndpoints.Claude.PROFILE_URL)
+
+    @Test fun `removing the server ends a connect that reads an account`() =
+        removalEndsConnect(ProviderEndpoints.Claude.USAGE_URL)
+
+    @Test fun `removing the server ends a connect that waits for the list`() = removalEndsConnect(ScriptedServer.LIST)
+
+    /** The request to [held] is never answered. */
+    private fun removalEndsConnect(held: String) = run { app ->
         app.server.add()
-        app.server.held = ProviderEndpoints.Claude.PROFILE_URL
+        app.server.held = held
         val connecting = async(start = CoroutineStart.UNDISPATCHED) { app.connect() }
         app.server.arrived.receive()
         app.sync.removeServer()
-        app.server.releaseAll()
-        connecting.await()
+        assertEquals(CliProxyConnectResult.Removed, connecting.await())
+        app.assertNoServer()
+    }
 
-        assertEquals(emptyList<Any>(), app.repository.allAccounts())
-        assertEquals(CliProxyState(), app.state())
-        assertTrue(app.credentials.items.isEmpty())
+    private suspend fun CliProxyTestApp.assertNoServer() {
+        assertEquals(emptyList<Any>(), repository.allAccounts())
+        assertEquals(CliProxyDocument(), store.read())
+        assertTrue(credentials.items.isEmpty())
+    }
+
+    @Test fun `a connect that is about to store its server while one is removed stores nothing`() = run { app ->
+        app.connect()
+        val steps = Any()
+        var released = false
+        val waiting = CompletableDeferred<Unit>()
+        // Runs the connect in place, one step at a time. The step that starts after the list was
+        // answered ends where it waits for the lock the removal holds.
+        val inPlace = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                synchronized(steps) {
+                    val answered = released
+                    block.run()
+                    if (answered) waiting.complete(Unit)
+                }
+            }
+        }
+        app.server.held = ScriptedServer.LIST
+        var connecting: Deferred<CliProxyConnectResult>? = null
+        app.storage.beforeWrite = {
+            connecting = async(inPlace) { app.connect(address = "${CliProxyTestApp.ADDRESS}/other") }
+            app.server.arrived.receive()
+            // Waits until the step that sent the request has ended.
+            synchronized(steps) { released = true }
+            app.server.releaseAll()
+            waiting.await()
+        }
+        app.sync.removeServer()
+        assertEquals(CliProxyConnectResult.Removed, connecting!!.await())
+        app.assertNoServer()
+    }
+
+    @Test fun `a server that hangs holds up neither its removal nor the next connection`() = run { app ->
+        app.connect()
+        app.server.held = ScriptedServer.LIST
+        val pass = async(start = CoroutineStart.UNDISPATCHED) { app.sync.sync(automatic = false) }
+        app.server.arrived.receive()
+        val test = async(start = CoroutineStart.UNDISPATCHED) { app.sync.test() }
+        app.sync.removeServer()
+        // The held list is still not answered.
+        assertEquals("no failure is told", emptyList<Any>(), pass.await())
+        assertNull(test.await())
+        app.server.held = null
+        app.server.add()
+        assertEquals(
+            CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE),
+            app.connect(address = "${CliProxyTestApp.ADDRESS}/other"),
+        )
+        assertEquals(1, app.repository.accounts().size)
+    }
+
+    @Test fun `a refresh goes on with the direct accounts when a hanging server is removed`() = run { app ->
+        val own = app.signIn()
+        app.connect()
+        app.server.held = ScriptedServer.LIST
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { app.fullSync().all { } }
+        app.server.arrived.receive()
+        app.sync.removeServer()
+        val outcome = refresh.await().single()
+        assertEquals(own.localId, outcome.accountId)
+        assertTrue(outcome.success)
+        assertEquals(1, app.repository.snapshot(own.localId)!!.windows.size)
     }
 
     @Test fun `a removed account stays away until it is restored`() = run { app ->

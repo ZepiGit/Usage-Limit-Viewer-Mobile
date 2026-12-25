@@ -558,6 +558,13 @@ final class UsageStore: ObservableObject {
         await refreshes.request(automatic: automatic).value
     }
 
+    /// Shows an account that was just signed in and reads it. Returns when the sheet may close.
+    func refreshAfterSignIn() async {
+        await load()
+        guard let container else { return }
+        await container.refreshAfterSignIn { [weak self] in await self?.refresh() }
+    }
+
     /// One sync, publish and alert claim. Only `refreshes` calls this, so two never overlap.
     private func refreshPass(automatic: Bool) async {
         guard let container else { return }
@@ -572,11 +579,12 @@ final class UsageStore: ObservableObject {
         do {
             // The container returns the usage as it stands after the sync, rather than leaving
             // this to re-read it: re-reading races the write that just happened.
-            accounts = try await container.refresh(automatic: automatic) { [weak self] in
+            let report = try await container.refreshWithReport(automatic: automatic) { [weak self] in
                 await self?.showBeforeServer($0, from: container)
             }
+            accounts = report.usage
             await reloadCredits(from: container)
-            lastError = nil
+            lastError = report.serverFailure
 
             // Posted from the foreground too, not only from the background task. A user who
             // opens the app and pulls to refresh should hear about a limit that has just run

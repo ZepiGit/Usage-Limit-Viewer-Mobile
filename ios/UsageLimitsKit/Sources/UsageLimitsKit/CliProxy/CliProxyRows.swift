@@ -5,9 +5,7 @@ import Foundation
 enum CliProxyAttribute {
     static let source = "source"
     static let hidden = "cliproxyHidden"
-    static let credential = "cliproxyCredential"
     static let credentials = "cliproxyCredentials"
-    static let authIndex = "cliproxyAuthIndex"
     static let stableID = "stableId"
     /// Also stored for a Claude account signed in directly.
     static let workspace = "workspace"
@@ -39,9 +37,7 @@ extension ProviderAccount {
     /// Without the names of its credential files, which say nothing on another server.
     func withoutCliProxyCredentials() -> ProviderAccount {
         var attributes = attributes
-        for name in [CliProxyAttribute.credential, CliProxyAttribute.credentials, CliProxyAttribute.authIndex] {
-            attributes[name] = nil
-        }
+        attributes[CliProxyAttribute.credentials] = nil
         return with(attributes: attributes)
     }
 
@@ -70,10 +66,9 @@ extension ProviderAccount {
         existing: ProviderAccount?, now: Date
     ) throws -> ProviderAccount {
         let provider = use.provider
-        var attributes = [CliProxyAttribute.source: "cliproxy", CliProxyAttribute.credential: use.id]
+        var attributes = [CliProxyAttribute.source: "cliproxy"]
         attributes[CliProxyAttribute.credentials] = String(
             decoding: try JSONEncoder().encode(group.credentialIDs), as: UTF8.self)
-        attributes[CliProxyAttribute.authIndex] = use.authIndex
         attributes[CliProxyAttribute.stableID] = group.identity.stableID
         attributes[CliProxyAttribute.workspace] = group.identity.workspace
         if provider == .codex { attributes[CliProxyAttribute.codexWorkspace] = group.identity.workspace }

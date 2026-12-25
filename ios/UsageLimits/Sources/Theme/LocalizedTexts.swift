@@ -232,6 +232,8 @@ enum DisplayText {
             return String(localized: "No provider is registered for provider id \"\(id)\".")
         case .cliProxy(let message):
             return cliProxy(message)
+        case .cliProxyKeyUnreadable:
+            return String(localized: "The stored key could not be read. Enter it again.")
         }
     }
 
@@ -270,8 +272,8 @@ enum DisplayText {
 
     /// The short mark of an account whose sign-in no longer works. One that is read through
     /// CLIProxyAPI cannot be reconnected in the app.
-    static func reconnect(status: String?) -> String {
-        StoredMessage.comesFromCliProxy(status) ? String(localized: "Sign-in needed") : String(localized: "Reconnect")
+    static func reconnect(signInOnServer: Bool) -> String {
+        signInOnServer ? String(localized: "Sign-in needed") : String(localized: "Reconnect")
     }
 
     /// The state of a choice, for VoiceOver.

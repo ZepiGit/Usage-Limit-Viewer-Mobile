@@ -165,6 +165,10 @@ private val STORED_MESSAGES = listOf(
         Regex("The sign-in could not open a local listener for the browser's reply\\. Try again\\."),
         R.string.stored_login_listener_unavailable,
     ),
+    StoredMessage(
+        Regex("This account cannot be told apart from another one that is already here\\. Nothing was changed\\."),
+        R.string.stored_account_ambiguous,
+    ),
     StoredMessage(Regex("Refresh failed"), R.string.stored_refresh_failed),
     StoredMessage(Regex("Unexpected error while refreshing"), R.string.stored_unexpected),
     StoredMessage(Regex("Could not look up (.+)\\. Check the connection, or a DNS filter that may block it\\."), R.string.stored_dns),

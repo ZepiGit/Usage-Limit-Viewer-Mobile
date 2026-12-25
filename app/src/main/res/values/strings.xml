@@ -558,6 +558,7 @@
     <string name="stored_login_cancelled">Sign-in was cancelled</string>
     <string name="stored_login_port_in_use">Port %1$d is in use, so the sign-in cannot be received. Close whatever is using it and try again.</string>
     <string name="stored_login_listener_unavailable">The sign-in could not open a local listener for the browser\'s reply. Try again.</string>
+    <string name="stored_account_ambiguous">This account cannot be told apart from another one that is already here. Nothing was changed.</string>
     <string name="stored_refresh_failed">Refresh failed</string>
     <string name="stored_unexpected">Unexpected error while refreshing</string>
     <string name="stored_dns">Could not look up %1$s. Check the connection, or a DNS filter that may block it.</string>

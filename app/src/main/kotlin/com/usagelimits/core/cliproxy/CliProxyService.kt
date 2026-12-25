@@ -61,6 +61,9 @@ internal sealed interface CliProxyConnectResult {
     /** What the server answered. Address and key are stored only for COMPLETE and INCOMPLETE. */
     data class Answered(val outcome: CliProxyOutcome) : CliProxyConnectResult
 
+    /** The server was removed while this was running. Nothing of it is stored. */
+    data object Removed : CliProxyConnectResult
+
     /** The server accepted the key, but the device could not store it. Nothing changed. */
     data object StorageFailed : CliProxyConnectResult
 }
@@ -72,10 +75,10 @@ internal interface CliProxyService {
     /** An empty key with an unchanged address tests the stored key. */
     suspend fun connect(address: String, key: String): CliProxyConnectResult
 
-    /** Null when no server is configured. */
+    /** Null when no server is configured or it is removed meanwhile. */
     suspend fun test(): CliProxyOutcome?
 
-    /** Changes nothing on the server. */
+    /** Changes nothing on the server. Ends every request to it that is still running. */
     suspend fun removeServer()
 
     suspend fun restoreAccount(id: String)

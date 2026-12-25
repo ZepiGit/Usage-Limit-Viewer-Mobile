@@ -74,6 +74,9 @@ sealed class ProviderException(message: String, cause: Throwable? = null) : Exce
      */
     class CliProxyFailed(val sentence: String) : ProviderException(sentence)
 
+    /** A sign-in would need the external id of another account, and nothing tells the two apart. */
+    class AmbiguousAccount : ProviderException("no free account id for this sign-in")
+
     /** [statusCode] is set when the surprise was an HTTP status no other case covers (a 404, say). */
     class Unexpected(message: String, cause: Throwable? = null, val statusCode: Int? = null) :
         ProviderException(message, cause)

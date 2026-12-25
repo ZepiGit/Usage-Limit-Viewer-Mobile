@@ -134,6 +134,23 @@ public actor UsageLimitsContainer {
         return support.appendingPathComponent("CLIProxyAPI")
     }
 
+    /// What a refresh came to.
+    public struct RefreshReport: Sendable {
+        /// The usage as it stands afterwards.
+        public let usage: [AccountUsage]
+        /// The stored English sentence about a CLIProxyAPI server that failed, which no account
+        /// shows. Nil after an automatic refresh, which nobody waits for.
+        public let serverFailure: String?
+    }
+
+    /// `refreshWithReport` for a caller that shows nothing about the server.
+    @discardableResult
+    public func refresh(
+        automatic: Bool = false, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
+    ) async throws -> [AccountUsage] {
+        try await refreshWithReport(automatic: automatic, beforeServer: beforeServer).usage
+    }
+
     /// Refreshes connected accounts and republishes what the widget reads. Automatic passes
     /// leave rate-limited accounts untouched until their cooldown expires.
     ///
@@ -141,18 +158,17 @@ public actor UsageLimitsContainer {
     /// rather than re-reading and racing it.
     ///
     /// A CLIProxyAPI server is asked alongside, so it delays or fails no account signed in here.
-    /// What went wrong with it is in `cliProxy.state()` and is not thrown.
+    /// What went wrong with it is in the report and in `cliProxy.state()` and is not thrown.
     ///
     /// - Parameter beforeServer: called with the usage as it stands, already published, when
     ///   everything else is done and the server is still being asked. One that does not answer
     ///   would otherwise hold back the other readings for over a minute.
-    @discardableResult
-    public func refresh(
+    public func refreshWithReport(
         automatic: Bool = false, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
-    ) async throws -> [AccountUsage] {
+    ) async throws -> RefreshReport {
         try await recoverInterruptedBackup()
         let accounts = await repository.accounts()
-        let hasServer = (try? await cliProxySync.store.document()) != nil
+        let hasServer = await hasCliProxyServer()
 
         // An empty account list is not an error and not a reason to skip the publish: the
         // widget must be told the list is empty, or it goes on showing accounts that were
@@ -160,34 +176,38 @@ public actor UsageLimitsContainer {
         // `publishCurrent`.
         // Credit balances ride the same refresh, so a background run updates them too. Isolated
         // per account inside the engine; only cancellation escapes.
-        enum Part { case own, server }
-        let failure: (any Error)? = await withTaskGroup(of: (Part, Optional<any Error>).self) { group in
+        enum Part: Sendable {
+            case own((any Error)?)
+            case server((any Error)?, sentence: String?)
+        }
+        let ended: (error: (any Error)?, sentence: String?) = await withTaskGroup(of: Part.self) { group in
             group.addTask { [engine, creditEngine] in
                 do {
                     if !accounts.isEmpty { _ = try await engine.sync(accounts: accounts, automatic: automatic) }
                     try await creditEngine.sync(automatic: automatic)
-                    return (.own, nil)
+                    return .own(nil)
                 } catch {
-                    return (.own, error)
+                    return .own(error)
                 }
             }
             group.addTask { [cliProxySync] in
                 do {
-                    try await cliProxySync.pass(automatic: automatic)
-                    return (.server, nil)
+                    return .server(nil, sentence: try await cliProxySync.pass(automatic: automatic))
                 } catch {
-                    return (.server, error)
+                    return .server(error, sentence: nil)
                 }
             }
             var ownFailure: (any Error)?
             var serverFailure: (any Error)?
+            var serverSentence: String?
             var isServerRunning = hasServer
-            for await (part, error) in group {
+            for await part in group {
                 switch part {
-                case .server:
+                case .server(let error, let sentence):
                     serverFailure = error
+                    serverSentence = sentence
                     isServerRunning = false
-                case .own:
+                case .own(let error):
                     ownFailure = error
                     guard isServerRunning else { continue }
                     let usage = await repository.usage()
@@ -195,15 +215,28 @@ public actor UsageLimitsContainer {
                     await beforeServer?(usage)
                 }
             }
-            return ownFailure ?? serverFailure
+            return (ownFailure ?? serverFailure, serverSentence)
         }
 
         // Cancellation still leaves the accounts that finished recorded; the widget must get
         // them too, or it stays a generation behind the app's own cache.
         let usage = await repository.usage()
         await publishCurrent(usage)
-        if let failure { throw failure }
-        return usage
+        if let error = ended.error { throw error }
+        return RefreshReport(usage: usage, serverFailure: ended.sentence)
+    }
+
+    private func hasCliProxyServer() async -> Bool {
+        (try? await cliProxySync.store.document()) != nil
+    }
+
+    /// Starts `refresh` after a sign-in and returns when the caller may close its page. Without a
+    /// CLIProxyAPI server that is when the figures are there. With one the refresh includes a
+    /// request that can take over a minute, so it goes on alone.
+    public func refreshAfterSignIn(_ refresh: @escaping @Sendable () async -> Void) async {
+        let hasServer = await hasCliProxyServer()
+        let pass = Task { await refresh() }
+        if !hasServer { await pass.value }
     }
 
     public func usage() async -> [AccountUsage] {

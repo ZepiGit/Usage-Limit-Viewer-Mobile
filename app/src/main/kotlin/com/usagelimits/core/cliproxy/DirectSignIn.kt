@@ -70,7 +70,7 @@ internal class DirectSignIn(
             },
         )
         val placement = CliProxySignIn.place(signIn, profile.externalAccountId, stored.map { it.row })
-            ?: throw ProviderException.Unexpected("no free account id for this sign-in")
+            ?: throw ProviderException.AmbiguousAccount()
 
         val existing = stored.firstOrNull { it.account.localId == placement.localId }?.account
         val localId = existing?.localId ?: UUID.randomUUID().toString()
@@ -81,7 +81,15 @@ internal class DirectSignIn(
             pointWidgetsTo(localId, replaced)
         }
 
-        val workspace = placement.identity.workspace
+        val workspaceKey = if (provider == ProviderId.CODEX) CodexProvider.ATTR_ACCOUNT_ID else CliProxyAttributes.WORKSPACE
+        val workspace = when (provider) {
+            // Not from the placement: the external id of a Codex row can be a user id, which must
+            // not be sent as a workspace.
+            ProviderId.CODEX -> profile.attributes[workspaceKey] ?: existing?.attributes?.get(workspaceKey)
+            // The placement takes no organization from a synced row.
+            ProviderId.CLAUDE -> placement.identity.workspace
+            else -> null
+        }
         val account = ProviderAccount(
             localId = localId,
             provider = provider,
@@ -93,12 +101,7 @@ internal class DirectSignIn(
                 ?: "${provider.id}_$localId",
             createdAt = existing?.createdAt ?: nowMs(),
             lastSuccessfulSync = existing?.lastSuccessfulSync,
-            attributes = when {
-                workspace == null -> profile.attributes
-                provider == ProviderId.CODEX -> profile.attributes + (CodexProvider.ATTR_ACCOUNT_ID to workspace)
-                provider == ProviderId.CLAUDE -> profile.attributes + (CliProxyAttributes.WORKSPACE to workspace)
-                else -> profile.attributes
-            },
+            attributes = if (workspace == null) profile.attributes else profile.attributes + (workspaceKey to workspace),
         )
         repository.saveAccount(account)
         return account

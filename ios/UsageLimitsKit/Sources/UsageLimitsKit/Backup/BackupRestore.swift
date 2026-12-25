@@ -147,14 +147,15 @@ struct BackupRestore {
         settings = archive.preferences.settings
         let now = Date()
         var remaining = Set(local.map(\.id))
-        for row in archive.usage {
+        // Decided for all of them before any is placed; other providers have no `rows`.
+        let targets = CliProxySignIn.restoreTargets(archive.usage.map {
+            CliProxyBackupAccount(provider: $0.provider, externalID: $0.externalID, label: $0.label)
+        }, rows: rows)
+        for (row, target) in zip(archive.usage, targets) {
             let matches: [ProviderAccount]
             let canonicalID: String
             if CliProxyAccounts.providers.contains(row.provider) {
-                let target = CliProxySignIn.restoreTarget(
-                    provider: row.provider, externalID: row.externalID, label: row.label, rows: rows)
-                // Two rows of a backup can fit one synced account; the first one gets it.
-                matches = local.filter { $0.id == target && remaining.contains($0.id) }
+                matches = local.filter { $0.id == target }
                 canonicalID = ProviderAccount.localID(
                     provider: row.provider, externalID: row.externalID, taken: Set(local.map(\.id) + accounts.map(\.id)))
             } else {

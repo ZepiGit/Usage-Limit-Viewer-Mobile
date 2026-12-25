@@ -123,6 +123,9 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
     public let resetDates: [Date]
     public let connectionStatus: ConnectionStatus
     public let statusMessage: String?
+    /// Whether a new sign-in happens on a CLIProxyAPI server and not in the app. All the widget
+    /// file says about a server.
+    public let signInOnServer: Bool
 
     public init(
         id: String,
@@ -141,9 +144,11 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
         iconAssetName: String? = nil,
         statusMessage: String? = nil,
         createdAt: Date? = nil,
-        accountLabel: String? = nil
+        accountLabel: String? = nil,
+        signInOnServer: Bool = false
     ) {
         self.id = id
+        self.signInOnServer = signInOnServer
         self.createdAt = createdAt
         self.title = title
         self.subtitle = subtitle
@@ -164,7 +169,7 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, rows, severity, baseSeverity, baseSeverityAfterResets, candidates, fetchedAt, providerID, connectionStatus, resetDates, iconAssetName, statusMessage
-        case createdAt, quotaSeverity, accountLabel
+        case createdAt, quotaSeverity, accountLabel, signInOnServer
     }
 
     /// Lenient on the optional keys: a snapshot written before them must still decode, or every
@@ -187,6 +192,7 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
         iconAssetName = try c.decodeIfPresent(String.self, forKey: .iconAssetName)
         connectionStatus = try c.decodeIfPresent(ConnectionStatus.self, forKey: .connectionStatus) ?? .unknown
         statusMessage = try c.decodeIfPresent(String.self, forKey: .statusMessage)
+        signInOnServer = try c.decodeIfPresent(Bool.self, forKey: .signInOnServer) ?? false
         resetDates = try c.decodeIfPresent([Date].self, forKey: .resetDates) ?? rows.compactMap(\.resetAt)
     }
 
@@ -725,7 +731,8 @@ public enum GlanceModel {
             resetDates: usage.snapshot?.windows.compactMap(\.resetAt),
             iconAssetName: ProviderIconCatalog.selected(for: usage.account.provider, id: providerIcons[usage.account.provider.rawValue]).assetName,
             statusMessage: usage.snapshot?.statusMessage,
-            createdAt: usage.account.createdAt, accountLabel: usage.account.label)
+            createdAt: usage.account.createdAt, accountLabel: usage.account.label,
+            signInOnServer: usage.account.isCliProxy)
     }
 
     private static func row(_ window: UsageWindow) -> GlanceRow {
