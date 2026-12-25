@@ -19,6 +19,7 @@ import com.usagelimits.providers.xai.XaiProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -40,6 +41,7 @@ import okhttp3.Response
 import okio.Buffer
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Nothing more may be asked for this account. Not a [ProviderException], because the providers catch
@@ -56,7 +58,7 @@ internal class CliProxyRefusedException(val reason: Reason) :
     CliProxyHaltException("No CLIProxyAPI request was sent: ${reason.name}") {
 
     enum class Reason {
-        /** The request is not on [CliProxyAllowlist], or the address is none OkHttp can use. */
+        /** The request is not on [CliProxyAllowlist]. */
         NOT_ALLOWED,
 
         /** The gate is closed, after a rejected key or during a ban. */
@@ -72,7 +74,8 @@ internal class CliProxyRefusedException(val reason: Reason) :
  *
  * [key] is read for each request and never kept. [maySend] is asked last, directly before each
  * send. [report] is told every list outcome and every call outcome that stops the pass, before the
- * caller sees it; recording it where [maySend] looks is what stops a request that was waiting.
+ * caller sees it; recording it where [maySend] looks is what stops a request that was waiting. It
+ * is told also when the caller is cancelled after the answer arrived.
  */
 internal class CliProxyClient @androidx.annotation.VisibleForTesting internal constructor(
     private val address: CliProxyAddress,
@@ -91,9 +94,8 @@ internal class CliProxyClient @androidx.annotation.VisibleForTesting internal co
     private val upstreamSlots = Semaphore(MAX_UPSTREAM_REQUESTS)
 
     /** @throws CliProxyRefusedException when nothing was sent */
-    suspend fun listAccounts(): CliProxyList {
-        val answer = send(CliProxyAllowlist.LIST)
-        return CliProxyProtocol.readList(answer.status, answer.body).also { report(it.outcome) }
+    suspend fun listAccounts(): CliProxyList = send(CliProxyAllowlist.LIST) { answer ->
+        CliProxyProtocol.readList(answer.status, answer.body).also { report(it.outcome) }
     }
 
     /**
@@ -117,33 +119,43 @@ internal class CliProxyClient @androidx.annotation.VisibleForTesting internal co
             if (body != null) put("data", body)
         }
         return upstreamSlots.withPermit {
-            val answer = send(CliProxyAllowlist.CALL, provider, payload)
             // Reported before the slot is free, so that a waiting call cannot slip out in between.
-            CliProxyProtocol.readCall(answer.status, answer.body).also { if (it.outcome.stopsPass) report(it.outcome) }
+            send(CliProxyAllowlist.CALL, provider, payload) { answer ->
+                CliProxyProtocol.readCall(answer.status, answer.body)
+                    .also { if (it.outcome.stopsPass) report(it.outcome) }
+            }
         }
     }
 
     /** A null [status] is a transport failure. */
     private class Answer(val status: Int?, val body: String)
 
-    private suspend fun send(
+    /** [receive] reads and reports the answer and runs to its end even if the caller is cancelled. */
+    private suspend fun <T> send(
         route: CliProxyAllowlist.Route,
         provider: ProviderId? = null,
         payload: JsonObject? = null,
-    ): Answer = withContext(Dispatchers.IO) {
+        receive: suspend (Answer) -> T,
+    ): T = withContext(Dispatchers.IO) {
         if (!CliProxyAllowlist.allows(route, provider, payload)) throw CliProxyRefusedException(Reason.NOT_ALLOWED)
-        // The address rules admit a few names OkHttp does not, such as broken punycode.
-        val url = (address.base + API_ROOT + route.route).toHttpUrlOrNull()
-            ?: throw CliProxyRefusedException(Reason.NOT_ALLOWED)
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${currentKey()}")
-            .header("Accept", "application/json")
-            .method(route.method, payload?.let { HttpClient.jsonBody(it.toString()) })
-            .build()
+        val authorization = "Bearer ${currentKey()}"
+        // The address rules admit a few names OkHttp does not, such as broken punycode. No server
+        // can be reached under them.
+        val request = (address.base + API_ROOT + route.route).toHttpUrlOrNull()?.let { url ->
+            Request.Builder()
+                .url(url)
+                .header("Authorization", authorization)
+                .header("Accept", "application/json")
+                .method(route.method, payload?.let { HttpClient.jsonBody(it.toString()) })
+                .build()
+        }
         // Last, so that nothing this request waited for can outdate the answer.
         if (!maySend()) throw CliProxyRefusedException(Reason.HELD)
-        execute(request)
+        val answer = if (request == null) Answer(null, "") else execute(request)
+        // A forgotten rejection would let the next pass send the wrong key again.
+        val result = withContext(NonCancellable) { receive(answer) }
+        ensureActive()
+        result
     }
 
     private suspend fun currentKey(): String {
@@ -165,9 +177,17 @@ internal class CliProxyClient @androidx.annotation.VisibleForTesting internal co
     private suspend fun execute(request: Request): Answer {
         val context = currentCoroutineContext()
         val call = calls.newCall(request)
+        // Whichever comes first wins: a cancellation, which ends the call, or an answer other than
+        // 200, which is then read to its end. A 200 can still be cancelled while its body arrives.
+        val decided = AtomicBoolean()
+        var answered = false
         // OkHttp repeats a request after "503, Retry-After: 0" even with every retry switched off.
         var refusedFollowUp: Int? = null
         call.addEventListener(object : EventListener() {
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                if (response.code != 200 && decided.compareAndSet(false, true)) answered = true
+            }
+
             override fun followUpDecision(call: Call, networkResponse: Response, nextRequest: Request?) {
                 if (nextRequest == null) return
                 refusedFollowUp = networkResponse.code
@@ -176,13 +196,13 @@ internal class CliProxyClient @androidx.annotation.VisibleForTesting internal co
         })
         // Cancel the OkHttp call as soon as the coroutine starts cancelling, so a blocked read ends.
         val cancellation = context.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
-            if (cause != null) call.cancel()
+            if (cause != null && decided.compareAndSet(false, true)) call.cancel()
         }
         return try {
             context.ensureActive()
             call.execute().use { Answer(it.code, readBody(it)) }
         } catch (_: IOException) {
-            context.ensureActive()
+            if (!answered) context.ensureActive()
             Answer(refusedFollowUp, "")
         } finally {
             cancellation.dispose()
@@ -253,6 +273,8 @@ internal class CliProxyHttp(
             if (reply.outcome.stopsPass) throw CliProxyStoppedException(reply.outcome)
             throw ProviderException.CliProxyFailed(checkNotNull(reply.outcome.message).sentence)
         }
+        // The sign-in is the server's. As Unauthorized the app would try to renew one it does not have.
+        if (delivered.status == 401) throw ProviderException.CliProxyFailed(CliProxyMessage.PROVIDER_REFUSED.sentence)
         if (delivered.status !in 200..299) {
             throw statusFailure(delivered.status, delivered.retryAfter, delivered.date)
         }
@@ -307,7 +329,7 @@ internal class CliProxyReader(
     /**
      * Not `fetchProfile`: that reads an ID token, falls back to the address as the id, and asks
      * Antigravity for a project, which is not allowed here. [workspace] is the Codex workspace the
-     * list gave, if any.
+     * list gave, if any. Ids and addresses count only as JSON strings, as everywhere in the contract.
      */
     suspend fun fetchIdentity(workspace: String? = null): CliProxyIdentityReading = when (provider) {
         ProviderId.CLAUDE -> {
@@ -318,9 +340,9 @@ internal class CliProxyReader(
             )
             val account = JsonSupport.obj(profile, "account")
             CliProxyIdentityReading(
-                email = JsonSupport.string(account, "email"),
-                stableId = JsonSupport.string(account, "uuid"),
-                workspace = JsonSupport.string(JsonSupport.obj(profile, "organization"), "uuid"),
+                email = CliProxyProtocol.text(account, "email"),
+                stableId = CliProxyProtocol.text(account, "uuid"),
+                workspace = CliProxyProtocol.text(JsonSupport.obj(profile, "organization"), "uuid"),
                 plan = ClaudeUsageParser.parsePlan(profile),
             )
         }
@@ -332,24 +354,24 @@ internal class CliProxyReader(
                 *listOfNotNull(workspace?.let { ProviderEndpoints.Codex.HEADER_ACCOUNT_ID to it }).toTypedArray(),
             )
             CliProxyIdentityReading(
-                email = JsonSupport.string(payload, "email"),
+                email = CliProxyProtocol.text(payload, "email"),
                 stableId = null,
-                workspace = JsonSupport.string(payload, "account_id"),
+                workspace = CliProxyProtocol.text(payload, "account_id"),
                 plan = null,
             )
         }
         ProviderId.ANTIGRAVITY -> {
             val payload = read(ProviderEndpoints.Antigravity.USERINFO_ENDPOINT)
             CliProxyIdentityReading(
-                email = JsonSupport.string(payload, "email"),
-                stableId = JsonSupport.string(payload, "id"),
+                email = CliProxyProtocol.text(payload, "email"),
+                stableId = CliProxyProtocol.text(payload, "id"),
                 workspace = null,
                 plan = null,
             )
         }
         else -> CliProxyIdentityReading(
             email = null,
-            stableId = JsonSupport.string(read(ProviderEndpoints.Xai.ME_URL), "user_id"),
+            stableId = CliProxyProtocol.text(read(ProviderEndpoints.Xai.ME_URL), "user_id"),
             workspace = null,
             plan = null,
         )

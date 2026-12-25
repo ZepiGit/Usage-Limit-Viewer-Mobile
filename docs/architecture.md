@@ -18,7 +18,7 @@ On iOS, `UsageLimitsKit` owns provider clients, authentication, models and sync.
 
 `ProviderAccount` identifies an account by provider and external account ID. Its `credentialReference` names a separate credential-store entry. Nonsecret routing details, such as region or project ID, live in account attributes.
 
-An account synced from a CLIProxyAPI server keeps its provider's id and is marked in its attributes. It has no credential-store entry; the provider adapters read it through the server. Accounts the server disables stay stored but hidden. [ADR 0006](adr/0006-cliproxyapi-accounts.md) holds the rules.
+An account synced from a CLIProxyAPI server keeps its provider's id and is marked in its attributes. It has no credential-store entry; the provider adapters read it through the server. An account that the server disables or no longer lists stays stored but hidden. Only a complete account list hides accounts. A partial list can add or show accounts, and after an error everything stays as it is. [ADR 0006](adr/0006-cliproxyapi-accounts.md) holds the rules.
 
 `UsageWindow` stores percent consumed and derives percent remaining. Adapters convert remaining fractions and amount/capacity pairs at this boundary. Missing or invalid measurements stay unknown. Window categories follow declared durations; unfamiliar durations retain their labels and reset times. Global constraints, model or feature pools, and unknown scopes remain distinct.
 

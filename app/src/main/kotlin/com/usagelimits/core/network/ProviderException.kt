@@ -69,8 +69,8 @@ sealed class ProviderException(message: String, cause: Throwable? = null) : Exce
         ProviderException("Cannot open a listener for the login redirect", cause)
 
     /**
-     * A CLIProxyAPI server could not get this account's answer from the provider. [sentence] is one
-     * of the app's own and is stored as it is.
+     * A CLIProxyAPI server could not get this account's answer from the provider, or the provider
+     * refused the server's sign-in. [sentence] is one of the app's own and is stored as it is.
      */
     class CliProxyFailed(val sentence: String) : ProviderException(sentence)
 

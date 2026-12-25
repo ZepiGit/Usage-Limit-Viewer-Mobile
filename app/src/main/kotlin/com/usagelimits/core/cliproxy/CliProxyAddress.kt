@@ -1,6 +1,12 @@
 package com.usagelimits.core.cliproxy
 
 /**
+ * The one trim of everything a user, a server or a provider gives: space, tab, LF and CR only.
+ * [String.trim] without characters takes more, and not the same ones as Swift.
+ */
+internal fun String.trimmed(): String = trim(' ', '\t', '\n', '\r')
+
+/**
  * The checked address of a CLIProxyAPI server: https, no credentials, no query, no trailing slash.
  *
  * Only [parse] makes one, so whoever holds an address may send the management key to it. The rules
@@ -24,7 +30,7 @@ internal value class CliProxyAddress private constructor(val base: String) {
         private const val IPV6_GROUPS = 8
 
         fun parse(input: String): Parsed {
-            val trimmed = input.trim(' ', '\t', '\n', '\r')
+            val trimmed = input.trimmed()
             if (trimmed.isEmpty()) return Parsed.Invalid(Error.EMPTY)
 
             val end = trimmed.indexOfAny(charArrayOf('#', '?'))

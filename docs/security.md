@@ -26,13 +26,13 @@ This connection is optional. The management key of a CLIProxyAPI server gives fu
 
 - **Where the key is:** encrypted with the Android Keystore or in the iOS Keychain, like other credentials. It is not part of settings, account files, backups, widget data, logs or error texts.
 - **Where the key goes:** only to the address you entered, over HTTPS, in the `Authorization` header. The app follows no redirects for these requests and does not repeat them. Changing the address asks for the key again.
-- **What the app asks for:** the account list (`GET /v8/management/credentials`) and `POST /v8/management/requests/api-call`. The second one makes the server send a request to a provider with a sign-in stored there. The app allows it only for a fixed list of usage and identity reads, kept in [`cliproxy-requests.json`](../shared/test-vectors/cliproxy-requests.json). It never downloads provider tokens, reads the server configuration or runs a model request.
-- **What the server may do meanwhile:** CLIProxyAPI can renew its own xAI and Antigravity tokens when it answers such a request.
+- **What the app asks for:** the account list (`GET /v8/management/credentials`) and `POST /v8/management/requests/api-call`. The second one makes the server send a request to a provider with a sign-in stored there. The app allows it only for a fixed list of usage and identity reads. The list is part of the code and is tested against the contract in [`cliproxy-requests.json`](../shared/test-vectors/cliproxy-requests.json). It never downloads provider tokens, reads the server configuration or runs a model request.
+- **What the server may do meanwhile:** CLIProxyAPI can renew its own xAI and Antigravity tokens when it answers such a request. This was read in the source of CLIProxyAPI v8.1.37; other versions may differ.
 - **What the app stores:** the address, the last result, and for each account its email, provider id, workspace or project id, and the name of its credential file on the server. The account list the server sends also contains file paths and other details, which the app does not keep.
 - **Rejected key:** CLIProxyAPI blocks an address for 30 minutes after five failed attempts. After one rejected key the app sends nothing more until you test the connection or save a key.
 - **No provider credentials:** a synced account has none on the phone. The app cannot renew its sign-in or spend its Codex reset credits.
 
-Removing the server deletes the key and the synced accounts from the app. It does not change the server, and the key stays valid there. To revoke it, change the management key in CLIProxyAPI.
+Removing the server deletes the key, the synced accounts and the record of accounts you removed from the app. It does not change the server, and the key stays valid there. To revoke it, change the management key in CLIProxyAPI.
 
 ## Encrypted backups
 

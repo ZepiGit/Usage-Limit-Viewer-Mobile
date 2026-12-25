@@ -13,7 +13,6 @@ import kotlinx.serialization.json.put
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,6 +39,7 @@ class CliProxyProtocolVectorsTest {
         val call: List<CallCase>,
         val readings: List<ReadingCase>,
         val gate: List<GateCase>,
+        val recording: List<RecordingCase>,
         val messages: Map<String, String>,
     )
 
@@ -80,10 +80,19 @@ class CliProxyProtocolVectorsTest {
     @Serializable
     private data class GateCase(
         val name: String,
-        val last: String,
+        val last: String?,
         val minutesSince: Long,
         val trigger: String,
         val send: Boolean,
+    )
+
+    @Serializable
+    private data class RecordingCase(
+        val name: String,
+        val stored: String?,
+        val minutesSince: Long,
+        val received: String,
+        val kept: String,
     )
 
     @Serializable
@@ -119,7 +128,7 @@ class CliProxyProtocolVectorsTest {
     )
 
     @Serializable
-    private data class DeniedBody(val name: String, val body: JsonObject)
+    private data class DeniedBody(val name: String, val provider: String = "claude", val body: JsonObject)
 
     private val responses =
         SharedVectors.parse(SharedVectors.file("cliproxy-responses.json").readText(), ResponseFile.serializer())
@@ -157,7 +166,7 @@ class CliProxyProtocolVectorsTest {
     fun `every section holds cases`() {
         val sections = mapOf(
             "list" to responses.list, "call" to responses.call, "readings" to responses.readings,
-            "gate" to responses.gate, "management" to requests.management,
+            "gate" to responses.gate, "recording" to responses.recording, "management" to requests.management,
             "deniedManagement" to requests.deniedManagement, "allowed" to requests.allowed,
             "denied" to requests.denied, "deniedBodies" to requests.deniedBodies,
         )
@@ -201,7 +210,17 @@ class CliProxyProtocolVectorsTest {
     fun `the gate answers every shared case as expected`() {
         for (case in responses.gate) {
             val trigger = CliProxyTrigger.entries.single { it.vectorName() == case.trigger }
-            assertEquals(case.name, case.send, CliProxyProtocol.maySend(outcome(case.last), case.minutesSince, trigger))
+            assertEquals(case.name, case.send, CliProxyProtocol.maySend(case.last?.let(::outcome), case.minutesSince, trigger))
+        }
+    }
+
+    @Test
+    fun `a received outcome replaces the stored one as expected`() {
+        for (case in responses.recording) {
+            val replaces = CliProxyProtocol.replacesStored(
+                case.stored?.let(::outcome), case.minutesSince, outcome(case.received),
+            )
+            assertEquals(case.name, case.kept, if (replaces) "received" else "stored")
         }
     }
 
@@ -215,6 +234,10 @@ class CliProxyProtocolVectorsTest {
     @Test
     fun `the sentences are exactly the shared ones`() {
         assertEquals(responses.messages, CliProxyMessage.entries.associate { it.vectorName() to it.sentence })
+        // The alert code reads the word as a lost sign-in.
+        for (message in CliProxyMessage.entries) {
+            assertFalse(message.name, message.sentence.contains("expired", ignoreCase = true))
+        }
     }
 
     @Test
@@ -223,14 +246,6 @@ class CliProxyProtocolVectorsTest {
         assertEquals(
             CliProxyOutcome.INVALID_RESPONSE,
             CliProxyProtocol.readCall(200, """{"status_code":200,"body":"{}","x":[nope]}""").outcome,
-        )
-    }
-
-    @Test
-    fun `an inner status with a fraction is not an integer`() {
-        assertEquals(
-            CliProxyOutcome.INVALID_RESPONSE,
-            CliProxyProtocol.readCall(200, """{"status_code":200.0,"body":"{}"}""").outcome,
         )
     }
 
@@ -305,39 +320,38 @@ class CliProxyProtocolVectorsTest {
 
     @Test(timeout = 30_000)
     fun `no denied body can leave the client`() = runBlocking<Unit> {
+        // What the parameters of a call can express. The client never writes any other field.
+        val required = setOf("auth_index", "method", "url", "header")
+        val expressible = requests.deniedBodies.filter {
+            it.body.keys.containsAll(required) && (required + "data").containsAll(it.body.keys)
+        }
+        assertTrue("no body can be tried through the client", expressible.isNotEmpty())
         CliProxyTestServer().use { proxy ->
             val client = proxy.client()
             for (case in requests.deniedBodies) {
+                val provider = provider(case.provider)
                 assertFalse(
                     "${case.name}: the check before the send",
-                    CliProxyAllowlist.allows(CliProxyAllowlist.CALL, ProviderId.CLAUDE, case.body),
+                    CliProxyAllowlist.allows(CliProxyAllowlist.CALL, provider, case.body),
                 )
+                if (case !in expressible) continue
 
-                // The same request through the client: refused, or sent without what makes it wrong.
-                val before = proxy.calls.size
                 proxy.server.enqueue(MockResponse().setBody("""{"status_code":200,"body":"{}"}"""))
-                val result = runCatching {
+                val failure = runCatching {
                     client.call(
-                        authIndex = case.body["auth_index"]?.jsonPrimitive?.content.orEmpty(),
-                        provider = ProviderId.CLAUDE,
+                        authIndex = case.body.getValue("auth_index").jsonPrimitive.content,
+                        provider = provider,
                         method = case.body.getValue("method").jsonPrimitive.content,
                         url = case.body.getValue("url").jsonPrimitive.content,
                         headers = case.body.getValue("header").jsonObject.mapValues { it.value.jsonPrimitive.content },
                         body = case.body["data"]?.jsonPrimitive?.content,
                     )
-                }
-                if (result.isFailure) {
-                    assertEquals(
-                        "${case.name}: refused",
-                        CliProxyRefusedException.Reason.NOT_ALLOWED,
-                        (result.exceptionOrNull() as? CliProxyRefusedException)?.reason,
-                    )
-                    assertEquals("${case.name}: calls", before, proxy.calls.size)
-                } else {
-                    val sent = Json.parseToJsonElement(proxy.server.takeRequest().body.readUtf8()).jsonObject
-                    assertNotEquals("${case.name}: sent", case.body, sent)
-                    assertEquals("${case.name}: fields", setOf("auth_index", "method", "url", "header"), sent.keys)
-                }
+                }.exceptionOrNull()
+                assertEquals(
+                    "${case.name}: refused, got $failure",
+                    CliProxyRefusedException.Reason.NOT_ALLOWED, (failure as? CliProxyRefusedException)?.reason,
+                )
+                assertEquals("${case.name}: calls", 0, proxy.calls.size)
             }
         }
     }

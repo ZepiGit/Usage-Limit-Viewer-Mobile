@@ -8,14 +8,14 @@ A user can connect one CLIProxyAPI server. Its enabled accounts then appear in t
 
 ## Decision
 
-**One rule set, four vector files.** Both apps read them from `shared/test-vectors/`:
+**One rule set, four vector files.** They are in `shared/test-vectors/`. The tests of both apps check the code against them:
 
 - `cliproxy-address.json`: the address a user types or copies.
 - `cliproxy-requests.json`: the only requests that may leave the app.
 - `cliproxy-responses.json`: how answers and failures are read, what an account stores, and when nothing may be sent.
 - `cliproxy-accounts.json`: identities, matching, hiding, signing in directly, restoring a backup, pins.
 
-**Identity.** Claude, xAI and Antigravity accounts have an id that a read-only request through the server returns, and it equals the id a direct sign-in stores. A Claude account in two organizations has separate limits, so the organization counts too. A Codex account is its workspace plus its address: members of one workspace share `chatgpt_account_id` and have separate limits, and the direct sign-in stores no user id. Where an id is unknown, provider and address decide, unless something known contradicts it or more than one account fits. An unknown value never equals anything, and an equal workspace alone never matches. When a provider profile has no id, the app stores the address as the external id, as it always has; such an address counts as an address, not as an id.
+**Identity.** Claude, xAI and Antigravity accounts have an id that a read-only request through the server returns, and it equals the id a direct sign-in stores. A Claude account in two organizations has separate limits, so the organization counts too. A Codex account is its workspace plus its address: members of one workspace share `chatgpt_account_id` and have separate limits, and the direct sign-in stores no user id. Where an id is unknown, provider and address decide, unless something known contradicts it or more than one account fits. An unknown value never equals anything, and an equal workspace alone never matches. When a provider profile has no id, the app stores the address as the external id; such an address counts as an address, not as an id.
 
 **Identities are remembered per credential.** The app keeps what the list said about a credential file and what its identity request returned, and asks again after 24 hours or when the list entry changes. A failed identity request therefore cannot merge or hide accounts that were identified before, as long as their list entry is unchanged.
 
@@ -25,15 +25,15 @@ A user can connect one CLIProxyAPI server. Its enabled accounts then appear in t
 
 **Signing in directly takes over the entry that is there.** The row keeps its local id, history and pins and becomes direct. An exact match comes first, whatever kind of row it is. If no free external id can be formed, the sign-in fails instead of replacing another account.
 
-**The key has one way out.** One component builds every management request, from the stored address and an exact list of two routes. It never follows a redirect and never retries. A synced account has no stored credential, so token renewal and reset-credit spending, which send an account's credential to its provider, have nothing to send and refuse such an account first. Changing the address asks for the key again.
+**The key has one way out.** One component builds every management request, from the stored address and an exact list of two routes. It never follows a redirect and never retries. The list of allowed requests is part of the code; `cliproxy-requests.json` is the contract it is tested against. The server replaces the token placeholder wherever it stands, so the app allows it only in the `Authorization` header of a relayed request. A synced account has no stored credential, so token renewal and reset-credit spending, which send an account's credential to its provider, have nothing to send and refuse such an account first. Changing the address asks for the key again.
 
-**One list request per pass, before anything else.** At most three upstream requests run at a time. A rejected key is stored as such and stops all requests until the user tests the connection or saves a key. A ban stops them for 30 minutes. An outcome that is about the server is stored with the server and shown in Settings; it writes nothing to any account.
+**One list request per pass, before anything else.** At most three upstream requests run at a time. A rejected key is stored as such and stops all requests until the user tests the connection or saves a key. A ban stops them for 30 minutes. A late answer to a request sent earlier does not lift either. An outcome that is about the server is stored with the server and shown in Settings; it writes nothing to any account.
 
 **Backups leave synced accounts out**, together with their pins, mutes, alert rules and widget selections. A backup account that is already there as a synced one points to that entry. Otherwise it becomes an entry without a sign-in, which a sync takes over when the server lists the same account. For Codex that needs a second hint besides the workspace: the digest in the external id or the masked address in the label.
 
 ## Consequences
 
-- A Claude account signed in directly before this change has no stored organization. If the server lists that account in two organizations, the app reads the profile once with the direct sign-in, straight from Anthropic, and stores the organization. If that read fails, both organizations appear beside the direct account until a later read succeeds or the user signs in again.
+- The organization of a directly signed-in Claude account can be missing. The account id and the address are always stored when the profile gives them, the organization only once the app has read it. If the server lists that account in two organizations, the app reads the profile once with the direct sign-in, straight from Anthropic, and stores the organization. If that read fails, the app cannot tell which of the two is the direct account. Organizations that already have an entry keep it, the others are not added, and Settings shows them as already connected until a later read succeeds or the user signs in again.
 - Two members of one Codex workspace who both sign in directly are two accounts.
 - A restored Codex account with a custom label and no digest is not matched by a sync. The user signs in to it or removes it.
 - If the server always returns an entry the app cannot read, no account is ever hidden. Settings says so.

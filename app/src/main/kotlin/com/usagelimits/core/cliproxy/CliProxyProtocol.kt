@@ -1,6 +1,7 @@
 package com.usagelimits.core.cliproxy
 
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.compareUnicodeScalars
 import com.usagelimits.core.network.ProviderEndpoints
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -179,10 +180,11 @@ internal object CliProxyProtocol {
         return CliProxyDelivered(status, firstValue(header, "Retry-After"), firstValue(header, "Date"), inner)
     }
 
+    /** Of several spellings of [name] the first by UTF-8 bytes that has a value counts. */
     private fun firstValue(header: JsonObject?, name: String): String? =
-        header?.entries?.firstNotNullOfOrNull { (key, values) ->
-            if (key.equals(name, ignoreCase = true)) string((values as? JsonArray)?.firstOrNull()) else null
-        }
+        header?.entries.orEmpty().filter { it.key.equals(name, ignoreCase = true) }
+            .sortedWith { a, b -> compareUnicodeScalars(a.key, b.key) }
+            .firstNotNullOfOrNull { string((it.value as? JsonArray)?.firstOrNull()) }
 
     /** The outcomes both routes share, for every status they do not name themselves. */
     private fun statusOutcome(status: Int?, body: String): CliProxyOutcome = when (status) {
@@ -232,6 +234,18 @@ internal object CliProxyProtocol {
         else -> true
     }
 
+    /**
+     * Whether [received] takes the place of the [stored] outcome, with its own time. Several calls
+     * are under way at once, so a late answer must not lift what an earlier one holds back.
+     */
+    fun replacesStored(stored: CliProxyOutcome?, minutesSince: Long, received: CliProxyOutcome): Boolean = when {
+        // A list that was read proves that the server accepted the key.
+        received == CliProxyOutcome.COMPLETE || received == CliProxyOutcome.INCOMPLETE -> true
+        maySend(stored, minutesSince, CliProxyTrigger.AUTOMATIC) -> true
+        else -> stored == CliProxyOutcome.BANNED &&
+            (received == CliProxyOutcome.KEY_REJECTED || received == CliProxyOutcome.BANNED)
+    }
+
     /** Whole minutes, rounded down also for a time in the future. */
     fun minutesSince(atMs: Long, nowMs: Long): Long = Math.floorDiv(nowMs - atMs, 60_000L)
 
@@ -269,7 +283,8 @@ internal object CliProxyProtocol {
         return true
     }
 
-    private fun text(source: JsonObject, name: String): String? = string(source[name])?.trim()?.ifEmpty { null }
+    /** A JSON string without surrounding blanks; empty or of another type is missing. */
+    fun text(source: JsonObject?, name: String): String? = string(source?.get(name))?.trimmed()?.ifEmpty { null }
 
     private fun string(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -318,14 +333,23 @@ internal object CliProxyAllowlist {
 
     fun allowsCall(provider: ProviderId, body: JsonObject): Boolean {
         if (!fields.containsAll(body.keys) || !body.keys.containsAll(requiredFields)) return false
-        if (string(body["auth_index"]).isNullOrBlank()) return false
-        if ("data" in body && string(body["data"]) == null) return false
+        if (string(body["auth_index"])?.trimmed().isNullOrEmpty()) return false
         val method = string(body["method"]) ?: return false
+        if ("data" in body) {
+            val data = string(body["data"]) ?: return false
+            if (method == "GET" || TOKEN_PLACEHOLDER in data) return false
+        }
         val url = string(body["url"]) ?: return false
         val header = body["header"] as? JsonObject ?: return false
-        if (header.any { (name, value) -> name.equals("Host", ignoreCase = true) || string(value) == null }) return false
-        val authorization = header.filterKeys { it.equals("Authorization", ignoreCase = true) }.values.singleOrNull()
-        return string(authorization) == AUTHORIZATION && Upstream(provider, method, url) in upstream
+        val (authorization, others) = header.entries.partition { it.key.equals("Authorization", ignoreCase = true) }
+        // The server puts the token wherever the placeholder stands, not only in Authorization.
+        val refused = others.any { (name, value) ->
+            val text = string(value)
+            name.equals("Host", ignoreCase = true) || text == null ||
+                TOKEN_PLACEHOLDER in name || TOKEN_PLACEHOLDER in text
+        }
+        return !refused && string(authorization.singleOrNull()?.value) == AUTHORIZATION &&
+            Upstream(provider, method, url) in upstream
     }
 
     private fun string(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.content

@@ -2,6 +2,7 @@ package com.usagelimits.core.cliproxy
 
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.cliproxy.CliProxyRefusedException.Reason
+import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
@@ -33,6 +34,7 @@ import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.add
 import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -64,9 +66,16 @@ internal class CliProxyTestServer : Closeable {
     /** Every call the client made, sent or not. */
     val calls = CopyOnWriteArrayList<Call>()
 
+    /** Runs on the reading thread once the first part of an answer's body is there. */
+    @Volatile
+    var onBodyStart: () -> Unit = {}
+
     private val http = CliProxyClient.transport.newBuilder()
         .proxy(Proxy.NO_PROXY)
         .connectionPool(ConnectionPool())
+        .eventListener(object : EventListener() {
+            override fun responseBodyStart(call: Call) = onBodyStart()
+        })
         .build()
 
     private val factory = Call.Factory { request ->
@@ -75,16 +84,29 @@ internal class CliProxyTestServer : Closeable {
         http.newCall(request.newBuilder().url(local).build()).also { calls += it }
     }
 
-    /** What the client reported, in order. The default gate closes on it. */
+    /** What the client reported, in order. */
     val reported = CopyOnWriteArrayList<CliProxyOutcome>()
+
+    /** The outcome the app would have stored at once. The default gate looks at it. */
+    private var stored: CliProxyOutcome? = null
+
+    @Synchronized
+    private fun record(outcome: CliProxyOutcome) {
+        reported += outcome
+        if (CliProxyProtocol.replacesStored(stored, minutesSince = 0, outcome)) stored = outcome
+    }
+
+    @Synchronized
+    private fun mayAskAgain() = CliProxyProtocol.maySend(stored, minutesSince = 0, CliProxyTrigger.AUTOMATIC)
 
     fun client(
         key: suspend () -> String? = { KEY },
-        maySend: suspend () -> Boolean = { reported.none { it.stopsPass } },
-        report: suspend (CliProxyOutcome) -> Unit = { reported += it },
+        maySend: suspend () -> Boolean = { mayAskAgain() },
+        report: suspend (CliProxyOutcome) -> Unit = { record(it) },
+        address: String = "https://proxy.example.test",
     ): CliProxyClient {
-        val address = CliProxyAddress.parse("https://proxy.example.test") as CliProxyAddress.Parsed.Valid
-        return CliProxyClient(address.address, key, maySend, report, factory)
+        val parsed = CliProxyAddress.parse(address) as CliProxyAddress.Parsed.Valid
+        return CliProxyClient(parsed.address, key, maySend, report, factory)
     }
 
     override fun close() {
@@ -134,8 +156,12 @@ class CliProxyClientTest {
             assertEquals(CliProxyOutcome.KEY_REJECTED, client.listAccounts().outcome)
             assertEquals(1, proxy.server.requestCount)
 
-            val next = runCatching { client.readUsage() }.exceptionOrNull()
-            assertEquals("held, got $next", Reason.HELD, next.refusal())
+            for (next in listOf(
+                runCatching { client.readUsage() }.exceptionOrNull(),
+                runCatching { client.listAccounts() }.exceptionOrNull(),
+            )) {
+                assertEquals("held, got $next", Reason.HELD, next.refusal())
+            }
             assertEquals(listOf(CliProxyOutcome.KEY_REJECTED), proxy.reported)
             assertEquals(1, proxy.server.requestCount)
         }
@@ -274,7 +300,7 @@ class CliProxyClientTest {
         CliProxyTestServer().use { proxy ->
             val held = HeldAnswers(
                 mapOf(
-                    "a" to MockResponse().setResponseCode(401), "b" to envelope(200, "{}"),
+                    "a" to MockResponse().setResponseCode(401), "b" to MockResponse().setResponseCode(404),
                     "c" to envelope(200, "{}"), "d" to envelope(200, "{}"),
                 ),
             )
@@ -295,9 +321,12 @@ class CliProxyClientTest {
                 held.releaseAll()
                 assertEquals(
                     "answers already on their way still count",
-                    listOf(CliProxyOutcome.KEY_REJECTED, CliProxyOutcome.DELIVERED, CliProxyOutcome.DELIVERED),
+                    listOf(CliProxyOutcome.KEY_REJECTED, CliProxyOutcome.NOT_FOUND, CliProxyOutcome.DELIVERED),
                     sent.map { it.await().outcome },
                 )
+                val later = runCatching { client.readUsage("d") }.exceptionOrNull()
+                assertEquals("a late failure does not lift the hold, got $later", Reason.HELD, later.refusal())
+                assertEquals("requests", 3, proxy.server.requestCount)
             } finally {
                 held.releaseAll()
             }
@@ -348,6 +377,65 @@ class CliProxyClientTest {
             }
             val failure = ended?.exceptionOrNull()
             assertTrue("cancellation is rethrown, got $ended", failure is CancellationException)
+            assertEquals("no answer had arrived", emptyList<CliProxyOutcome>(), proxy.reported)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `a received rejection is recorded although the caller is cancelled`() = runBlocking<Unit> {
+        CliProxyTestServer().use { proxy ->
+            repeat(2) { proxy.server.enqueue(MockResponse().setResponseCode(401)) }
+            val requests = listOf<suspend (CliProxyClient) -> Any>({ it.listAccounts() }, { it.readUsage() })
+            for (request in requests) {
+                val reporting = CompletableDeferred<Unit>()
+                val released = CompletableDeferred<Unit>()
+                val recorded = CopyOnWriteArrayList<CliProxyOutcome>()
+                val client = proxy.client(
+                    maySend = { true },
+                    report = {
+                        reporting.complete(Unit)
+                        released.await()
+                        recorded += it
+                    },
+                )
+                var ended: Result<Any>? = null
+                val reading = launch { ended = runCatching { request(client) } }
+                reporting.await()
+                reading.cancel()
+                released.complete(Unit)
+                reading.join()
+
+                assertEquals(listOf(CliProxyOutcome.KEY_REJECTED), recorded)
+                assertTrue("cancellation is rethrown, got $ended", ended?.exceptionOrNull() is CancellationException)
+            }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `a refusal whose text is still arriving is recorded although the caller is cancelled`() = runBlocking<Unit> {
+        CliProxyTestServer().use { proxy ->
+            // Far more than one read, so that a cancelled call could not finish the text.
+            val text = "{" + " ".repeat(1024 * 1024) + "\"error\":\"IP banned\"}"
+            proxy.server.enqueue(MockResponse().setResponseCode(403).setBody(text))
+            var ended: Result<CliProxyList>? = null
+            val reading = launch { ended = runCatching { proxy.client().listAccounts() } }
+            proxy.onBodyStart = { reading.cancel() }
+            reading.join()
+
+            assertEquals(listOf(CliProxyOutcome.BANNED), proxy.reported)
+            assertTrue("cancellation is rethrown, got $ended", ended?.exceptionOrNull() is CancellationException)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `an address OkHttp cannot use is unreachable`() = runBlocking<Unit> {
+        CliProxyTestServer().use { proxy ->
+            // The address rules accept the name, but it is no valid punycode.
+            val client = proxy.client(address = "https://xn--9.example.test")
+            assertEquals(CliProxyOutcome.UNREACHABLE, client.listAccounts().outcome)
+            assertEquals(CliProxyOutcome.UNREACHABLE, client.readUsage().outcome)
+            assertEquals(List(2) { CliProxyOutcome.UNREACHABLE }, proxy.reported)
+            assertEquals(0, proxy.calls.size)
         }
     }
 
@@ -538,14 +626,13 @@ class CliProxyClientTest {
     }
 
     @Test(timeout = 30_000)
-    fun `a provider failure is the same exception as for a direct account, after one request`() = runBlocking<Unit> {
+    fun `a provider failure other than a refused sign-in is the same as for a direct account, after one request`() = runBlocking<Unit> {
         suspend fun failure(answer: MockResponse): Throwable? = CliProxyTestServer().use { proxy ->
             repeat(3) { proxy.server.enqueue(answer) }
             val http = CliProxyHttp(proxy.client(), "index-one", ProviderId.CLAUDE)
             runCatching { http.request(usageUrl, retries = 2) }.exceptionOrNull()
                 .also { assertEquals("requests", 1, proxy.server.requestCount) }
         }
-        assertTrue(failure(envelope(401, "{}")) is ProviderException.Unauthorized)
         assertTrue(failure(envelope(403, "{}")) is ProviderException.Forbidden)
         assertEquals(120_000L, (failure(envelope(429, "", "120")) as ProviderException.RateLimited).retryAfterMs)
         assertNull((failure(envelope(429, "")) as ProviderException.RateLimited).retryAfterMs)
@@ -556,6 +643,7 @@ class CliProxyClientTest {
             CliProxyMessage.CREDENTIAL_UNAVAILABLE to MockResponse().setResponseCode(400),
             CliProxyMessage.RELAY_FAILED to MockResponse().setResponseCode(502),
             CliProxyMessage.INVALID_RESPONSE to MockResponse().setBody("<html></html>"),
+            CliProxyMessage.PROVIDER_REFUSED to envelope(401, "{}"),
         )
         for ((message, answer) in own) {
             val raised = failure(answer)
@@ -606,8 +694,8 @@ class CliProxyClientTest {
     @Test(timeout = 30_000)
     fun `without any reading a failed relay outranks a refusal`() = runBlocking<Unit> {
         val failures = listOf(
-            usageWith(ProviderId.ANTIGRAVITY, envelope(401, "{}"), envelope(403, "{}"), relayFailed),
-            usageWith(ProviderId.XAI, envelope(401, "{}"), relayFailed),
+            usageWith(ProviderId.ANTIGRAVITY, envelope(403, "{}"), envelope(403, "{}"), relayFailed),
+            usageWith(ProviderId.XAI, envelope(403, "{}"), relayFailed),
         ).map { it.exceptionOrNull() }
         for (failure in failures) {
             assertEquals(
@@ -618,14 +706,49 @@ class CliProxyClientTest {
     }
 
     @Test(timeout = 30_000)
-    fun `one refused xAI view reads as for a direct account`() = runBlocking<Unit> {
+    fun `a sign-in the provider refuses everywhere is not a lost sign-in of the app`() = runBlocking<Unit> {
+        val refused = envelope(401, "{}")
+        val failures = listOf(
+            usageWith(ProviderId.CLAUDE, refused),
+            usageWith(ProviderId.CODEX, refused),
+            usageWith(ProviderId.XAI, refused, refused),
+            usageWith(ProviderId.ANTIGRAVITY, refused, refused, refused),
+        ).map { it.exceptionOrNull() }
+        for (failure in failures) {
+            assertEquals(
+                "got $failure",
+                CliProxyMessage.PROVIDER_REFUSED.sentence, (failure as? ProviderException.CliProxyFailed)?.sentence,
+            )
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `one refused xAI view keeps the other and says so`() = runBlocking<Unit> {
         val credits = providerAnswer(ProviderEndpoints.Xai.BILLING_CREDITS_URL).second
         val reading = usageWith(ProviderId.XAI, envelope(200, credits), envelope(401, "{}")).getOrThrow()
         assertTrue("windows", reading.windows.isNotEmpty())
         assertEquals(SnapshotStatus.PARTIAL, reading.status)
-        assertEquals(
-            "One billing view rejected authentication; some usage could not be refreshed.", reading.errorMessage,
-        )
+        assertEquals(CliProxyMessage.PROVIDER_REFUSED.sentence, reading.errorMessage)
+        assertEquals(ConnectionStatus.CONNECTED, reading.connectionStatus)
+    }
+
+    @Test(timeout = 30_000)
+    fun `a failed optional Codex request keeps the windows and says why`() = runBlocking<Unit> {
+        val limits = "\"rate_limit\":{\"primary_window\":{\"limit_window_seconds\":18000,\"used_percent\":40}}"
+        // With and without a copy of the credits in the usage answer.
+        val usages = mapOf(null to "{$limits}", 2 to "{$limits,\"rate_limit_reset_credits\":{\"available_count\":2}}")
+        for ((credits, usage) in usages) {
+            for ((message, answer) in mapOf(
+                CliProxyMessage.RELAY_FAILED to relayFailed,
+                CliProxyMessage.PROVIDER_REFUSED to envelope(401, "{}"),
+            )) {
+                val reading = usageWith(ProviderId.CODEX, envelope(200, usage), answer).getOrThrow()
+                assertTrue("windows", reading.windows.isNotEmpty())
+                assertEquals(SnapshotStatus.PARTIAL, reading.status)
+                assertEquals(message.sentence, reading.errorMessage)
+                assertEquals(credits, reading.resetCreditCount)
+            }
+        }
     }
 
     @Test(timeout = 30_000)
@@ -695,6 +818,23 @@ class CliProxyClientTest {
                 assertTrue("${case.provider}: identity", case.expected == identity)
                 assertEquals("${case.provider}: requests", 1, proxy.server.requestCount)
                 assertEquals("${case.provider}: url", case.url, proxy.server.takeRequest().payload().textOf("url"))
+            }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `an identity value that is not text is missing`() = runBlocking<Unit> {
+        val answers = mapOf(
+            ProviderId.CLAUDE to """{"account":{"uuid":1,"email":true},"organization":{"uuid":2}}""",
+            ProviderId.CODEX to """{"account_id":1,"email":2}""",
+            ProviderId.ANTIGRAVITY to """{"id":1,"email":false}""",
+            ProviderId.XAI to """{"user_id":1}""",
+        )
+        for ((id, answer) in answers) {
+            CliProxyTestServer().use { proxy ->
+                proxy.server.enqueue(envelope(200, answer))
+                val identity = CliProxyReader(proxy.client(), "index-one", id).fetchIdentity()
+                assertTrue("$id: $identity", identity == CliProxyIdentityReading(null, null, null, null))
             }
         }
     }

@@ -232,13 +232,14 @@ internal object CliProxyAccounts {
     /**
      * The direct Claude rows whose organization has to be read with their own sign-in before
      * [reconcile], because the server lists their account in more than one organization.
+     * If that read fails, [reconcile] gives such a row the groups nothing else matches.
      */
     fun ambiguousClaudeRows(accounts: List<CliProxyServerAccount>, rows: List<CliProxyRow>): List<CliProxyRow> =
         ambiguousIn(groupsOf(accounts), rows)
 
     /**
      * GROUP and RECONCILE. [accounts] carry the identities of [identityOf]. A row that
-     * [ambiguousClaudeRows] still names, because its read failed, is left out here.
+     * [ambiguousClaudeRows] still names, because its read failed, takes no part in the matching.
      */
     fun reconcile(
         accounts: List<CliProxyServerAccount>,
@@ -266,8 +267,10 @@ internal object CliProxyAccounts {
             }
         }
 
-        val ambiguous = ambiguousIn(groups, rows).mapTo(HashSet()) { it.localId }
-        val direct = rows.filter { it.kind == CliProxyRowKind.DIRECT && it.localId !in ambiguous }
+        val ambiguous = ambiguousIn(groups, rows).map(::subjectOf)
+            .sortedWith { a, b -> compareUnicodeScalars(a.id, b.id) }
+        val ambiguousIds = ambiguous.mapTo(HashSet()) { it.id }
+        val direct = rows.filter { it.kind == CliProxyRowKind.DIRECT && it.localId !in ambiguousIds }
         val covered = settle(direct.map(::subjectOf), CliProxyGroupResult.DIRECT).values
 
         val matchedRemovals = settle(
@@ -275,8 +278,8 @@ internal object CliProxyAccounts {
             CliProxyGroupResult.REMOVED,
         )
 
-        // A synced row that fits an account now signed in directly is that account. Without this it
-        // could be given to another organization of the same address.
+        // A synced row that fits a group of a direct row is that account, so no other organization
+        // of the same address may take it.
         val openKeys = groups.indices.filter { plans[it] == null }.mapNotNullTo(HashSet()) { groups[it].subject.key }
         val synced = rows.filter { it.kind == CliProxyRowKind.SYNCED }.map(::subjectOf).filter { row ->
             row.key in openKeys || covered.none { group ->
@@ -292,7 +295,16 @@ internal object CliProxyAccounts {
         )
 
         return CliProxyPlan(
-            groups = groups.mapIndexed { index, group -> plans[index] ?: group.plan(CliProxyGroupResult.ADDED, null) },
+            groups = groups.mapIndexed { index, group ->
+                plans[index] ?: run {
+                    // One of these groups is the ambiguous row's own account. Which one is unknown,
+                    // so none is added.
+                    val owner = ambiguous.firstOrNull {
+                        it.fits(group.subject, CliProxyTier.STABLE_ID) && !it.conflictsWith(group.subject)
+                    }
+                    group.plan(if (owner == null) CliProxyGroupResult.ADDED else CliProxyGroupResult.DIRECT, owner)
+                }
+            },
             hiddenLocalIds = rows
                 .filter { it.kind == CliProxyRowKind.SYNCED && (complete || it.hidden) && it.localId !in shown }
                 .map { it.localId }
@@ -371,7 +383,7 @@ internal object CliProxyAccounts {
 }
 
 /** The address as it is stored: trimmed, and null when nothing is left. */
-private fun knownEmail(email: String?): String? = email?.trim()?.ifEmpty { null }
+private fun knownEmail(email: String?): String? = email?.trimmed()?.ifEmpty { null }
 
 /** The address as it is compared. */
 private fun comparedEmail(email: String?): String? = knownEmail(email)?.lowercase()
@@ -486,7 +498,7 @@ internal fun subjectOf(row: CliProxyRow): CliProxySubject {
 
 /** A label of the form `a***@example.test`, as it is compared. The first character is a code point. */
 private fun maskIn(label: String?): String? {
-    val text = label?.trim()
+    val text = label?.trimmed()
     if (text.isNullOrEmpty() || text[0] == '@') return null
     val marker = "***@"
     val initialEnd = text.offsetByCodePoints(0, 1)

@@ -371,6 +371,7 @@ class CodexProvider(
             "rate_limit_reset_credits",
             "rateLimitResetCredits",
         )
+        var relayFailure: ProviderException.CliProxyFailed? = null
         val dedicated = try {
             fetchResetCredits(account, credentials)
         } catch (e: CancellationException) {
@@ -378,6 +379,9 @@ class CodexProvider(
             throw e
         } catch (e: CliProxyHaltException) {
             throw e
+        } catch (e: ProviderException.CliProxyFailed) {
+            relayFailure = e
+            null
         } catch (e: Exception) {
             null
         }
@@ -396,8 +400,9 @@ class CodexProvider(
             resetCredits = credits.credits,
             resetCreditCount = credits.count,
             applicableResetCreditCount = applicable,
-            status = if (creditsUnknown) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
-            errorMessage = if (creditsUnknown) "Reset credits could not be refreshed" else null,
+            status = if (creditsUnknown || relayFailure != null) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
+            errorMessage = relayFailure?.sentence
+                ?: if (creditsUnknown) "Reset credits could not be refreshed" else null,
         )
     }
 

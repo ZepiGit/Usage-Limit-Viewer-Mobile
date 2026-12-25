@@ -9,7 +9,7 @@ import org.junit.Test
 
 /**
  * The account rules of a CLIProxyAPI server, proven against the vector file the Swift suite reads
- * too. Every key is required and an unknown one fails, so a renamed key cannot skip a case.
+ * too. An unknown key fails, and a missing one unless it is optional, so a renamed key cannot skip a case.
  */
 class CliProxyAccountsVectorsTest {
 
@@ -47,6 +47,7 @@ class CliProxyAccountsVectorsTest {
         val remembered: Remembered?,
         val ask: Boolean,
         val answer: Values?,
+        val stored: Boolean?,
         val identity: Values,
     )
 
@@ -138,6 +139,7 @@ class CliProxyAccountsVectorsTest {
         val result: Result,
         val row: String?,
         val needsSignIn: Boolean,
+        val identity: Values? = null,
     )
 
     @Serializable
@@ -158,6 +160,7 @@ class CliProxyAccountsVectorsTest {
         val groups: List<Group>,
         val hidden: List<String>,
         val removedAfter: List<String>,
+        val removedRecordsAfter: List<Removed>? = null,
     )
 
     @Serializable
@@ -226,7 +229,8 @@ class CliProxyAccountsVectorsTest {
             val answered = case.answer?.let {
                 CliProxyAccounts.remember(listed, it.toIdentity(credential.provider), remembered, now)
             }
-            if (answered != null) assertEquals(case.name, now, answered.resolvedAtMs)
+            assertEquals("${case.name}: stored", case.stored, if (case.ask) answered != null else null)
+            if (answered != null) assertEquals("${case.name}: stored time", now, answered.resolvedAtMs)
             val identity = CliProxyAccounts.identityOf(listed, answered ?: remembered)
             assertEquals(case.name, case.identity, Values(identity))
         }
@@ -234,7 +238,11 @@ class CliProxyAccountsVectorsTest {
 
     @Test
     fun `reconciling the server list, in any order`() {
-        for (case in vectors.reconcile.notEmpty("reconcile")) {
+        val cases = vectors.reconcile.notEmpty("reconcile")
+        // Both keys are optional, so a renamed one would go unnoticed.
+        cases.flatMap { it.groups }.mapNotNull { it.identity }.notEmpty("groups with an identity")
+        cases.mapNotNull { it.removedRecordsAfter }.notEmpty("removedRecordsAfter")
+        for (case in cases) {
             val server = case.server.map { it.toAccount() }
             val rows = case.rows.map { it.toRow() }
             val removals = case.removed.map { it.toRemoval() }
@@ -245,36 +253,21 @@ class CliProxyAccountsVectorsTest {
                 case.groups.map { listOf(it.credentials, it.use, it.result.model, it.row, it.needsSignIn) },
                 plan.groups.map { listOf(it.credentialIds, it.useCredentialId, it.result, it.matchedId, it.needsSignIn) },
             )
+            case.groups.zip(plan.groups).forEach { (expected, group) ->
+                expected.identity?.let { assertEquals("${case.name}: identity", it, Values(group.identity)) }
+            }
             assertEquals("${case.name}: hidden", case.hidden, plan.hiddenLocalIds)
             assertEquals("${case.name}: removed", case.removedAfter, plan.removals.map { it.id })
+            case.removedRecordsAfter?.let { records ->
+                assertEquals("${case.name}: records", records.map { it.toRemoval() }, plan.removals)
+            }
 
             assertEquals(
                 "${case.name}: reversed",
-                plan,
-                CliProxyAccounts.reconcile(server.reversed(), case.complete, rows.reversed(), removals),
+                plan.copy(removals = plan.removals.reversed()),
+                CliProxyAccounts.reconcile(server.reversed(), case.complete, rows.reversed(), removals.reversed()),
             )
         }
-    }
-
-    /** The vectors name the matched row or record, but not the values it stores afterwards. */
-    @Test
-    fun `a matched row follows the server and a matched record only gains`() {
-        val listed = CliProxyIdentity(ProviderId.CLAUDE, "new@example.test", "uuid-one", "org-one")
-        val server = listOf("b", "a").map { CliProxyServerAccount(it, listed, enabled = true, needsSignIn = false) }
-        val old = CliProxyIdentity(ProviderId.CLAUDE, "old@example.test", "uuid-one", null)
-
-        val row = CliProxyRow("r", CliProxyRowKind.SYNCED, "cliproxy:r", null, old, listOf("c", "b"), hidden = false)
-        val synced = CliProxyAccounts.reconcile(server, complete = true, listOf(row), emptyList()).groups.single()
-        assertEquals("r", synced.matchedId)
-        assertEquals(listed, synced.identity)
-        assertEquals(listOf("a", "b"), synced.credentialIds)
-
-        val record = CliProxyRemoval("x", old, listOf("c", "b"))
-        val removals = CliProxyAccounts.reconcile(server, complete = true, emptyList(), listOf(record)).removals
-        assertEquals(
-            listOf(CliProxyRemoval("x", old.copy(workspace = "org-one"), listOf("a", "b", "c"))),
-            removals,
-        )
     }
 
     @Test
@@ -288,9 +281,6 @@ class CliProxyAccountsVectorsTest {
             assertEquals("${case.name}: external id", case.storedExternalId, placement?.externalId)
             assertEquals("${case.name}: identity", case.identity, placement?.identity?.let(::Values))
             assertEquals("${case.name}: deleted", case.deleted, placement?.deletedLocalIds.orEmpty())
-            // A placement always means direct and shown, so the type does not repeat it.
-            assertEquals("${case.name}: kind", case.kind, placement?.let { Kind.DIRECT })
-            assertEquals("${case.name}: shown", case.hidden, placement?.let { false })
         }
     }
 

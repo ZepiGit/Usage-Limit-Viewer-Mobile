@@ -34,7 +34,7 @@ Accounts with the same email stay separate when their provider ids or workspaces
 ## Remove
 
 - **One account:** remove it as usual. It stays away until you restore it under **Settings → CLIProxyAPI**.
-- **The server:** this deletes the key and all accounts that came from it. Nothing changes on the server.
+- **The server:** this deletes the key, all accounts that came from it and the record of accounts you removed. If you connect the server again, those accounts appear again. Nothing changes on the server.
 
 Backups leave out the server and its accounts. Connect it again after restoring.
 
