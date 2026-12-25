@@ -102,7 +102,7 @@ Four themes — Warm dark, Pure black, Cool graphite and Light paper — plus bu
 </h2>
 
 
-The app talks straight to each service. There is no server, no proxy and no tracking; keys are encrypted with an Android Keystore key, or kept in the iOS Keychain. Widgets read cached data, not keys. You can [back up settings and account details](docs/security.md#encrypted-backups) for the same platform. Credentials and history stay off the backup. Phones, tablets and widget sizes are in [Devices](docs/DEVICES.md).
+The app talks straight to each service, or to your own [CLIProxyAPI server](docs/cliproxyapi.md) if you connect one. This project runs no server and does no tracking; keys are encrypted with an Android Keystore key, or kept in the iOS Keychain. Widgets read cached data, not keys. You can [back up settings and account details](docs/security.md#encrypted-backups) for the same platform. Credentials and history stay off the backup. Phones, tablets and widget sizes are in [Devices](docs/DEVICES.md).
 
 <h2 id="install">
   <picture>

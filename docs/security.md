@@ -1,6 +1,6 @@
 # Security
 
-Usage Limits connects directly to providers using your OAuth credentials or API keys. There is no app account, backend, analytics or crash-reporting service. Browser sign-in happens on the provider's page, outside the app; the app receives an authorization result rather than your password.
+Usage Limits connects directly to providers using your OAuth credentials or API keys. If you connect a [CLIProxyAPI server](cliproxyapi.md), the accounts on it are read through that server instead, as described [below](#cliproxyapi-server). There is no app account, backend, analytics or crash-reporting service. Browser sign-in happens on the provider's page, outside the app; the app receives an authorization result rather than your password.
 
 ## What needs protecting
 
@@ -20,9 +20,23 @@ Android Room tables and iOS account files contain metadata, credential reference
 
 Android disables cloud backup and device transfer for app data using `allowBackup=false` and exclusion rules. iOS device-only Keychain items do not migrate through backup or transfer. Reconnect accounts on a replacement device. Uninstalling Android removes accounts, encrypted credentials and widget configuration; see [upgrade instructions](release.md#preserving-data-on-upgrade).
 
+## CLIProxyAPI server
+
+This connection is optional. The management key of a CLIProxyAPI server gives full control of that server, including every provider sign-in stored on it. CLIProxyAPI offers no read-only key, so connect only a server you run or trust.
+
+- **Where the key is:** encrypted with the Android Keystore or in the iOS Keychain, like other credentials. It is not part of settings, account files, backups, widget data, logs or error texts.
+- **Where the key goes:** only to the address you entered, over HTTPS, in the `Authorization` header. The app follows no redirects for these requests and does not repeat them. Changing the address asks for the key again.
+- **What the app asks for:** the account list (`GET /v8/management/credentials`) and `POST /v8/management/requests/api-call`. The second one makes the server send a request to a provider with a sign-in stored there. The app allows it only for a fixed list of usage and identity reads, kept in [`cliproxy-requests.json`](../shared/test-vectors/cliproxy-requests.json). It never downloads provider tokens, reads the server configuration or runs a model request.
+- **What the server may do meanwhile:** CLIProxyAPI can renew its own xAI and Antigravity tokens when it answers such a request.
+- **What the app stores:** the address, the last result, and for each account its email, provider id, workspace or project id, and the name of its credential file on the server. The account list the server sends also contains file paths and other details, which the app does not keep.
+- **Rejected key:** CLIProxyAPI blocks an address for 30 minutes after five failed attempts. After one rejected key the app sends nothing more until you test the connection or save a key.
+- **No provider credentials:** a synced account has none on the phone. The app cannot renew its sign-in or spend its Codex reset credits.
+
+Removing the server deletes the key and the synced accounts from the app. It does not change the server, and the key stays valid there. To revoke it, change the management key in CLIProxyAPI.
+
 ## Encrypted backups
 
-In Settings, open **Backup and restore** on Android or **Encrypted backup** on iOS. These manual files work only on the platform that created them. They contain account identifiers and labels, regions and team IDs where applicable, thresholds, settings, alert rules, pins and widget layouts. They exclude credentials, cached readings and history.
+In Settings, open **Backup and restore** on Android or **Encrypted backup** on iOS. These manual files work only on the platform that created them. They contain account identifiers and labels, regions and team IDs where applicable, thresholds, settings, alert rules, pins and widget layouts. They exclude credentials, cached readings and history, and also the CLIProxyAPI server, its key and the accounts synced from it.
 
 Use a unique passphrase (12–256 UTF-8 bytes, not just whitespace). The app encrypts the file with AES-GCM using a key derived with PBKDF2-HMAC-SHA256. There is no password recovery. A backup can hold up to 256 usage accounts, 256 credit accounts and 128 layouts, with a 1 MiB limit before encryption.
 

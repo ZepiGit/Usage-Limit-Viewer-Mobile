@@ -18,6 +18,8 @@ On iOS, `UsageLimitsKit` owns provider clients, authentication, models and sync.
 
 `ProviderAccount` identifies an account by provider and external account ID. Its `credentialReference` names a separate credential-store entry. Nonsecret routing details, such as region or project ID, live in account attributes.
 
+An account synced from a CLIProxyAPI server keeps its provider's id and is marked in its attributes. It has no credential-store entry; the provider adapters read it through the server. Accounts the server disables stay stored but hidden. [ADR 0006](adr/0006-cliproxyapi-accounts.md) holds the rules.
+
 `UsageWindow` stores percent consumed and derives percent remaining. Adapters convert remaining fractions and amount/capacity pairs at this boundary. Missing or invalid measurements stay unknown. Window categories follow declared durations; unfamiliar durations retain their labels and reset times. Global constraints, model or feature pools, and unknown scopes remain distinct.
 
 Kimi and Z.ai window IDs use stable provider fields rather than response positions. Both parsers read the same 16 cases in [`stable-provider-window-ids.json`](../shared/test-vectors/stable-provider-window-ids.json). Indistinguishable duplicate windows use occurrence suffixes; reordered identical entries cannot establish an individual identity. Cached old IDs remain readable until a fresh successful response replaces the windows. Account pins and widget account selections do not change. On iOS, alert-ledger entries for colliding category/label groups include the window ID, so the transition can re-arm a warning once; it does not guarantee zero repeated alerts.

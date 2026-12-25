@@ -10,6 +10,14 @@ An app and home-screen widgets that show how much of each AI provider allowance 
 One identity at one provider whose usage windows or credit balance the app reads.
 _Avoid_: Login, profile, subscription, connection
 
+**Synced account**:
+An account the app reads through the person's CLIProxyAPI server instead of its own sign-in. While the server lists it as disabled or no longer lists it, it is **hidden**: stored with its history and pins, shown nowhere.
+_Avoid_: Proxy account, imported account
+
+**Direct account**:
+An account signed in within the app.
+_Avoid_: Local account, native account
+
 **Headline**:
 The one usage window that speaks for an account at a given moment: the most critical one, with windows that are not reset due preferred when there are any and global windows ahead of model-specific ones. An account without usage windows has no headline.
 _Avoid_: Most critical window, representative, lead window
