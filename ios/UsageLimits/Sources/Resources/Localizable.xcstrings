@@ -5551,6 +5551,22 @@
         }
       }
     },
+    "The account comes back with the next successful sync." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Das Konto kommt mit der nächsten erfolgreichen Synchronisierung zurück." }
+        }
+      }
+    },
+    "The key contains characters that are not allowed. Copy it again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der Schlüssel enthält unzulässige Zeichen. Kopiere ihn erneut." }
+        }
+      }
+    },
     "The stored key could not be read. Enter it again." : {
       "extractionState" : "manual",
       "localizations" : {

@@ -7,6 +7,7 @@ import androidx.room.withTransaction
 import com.usagelimits.core.cliproxy.CliProxyRows
 import com.usagelimits.core.cliproxy.CliProxySignIn
 import com.usagelimits.core.cliproxy.isCliProxy
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.UsageRepository
@@ -137,7 +138,13 @@ internal class AndroidBackup(
                     val current = settings.settings.first()
                     previous = current
                     // DataStore's single atomic edit is last: a failed edit rolls back all Room writes.
-                    settings.restore(document.settings.restore(ids, current))
+                    val (hidden, synced) = existing.values.filter { it.isCliProxy }.partition { it.isCliProxyHidden }
+                    settings.restore(
+                        document.settings.restore(
+                            ids, current,
+                            synced = synced.mapTo(HashSet()) { it.localId }, hidden = hidden.mapTo(HashSet()) { it.localId },
+                        ),
+                    )
                     RestoreResult(added, skipped)
                 }
             } catch (error: Exception) {

@@ -23,8 +23,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Why the last action did not do what was asked; [hint] says what helps. */
-internal data class CliProxyNotice(@StringRes val text: Int, @StringRes val hint: Int? = null)
+/** What the user has to know about the last action, mostly why it failed; [hint] says what helps. */
+internal data class CliProxyNotice(
+    @StringRes val text: Int,
+    @StringRes val hint: Int? = null,
+    val failure: Boolean = true,
+)
 
 /** Null for a complete list, which has nothing to explain. */
 internal fun CliProxyOutcome.notice(): CliProxyNotice? = message?.let {
@@ -63,9 +67,14 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
         notice = null
     }
 
-    fun connect(key: String) = perform {
+    /** [keepKey] is called when only the address has to be corrected and nothing was sent. */
+    fun connect(key: String, keepKey: () -> Unit) = perform {
         when (val result = service.connect(address, key)) {
-            is CliProxyConnectResult.InvalidAddress -> CliProxyNotice(addressErrorRes(result.error))
+            is CliProxyConnectResult.InvalidAddress -> {
+                keepKey()
+                CliProxyNotice(addressErrorRes(result.error))
+            }
+            CliProxyConnectResult.KeyInvalid -> CliProxyNotice(R.string.cliproxy_error_key_invalid)
             CliProxyConnectResult.KeyMissing -> CliProxyNotice(R.string.cliproxy_error_key_missing)
             CliProxyConnectResult.StorageFailed -> CliProxyNotice(R.string.cliproxy_error_storage)
             is CliProxyConnectResult.Answered -> when (result.outcome) {
@@ -85,7 +94,8 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
         when {
             outcome == null && current != null -> {
                 if (!editing) startEditing(current)
-                CliProxyNotice(R.string.cliproxy_error_key_unreadable)
+                // The page itself says so while the key is known to be unreadable.
+                CliProxyNotice(R.string.cliproxy_error_key_unreadable).takeUnless { stored.keyUnavailable }
             }
             // The page already shows the stored outcome. A late failure does not replace a rejected
             // key there, but the user still has to learn how this test ended.
@@ -95,11 +105,18 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
     }
 
     fun restore(id: String) = perform {
+        val (removed, before) = service.state.first().accounts.partition { it.status == CliProxyAccountEntry.Status.REMOVED }
+        val provider = removed.firstOrNull { it.id == id }?.provider
+        val listed = before.toSet()
         service.restoreAccount(id)
-        val stillRemoved = service.state.first().accounts.any {
-            it.id == id && it.status == CliProxyAccountEntry.Status.REMOVED
+        val (stillRemoved, after) =
+            service.state.first().accounts.partition { it.status == CliProxyAccountEntry.Status.REMOVED }
+        when {
+            stillRemoved.any { it.id == id } -> CliProxyNotice(R.string.cliproxy_error_restore)
+            // It comes back as a new entry with an id of its own, or a hidden one is shown again.
+            after.any { it.provider == provider && it !in listed && it.status != CliProxyAccountEntry.Status.HIDDEN } -> null
+            else -> CliProxyNotice(R.string.cliproxy_restore_later, failure = false)
         }
-        if (stillRemoved) CliProxyNotice(R.string.cliproxy_error_restore) else null
     }
 
     fun removeServer() = perform {

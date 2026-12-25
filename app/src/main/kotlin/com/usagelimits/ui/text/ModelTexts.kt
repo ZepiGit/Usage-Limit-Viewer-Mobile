@@ -3,6 +3,7 @@ package com.usagelimits.ui.text
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CLIPROXY_KEY_UNREADABLE
 import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.CreditUnavailableProvider
@@ -194,6 +195,7 @@ private val STORED_MESSAGES = listOf(
     StoredMessage(Regex(Regex.escape("This key lacks the account:read scope.")), R.string.credit_error_missing_scope),
     StoredMessage(Regex("No key was entered\\."), R.string.credit_error_no_key),
     StoredMessage(Regex("The key could not be read from the device\\."), R.string.stored_credit_unreadable),
+    StoredMessage(Regex(Regex.escape(CLIPROXY_KEY_UNREADABLE)), R.string.cliproxy_error_key_unreadable),
 ) + CliProxyMessage.entries.map { StoredMessage(Regex(Regex.escape(it.sentence)), cliProxyMessageRes(it)) }
 
 /** What a CLIProxyAPI sentence reads like on screen; [CliProxyMessage.sentence] in English. */

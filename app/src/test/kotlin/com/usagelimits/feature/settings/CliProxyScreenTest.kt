@@ -72,6 +72,9 @@ class CliProxyScreenTest {
         var testResult: CliProxyOutcome? = null
         var storageWorks = true
 
+        /** Nothing may be sent, so a restored account does not come back yet. */
+        var held = false
+
         /** Holds an action until the test opens it. */
         var gate = CompletableDeferred(Unit)
         val connects = mutableListOf<Pair<String, String>>()
@@ -98,6 +101,10 @@ class CliProxyScreenTest {
 
         override suspend fun restoreAccount(id: String) {
             if (!storageWorks) return
+            if (held) {
+                state.value = state.value.copy(accounts = state.value.accounts.filterNot { it.id == id })
+                return
+            }
             state.value = state.value.copy(accounts = state.value.accounts.map {
                 if (it.id == id) it.copy(status = Status.SYNCED) else it
             })
@@ -168,7 +175,7 @@ class CliProxyScreenTest {
     }
 
     @Test
-    fun `every failure has its own sentence and leaves no key behind`() {
+    fun `every failure has its own sentence and only a wrong address keeps the key`() {
         show()
         val failures = listOf(
             CliProxyConnectResult.InvalidAddress(CliProxyAddress.Error.EMPTY) to text(R.string.cliproxy_error_address_empty),
@@ -176,16 +183,18 @@ class CliProxyScreenTest {
             CliProxyConnectResult.InvalidAddress(CliProxyAddress.Error.INSECURE) to text(R.string.cliproxy_error_address_insecure),
             CliProxyConnectResult.InvalidAddress(CliProxyAddress.Error.CREDENTIALS) to text(R.string.cliproxy_error_address_credentials),
             CliProxyConnectResult.KeyMissing to text(R.string.cliproxy_error_key_missing),
+            CliProxyConnectResult.KeyInvalid to "The key contains characters that are not allowed. Copy it again.",
             CliProxyConnectResult.StorageFailed to text(R.string.cliproxy_error_storage),
         ) + CliProxyOutcome.entries.filter { it.stopsPass || it == CliProxyOutcome.INVALID_RESPONSE }
             .map { CliProxyConnectResult.Answered(it) to it.message!!.sentence }
         assertEquals("no two failures share a sentence", failures.size, failures.map { it.second }.toSet().size)
         for ((result, sentence) in failures) {
             service.connectResult = result
-            typeKey()
+            compose.onNodeWithTag("cliproxy-key").performTextReplacement(KEY)
             click(R.string.cliproxy_connect)
             await(sentence)
-            assertEquals("the key is gone after: $sentence", 0, keyLength())
+            val kept = if (result is CliProxyConnectResult.InvalidAddress) KEY.length else 0
+            assertEquals("only a wrong address keeps the key: $sentence", kept, keyLength())
             assertEquals("only a ban says that waiting helps",
                 result == CliProxyConnectResult.Answered(CliProxyOutcome.BANNED), shown(text(R.string.cliproxy_ban_hint)))
         }
@@ -240,6 +249,24 @@ class CliProxyScreenTest {
         compose.waitDrained { !shown(text(R.string.cliproxy_removed_accounts)) }
         assertFalse(shown(text(R.string.cliproxy_error_restore)))
         assertTrue(shown("Claude · e***@example.test"))
+    }
+
+    @Test
+    fun `a restored account that cannot come back yet is explained`() {
+        show(connected.copy(outcome = CliProxyOutcome.KEY_REJECTED, held = true))
+        service.held = true
+        compose.onNodeWithContentDescription(text(R.string.cliproxy_restore_account, "Claude · e***@example.test")).performClick()
+        await("The account comes back with the next successful sync.")
+    }
+
+    @Test
+    fun `an unreadable key is shown instead of connected and opens the fields`() {
+        show(connected)
+        assertTrue(shown(text(R.string.cliproxy_connected)))
+        compose.runOnIdle { service.state.value = connected.copy(keyUnavailable = true) }
+        await(R.string.cliproxy_error_key_unreadable)
+        await(R.string.cliproxy_change_hint)
+        assertFalse(shown(text(R.string.cliproxy_connected)))
     }
 
     @Test
@@ -345,15 +372,22 @@ class CliProxyScreenTest {
     }
 
     @Test
-    fun `the keyboard neither suggests nor learns the key`() {
+    fun `the keyboard neither suggests nor learns the key`() =
+        keyboardLearnsNothing("cliproxy-key", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+
+    @Test
+    fun `the keyboard neither suggests nor learns the address`() =
+        keyboardLearnsNothing("cliproxy-address", InputType.TYPE_TEXT_VARIATION_URI)
+
+    private fun keyboardLearnsNothing(field: String, variation: Int) {
         show()
-        compose.onNodeWithTag("cliproxy-key").performClick()
+        compose.onNodeWithTag(field).performClick()
         val view = composeView()
         val info = EditorInfo()
         compose.waitDrained { view.onCreateInputConnection(info) != null }
         assertEquals(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
         assertEquals(InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        assertEquals("the flags do not change the kind of field", InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        assertEquals("the flags do not change the kind of field", variation,
             info.inputType and InputType.TYPE_MASK_VARIATION)
     }
 

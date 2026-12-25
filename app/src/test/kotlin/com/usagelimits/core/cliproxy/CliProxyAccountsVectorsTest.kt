@@ -26,6 +26,7 @@ class CliProxyAccountsVectorsTest {
         val legacyClaudeRule: String,
         val groupRule: String,
         val reconcileRule: String,
+        val unresolvedRule: String,
         val hidingRule: String,
         val removedRule: String,
         val signInRule: String,
@@ -49,6 +50,7 @@ class CliProxyAccountsVectorsTest {
         val answer: Values?,
         val stored: Boolean?,
         val identity: Values,
+        val unresolved: Boolean = false,
     )
 
     @Serializable
@@ -87,9 +89,10 @@ class CliProxyAccountsVectorsTest {
         val workspace: String?,
         val enabled: Boolean,
         val needsSignIn: Boolean,
+        val unresolved: Boolean = false,
     ) {
         fun toAccount() = CliProxyServerAccount(
-            id, CliProxyIdentity(providerOf(provider), email, stableId, workspace), enabled, needsSignIn,
+            id, CliProxyIdentity(providerOf(provider), email, stableId, workspace), enabled, needsSignIn, unresolved,
         )
     }
 
@@ -148,6 +151,7 @@ class CliProxyAccountsVectorsTest {
         @SerialName("synced") SYNCED(CliProxyGroupResult.SYNCED),
         @SerialName("direct") DIRECT(CliProxyGroupResult.DIRECT),
         @SerialName("removed") REMOVED(CliProxyGroupResult.REMOVED),
+        @SerialName("kept") KEPT(CliProxyGroupResult.KEPT),
     }
 
     @Serializable
@@ -233,14 +237,16 @@ class CliProxyAccountsVectorsTest {
             if (answered != null) assertEquals("${case.name}: stored time", now, answered.resolvedAtMs)
             val identity = CliProxyAccounts.identityOf(listed, answered ?: remembered)
             assertEquals(case.name, case.identity, Values(identity))
+            assertEquals("${case.name}: unresolved", case.unresolved, CliProxyAccounts.isUnresolved(listed, answered ?: remembered))
         }
     }
 
     @Test
     fun `reconciling the server list, in any order`() {
         val cases = vectors.reconcile.notEmpty("reconcile")
-        // Both keys are optional, so a renamed one would go unnoticed.
+        // These keys are optional, so a renamed one would go unnoticed.
         cases.flatMap { it.groups }.mapNotNull { it.identity }.notEmpty("groups with an identity")
+        cases.flatMap { it.server }.filter { it.unresolved }.notEmpty("unresolved credentials")
         cases.mapNotNull { it.removedRecordsAfter }.notEmpty("removedRecordsAfter")
         for (case in cases) {
             val server = case.server.map { it.toAccount() }

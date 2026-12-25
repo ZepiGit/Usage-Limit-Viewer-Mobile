@@ -176,6 +176,18 @@ class DirectSignInTest {
 
         assertEquals(before, app.db.accountDao().getAll().take(2))
         assertEquals(listOf(hidden.localId), app.settings.settings.first().pinnedAccountIds)
+        // The backup knows nothing about synced accounts, so those it does not match keep their pins.
+        val visible = app.repository.accounts().first { it.isCliProxy }
+        val own = app.signIn("uuid-four", "org-four", "cleo@example.test")
+        app.settings.setPinnedAccounts(listOf(own.localId, hidden.localId, visible.localId))
+        val other = document.copy(
+            usage = document.usage.drop(1), settings = document.settings.copy(pins = listOf(usageRef(0))),
+        )
+        backup(app).applyDocument(other, emptyMap())
+        val restored = app.repository.accounts().single { it.externalAccountId == "uuid-three" }
+        assertEquals(
+            listOf(restored.localId, hidden.localId, visible.localId), app.settings.settings.first().pinnedAccountIds,
+        )
         // The new row has no sign-in, so a sync takes it over.
         val unsigned = app.repository.accounts().single { it.externalAccountId == "uuid-three" }
         app.server.add("c", account = "uuid-three", organization = "org-three")

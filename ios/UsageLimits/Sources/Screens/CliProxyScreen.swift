@@ -1,10 +1,12 @@
 import SwiftUI
+import UIKit
 import UsageLimitsKit
 
 /// Connects one CLIProxyAPI server and shows what the app reads through it.
 ///
 /// The management key exists here only as the text of the field: it is handed over once and
-/// cleared before the request starts, and again when the page goes away.
+/// cleared before the request starts, and again when the page goes away. An address that cannot be
+/// used keeps it, because nothing is sent then.
 struct CliProxyScreen: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -14,11 +16,11 @@ struct CliProxyScreen: View {
     @State private var key = ""
     @State private var isEditing = false
     @State private var isConfirmingRemove = false
-    @State private var isRemoving = false
     @State private var failure: String?
+    /// Something to know that is no failure.
+    @State private var notice: String?
 
-    /// A removal waits for pending settings writes before the store reports itself busy.
-    private var isWorking: Bool { store.isCliProxyBusy || isRemoving }
+    private var isWorking: Bool { store.isCliProxyBusy }
 
     var body: some View {
         Form {
@@ -46,7 +48,11 @@ struct CliProxyScreen: View {
         .navigationTitle("CLIProxyAPI")
         .navigationBarTitleDisplayMode(.inline)
         .marketingDemoLabel()
-        .task { await store.reloadCliProxy() }
+        .task {
+            await store.reloadCliProxy()
+            offerFieldsIfKeyIsLost()
+        }
+        .onChange(of: store.cliProxyState?.keyUnavailable) { _ in offerFieldsIfKeyIsLost() }
         .onDisappear { key = "" }
         .confirmationDialog(
             "Remove this server?", isPresented: $isConfirmingRemove, titleVisibility: .visible
@@ -109,9 +115,10 @@ struct CliProxyScreen: View {
                 Text(verbatim: current)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("cliproxy-server")
-                Text(verbatim: outcomeText(state.outcome))
+                Text(verbatim: state.keyUnavailable ? lostKeyText : outcomeText(state.outcome))
                     .usageFont(.small)
-                    .foregroundStyle(state.outcome?.message == nil ? colors.muted : colors.negativeText)
+                    .foregroundStyle(
+                        state.keyUnavailable || state.outcome?.message != nil ? colors.negativeText : colors.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("cliproxy-outcome")
                 if state.held, state.outcome == .keyRejected {
@@ -133,7 +140,7 @@ struct CliProxyScreen: View {
                 .accessibilityIdentifier("cliproxy-test")
             Button(isEditing ? String(localized: "Keep the current server") : String(localized: "Change address or key")) {
                 key = ""
-                failure = nil
+                clearResult()
                 address = current
                 isEditing.toggle()
             }
@@ -168,7 +175,7 @@ struct CliProxyScreen: View {
                 ForEach(removed) { entry in
                     VStack(alignment: .leading, spacing: 4) {
                         accountText(entry).accessibilityElement(children: .combine)
-                        Button("Restore") { restore(entry.id) }
+                        Button("Restore") { restore(entry) }
                             .buttonStyle(TextActionStyle())
                             .disabled(isWorking)
                             .accessibilityLabel("Restore \(name(entry))")
@@ -198,7 +205,7 @@ struct CliProxyScreen: View {
                 Text("Working…").foregroundStyle(colors.muted)
             }
             // Stopping a removal halfway would leave accounts without their server.
-            if !isRemoving {
+            if !store.isCliProxyRemoving {
                 Button("Cancel") { store.cancelCliProxyAction() }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("cliproxy-cancel")
@@ -206,6 +213,9 @@ struct CliProxyScreen: View {
         } else if let failure {
             NoticeLine(message: failure, dot: colors.negative)
                 .accessibilityIdentifier("cliproxy-failure")
+        } else if let notice {
+            NoticeLine(message: notice)
+                .accessibilityIdentifier("cliproxy-notice")
         }
     }
 
@@ -235,6 +245,8 @@ struct CliProxyScreen: View {
         }
     }
 
+    private var lostKeyText: String { String(localized: "The stored key could not be read. Enter it again.") }
+
     private func outcomeText(_ outcome: CliProxyOutcome?) -> String {
         guard let outcome else { return String(localized: "Not checked yet") }
         guard let message = outcome.message else { return String(localized: "Connected") }
@@ -258,72 +270,115 @@ struct CliProxyScreen: View {
 
     // MARK: - Actions
 
+    private func clearResult() {
+        failure = nil
+        notice = nil
+    }
+
+    /// Shows a failure and speaks it, because VoiceOver stays on the button.
+    private func report(_ text: String) {
+        failure = text
+        announce(text)
+    }
+
+    private func announce(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
+
+    private func offerFieldsIfKeyIsLost() {
+        guard let state = store.cliProxyState, state.keyUnavailable, let current = state.address, !isEditing else { return }
+        address = current
+        isEditing = true
+    }
+
     private func connect() {
+        clearResult()
+        // Checked here first, so that a mistyped address does not cost the user the key.
+        if case .failure(let error) = CliProxyAddress.parse(address) {
+            report(addressText(error))
+            return
+        }
         let entered = key
         key = ""
-        failure = nil
         Task {
             do {
                 switch try await store.connectCliProxy(address: address, key: entered) {
                 case .invalidAddress(let error):
-                    failure = addressText(error)
+                    report(addressText(error))
                 case .keyMissing:
-                    failure = String(localized: "Enter the management key.")
+                    report(String(localized: "Enter the management key."))
+                case .keyInvalid:
+                    report(String(localized: "The key contains characters that are not allowed. Copy it again."))
                 case .storageFailed:
-                    failure = String(localized: "The server accepted the key, but this device could not save it. Nothing was changed.")
-                case .answered(.complete), .answered(.incomplete):
+                    report(String(localized: "The server accepted the key, but this device could not save it. Nothing was changed."))
+                case .answered(let outcome) where outcome == .complete || outcome == .incomplete:
                     isEditing = false
+                    announce(outcomeText(outcome))
                 case .answered(let outcome):
-                    failure = outcomeText(outcome)
+                    report(outcomeText(outcome))
                 }
             } catch is CancellationError {
                 // The user stopped it; the page shows what is stored.
             } catch {
-                failure = String(localized: "The check could not be finished. Try again.")
+                report(String(localized: "The check could not be finished. Try again."))
             }
         }
     }
 
     private func test() {
-        failure = nil
+        clearResult()
         Task {
             do {
                 guard let outcome = try await store.testCliProxy() else {
-                    failure = String(localized: "The stored key could not be read. Enter it again.")
+                    // The section already says so where the key is lost for good.
+                    if store.cliProxyState?.keyUnavailable == true { announce(lostKeyText) } else { report(lostKeyText) }
                     return
                 }
                 // The section shows the stored outcome. A rejected key or a ban stays stored when
                 // a later test ends differently, so that answer is shown beside it.
-                if outcome != store.cliProxyState?.outcome { failure = outcomeText(outcome) }
+                if outcome == store.cliProxyState?.outcome {
+                    announce(outcomeText(outcome))
+                } else {
+                    report(outcomeText(outcome))
+                }
             } catch is CancellationError {
             } catch {
-                failure = String(localized: "The check could not be finished. Try again.")
+                report(String(localized: "The check could not be finished. Try again."))
             }
         }
     }
 
-    private func restore(_ id: String) {
-        failure = nil
+    private func restore(_ entry: CliProxyAccountEntry) {
+        clearResult()
+        let before = store.cliProxyState
         Task {
-            do { try await store.restoreCliProxyAccount(id: id) }
-            catch is CancellationError {}
-            catch { failure = String(localized: "The account could not be restored. Try again.") }
+            do {
+                try await store.restoreCliProxyAccount(id: entry.id)
+            } catch is CancellationError {
+                // The record can be gone already, so the check below still applies.
+            } catch {
+                report(String(localized: "The account could not be restored. Try again."))
+                return
+            }
+            if let before, let after = store.cliProxyState, after.awaitsReturn(of: entry, since: before) {
+                let text = String(localized: "The account comes back with the next successful sync.")
+                notice = text
+                announce(text)
+            }
         }
     }
 
     private func remove() {
         key = ""
-        failure = nil
+        clearResult()
         isEditing = false
-        isRemoving = true
         Task {
-            defer { isRemoving = false }
             do {
                 try await store.removeCliProxyServer()
                 address = ""
             } catch is CancellationError {
             } catch {
-                failure = String(localized: "The server could not be removed completely. Try again.")
+                report(String(localized: "The server could not be removed completely. Try again."))
             }
         }
     }

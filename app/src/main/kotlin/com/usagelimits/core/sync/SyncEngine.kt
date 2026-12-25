@@ -6,6 +6,7 @@ import com.usagelimits.core.cliproxy.CliProxyHaltException
 import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.UsageRepository
+import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.notifications.NotificationEvaluator
 import com.usagelimits.core.model.SnapshotStatus
@@ -118,7 +119,7 @@ class SyncEngine(
             if (CliProxyMessage.entries.none { it.sentence == result.errorMessage }) return@attempt result
             // A view the server could not deliver says nothing about the sign-in.
             val known = repository.snapshot(account.localId)?.connectionStatus
-            result.copy(connectionStatus = known ?: result.connectionStatus)
+            result.copy(connectionStatus = known ?: ConnectionStatus.UNKNOWN)
         }
     }
 

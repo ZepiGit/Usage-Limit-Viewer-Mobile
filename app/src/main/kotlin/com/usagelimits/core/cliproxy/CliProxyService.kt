@@ -16,6 +16,8 @@ internal data class CliProxyState(
     val checkedAt: Long? = null,
     /** Whether requests are held back after a rejected key or during a ban. */
     val held: Boolean = false,
+    /** Whether the stored key is gone or cannot be decrypted, so that nothing can be sent. */
+    val keyUnavailable: Boolean = false,
     val accounts: List<CliProxyAccountEntry> = emptyList(),
     val unsupported: List<CliProxyUnsupportedType> = emptyList(),
 )
@@ -52,6 +54,9 @@ internal sealed interface CliProxyConnectResult {
 
     /** No usable key was entered, or the address changed without a new key; nothing was sent. */
     data object KeyMissing : CliProxyConnectResult
+
+    /** The key holds a character no request can carry; nothing was sent. */
+    data object KeyInvalid : CliProxyConnectResult
 
     /** What the server answered. Address and key are stored only for COMPLETE and INCOMPLETE. */
     data class Answered(val outcome: CliProxyOutcome) : CliProxyConnectResult

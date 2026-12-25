@@ -4,9 +4,12 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import com.usagelimits.core.cliproxy.CliProxyAccountEntry.Status
+import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.model.ConnectionStatus
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.WidgetScope
 import com.usagelimits.core.network.ProviderEndpoints
 import com.usagelimits.core.network.ProviderException
@@ -14,6 +17,7 @@ import com.usagelimits.core.sync.CreditSyncEngine
 import com.usagelimits.core.sync.FullSync
 import com.usagelimits.core.sync.NotificationPublisher
 import com.usagelimits.providers.ProviderProfile
+import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.credits.CreditRegistry
 import com.usagelimits.providers.scriptedHttp
 import com.usagelimits.statusicon.StatusIconPublisher
@@ -23,10 +27,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.mockwebserver.MockResponse
@@ -43,6 +48,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [36])
@@ -115,25 +122,225 @@ class CliProxySyncTest {
     }
 
     @Test fun `a rejected key is sent once over parallel and later passes and after a restart`() = run { app ->
+        // In memory, so that a started pass runs without a pause up to the lock or to its client.
+        val store = CliProxyStore(MemoryPreferences())
+        val clients = AtomicInteger()
+        val sync = app.newSync(store) { clients.incrementAndGet() }
         app.server.add()
-        app.connect()
+        sync.connect(CliProxyTestApp.ADDRESS, CliProxyTestServer.KEY)
         val before = app.server.lists.get()
         app.server.listAnswer = MockResponse().setResponseCode(401)
         app.server.held = ScriptedServer.LIST
-        val passes = List(4) { async(start = CoroutineStart.UNDISPATCHED) { app.sync.sync(automatic = false) } }
+        clients.set(0)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { sync.sync(automatic = false) }
         app.server.arrived.receive()
-        // Enough steps for the other passes to send too, if nothing held them back.
-        repeat(50) { app.store.read(); yield() }
+        val others = List(3) { async(start = CoroutineStart.UNDISPATCHED) { sync.sync(automatic = false) } }
+        assertEquals("the other passes wait for the first", 1, clients.get())
         app.server.releaseAll()
-        passes.awaitAll()
+        first.await()
+        others.awaitAll()
         app.server.held = null
 
+        sync.sync(automatic = false)
+        app.newSync(store).sync(automatic = false)
+        app.newSync(store).sync(automatic = true)
+        assertEquals("list requests", before + 1, app.server.lists.get())
+        val state = sync.state.first()
+        assertTrue(state.held)
+        assertEquals(CliProxyOutcome.KEY_REJECTED, state.outcome)
+    }
+
+    @Test fun `a rejected key that cannot be stored still holds`() = run { app ->
+        app.connect()
+        val before = app.server.lists.get()
+        app.server.listAnswer = MockResponse().setResponseCode(401)
+        app.storage.writeFailure = IOException("no storage")
         app.pass()
-        app.newSync().sync(automatic = false)
-        app.newSync().sync(automatic = true)
+        app.pass()
         assertEquals("list requests", before + 1, app.server.lists.get())
         assertTrue(app.state().held)
         assertEquals(CliProxyOutcome.KEY_REJECTED, app.state().outcome)
+    }
+
+    @Test fun `a ban that cannot be stored ends after 30 minutes`() = run { app ->
+        app.connect()
+        val before = app.server.lists.get()
+        app.server.listAnswer = MockResponse().setResponseCode(403).setBody("""{"error":"IP banned"}""")
+        app.storage.writeFailure = IOException("no storage")
+        app.pass()
+        app.now += 29 * 60_000L
+        val held = app.sync.sync(automatic = false).single()
+        assertEquals("held", before + 1, app.server.lists.get())
+        assertEquals("the reason is told", CliProxyMessage.BANNED.sentence, held.message)
+        assertEquals(CliProxyOutcome.BANNED, app.state().outcome)
+
+        app.now += 60_000L
+        app.server.listAnswer = null
+        app.storage.writeFailure = null
+        app.sync.sync(automatic = true)
+        assertEquals("over", before + 2, app.server.lists.get())
+        assertEquals(CliProxyOutcome.COMPLETE, app.state().outcome)
+        assertFalse(app.state().held)
+    }
+
+    @Test fun `a key that is lost or unreadable is told until it can be read again`() = run { app ->
+        app.connect()
+        assertFalse(app.state().keyUnavailable)
+        app.credentials.unreadable = true
+        assertEquals("The stored key could not be read. Enter it again.", app.sync.sync(automatic = false).single().message)
+        assertTrue("unreadable", app.state().keyUnavailable)
+        app.credentials.unreadable = false
+        app.pass()
+        assertFalse("readable again", app.state().keyUnavailable)
+
+        app.credentials.items.remove(CliProxySync.KEY_REFERENCE)
+        assertTrue("absent, before any attempt", app.state().keyUnavailable)
+        app.connect()
+        assertFalse("a new key", app.state().keyUnavailable)
+    }
+
+    @Test fun `a key without a server is deleted once and only when the state can be read`() = run { app ->
+        suspend fun storeKey() =
+            app.credentials.save(CliProxySync.KEY_REFERENCE, OAuthCredentials("synthetic", null, null, null))
+        storeKey()
+        app.storage.readFailure = IOException("no storage")
+        app.pass()
+        assertEquals("the state is unknown", 1, app.credentials.items.size)
+        app.storage.readFailure = null
+        app.pass()
+        assertEquals("no server", 0, app.credentials.items.size)
+        storeKey()
+        app.pass()
+        assertEquals("once per process", 1, app.credentials.items.size)
+    }
+
+    @Test fun `a cancelled pass is no attempt`() = run { app ->
+        app.connect()
+        app.now += 30 * 60_000L
+        app.server.held = ScriptedServer.LIST
+        val pass = launch(start = CoroutineStart.UNDISPATCHED) { app.sync.sync(automatic = true) }
+        app.server.arrived.receive()
+        pass.cancelAndJoin()
+        assertTrue(app.sync.isDue(emptyList(), 30, app.now))
+    }
+
+    @Test fun `a key no header can carry is refused before anything is sent`() = run { app ->
+        val lists = app.server.lists.get()
+        for (key in listOf("synthetic\u00a0key", "synthetic\u200bkey")) {
+            assertEquals(CliProxyConnectResult.KeyInvalid, app.connect(key))
+        }
+        assertEquals(CliProxyConnectResult.KeyMissing, app.connect(" "))
+        assertEquals(lists, app.server.lists.get())
+    }
+
+    @Test fun `a replaced file that cannot be identified hides nothing and is found later`() = run { app ->
+        app.server.add("a", organization = "org-one")
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        val before = app.repository.accounts().associate { it.attributes["workspace"] to it.localId }
+        assertEquals(setOf("org-one", "org-two"), before.keys)
+
+        app.server.files = listOf(app.server.entry("b"), app.server.entry("c"))
+        app.pass()
+        assertEquals(before, app.repository.accounts().associate { it.attributes["workspace"] to it.localId })
+
+        app.server.identities["index-c"] = "uuid-one" to "org-one"
+        app.pass()
+        assertEquals(before, app.repository.accounts().associate { it.attributes["workspace"] to it.localId })
+        val found = app.repository.account(before.getValue("org-one"))!!
+        assertEquals("""["c"]""", found.attributes["cliproxyCredentials"])
+    }
+
+    @Test fun `file names of another server say nothing`() = run { app ->
+        app.server.add("a", account = "uuid-one")
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.connect()
+        val (ada, bob) = app.repository.accounts().sortedBy { it.email }
+        app.sync.removeAccount(bob.localId)
+        val rows = app.db.accountDao().getAll()
+        val document = app.store.read()
+        val other = "${CliProxyTestApp.ADDRESS}/other"
+        app.server.identities.clear()
+        app.server.files = listOf(app.server.entry("a", email = null), app.server.entry("b", email = null))
+
+        app.storage.writeFailure = IOException("no storage")
+        assertEquals(CliProxyConnectResult.StorageFailed, app.connect(address = other))
+        assertEquals("nothing changed", rows, app.db.accountDao().getAll())
+        assertEquals(document, app.store.read())
+        app.storage.writeFailure = null
+
+        var atWrite: List<String?>? = null
+        app.storage.beforeWrite = {
+            atWrite = app.repository.allAccounts().map { it.attributes["cliproxyCredentials"] }
+        }
+        app.connect(address = other)
+        assertEquals("the ids go before the address is stored", listOf(null), atWrite)
+        assertEquals("both files are new accounts", 2, app.repository.accounts().size)
+        assertTrue(app.repository.accounts().none { it.localId == ada.localId })
+        val record = app.store.read().removals.single()
+        assertEquals(emptyList<String>(), record.credentialIds)
+        assertEquals("uuid-two", record.identity.stableId)
+    }
+
+    @Test fun `leaving after another address was saved still replaces the accounts`() = run { app ->
+        app.server.add("a")
+        app.connect()
+        app.server.files = emptyList()
+        app.server.add("z", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.server.held = ProviderEndpoints.Claude.PROFILE_URL
+        val calls = app.server.calls.size
+        val connecting = launch(start = CoroutineStart.UNDISPATCHED) {
+            app.connect(address = "${CliProxyTestApp.ADDRESS}/other")
+        }
+        app.server.arrived.receive()
+        connecting.cancelAndJoin()
+        assertEquals(listOf("bob@example.test"), app.repository.accounts().map { it.email })
+        assertEquals("no usage is read", calls + 1, app.server.calls.size)
+    }
+
+    @Test fun `an undecided direct account is one entry and stays on an incomplete list`() = run { app ->
+        app.signIn(organization = null)
+        app.server.add("a", organization = "org-one")
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        assertEquals("one entry for two organizations", listOf(Status.DIRECT), app.statuses())
+        app.server.listAnswer = MockResponse().setBody("""{"files":[],"has_more":true}""")
+        app.pass()
+        assertEquals("incomplete list", listOf(Status.DIRECT), app.statuses())
+    }
+
+    @Test fun `a first partial reading beside a failed relay leaves the connection unknown`() = run { app ->
+        val row = app.repository.upsertFromLogin(ProviderId.CODEX, "cliproxy:one", null, null, null, emptyMap())
+            .copy(credentialReference = "cliproxy:none", attributes = mapOf("source" to "cliproxy"))
+        app.repository.saveAccount(row)
+        app.engine.syncRelayed(row, automatic = false, store = { it() }) {
+            UsageResult(emptyList(), status = SnapshotStatus.PARTIAL, errorMessage = CliProxyMessage.RELAY_FAILED.sentence)
+        }
+        assertEquals(ConnectionStatus.UNKNOWN, app.repository.snapshot(row.localId)!!.connectionStatus)
+    }
+
+    @Test fun `a dismissed standing notification does not return with its account`() = run { app ->
+        shadowOf(app.context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.context.getSystemService(NotificationManager::class.java)
+        val alerts = NotificationPublisher(
+            app.context, app.settings, app.db.notificationDao(), now = { app.now }, transactions = app.transactions,
+        )
+        /** Dismisses what is there and says whether something new is posted. */
+        suspend fun posts(): Boolean {
+            manager.cancelAll()
+            alerts.publishFor(app.repository::accountUsageOnce)
+            return manager.activeNotifications.isNotEmpty()
+        }
+        app.server.add(needsSignIn = true)
+        app.connect()
+        assertTrue("the sign-in is needed", posts())
+        val files = app.server.files
+        app.server.files = emptyList()
+        app.pass()
+        assertFalse("hidden", posts())
+        app.server.files = files
+        app.pass()
+        assertFalse("the same finding again", posts())
     }
 
     @Test fun `a pass of an older server or key writes nothing`() = run { app ->

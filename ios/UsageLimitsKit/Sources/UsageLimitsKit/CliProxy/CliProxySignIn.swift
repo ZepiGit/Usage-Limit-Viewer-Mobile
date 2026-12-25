@@ -22,8 +22,7 @@ enum CliProxySignIn {
         let subject = CliProxySubject(id: externalID, identity: signIn, credentialIDs: [])
         let rows = rows.filter { $0.identity.provider == signIn.provider }
         let found = find(subject, externalID: externalID, rows: rows)
-        let identity = found.map { signIn.filled(from: CliProxySubject(row: $0).identity) }
-            ?? signIn.filled(from: signIn)
+        let identity = signIn.filled(from: found.map(inheritance) ?? signIn)
 
         if let found, found.kind != .synced {
             return CliProxySignInPlacement(
@@ -45,6 +44,15 @@ enum CliProxySignIn {
         // A found row is synced here, and its `cliproxy:` id never equals either of the two.
         guard let free = [externalID, otherID].compactMap({ $0 }).first(where: { holders($0).isEmpty }) else { return nil }
         return CliProxySignInPlacement(rowID: found?.id, externalID: free, identity: identity, deletedRowIDs: [])
+    }
+
+    /// What a sign-in takes over from the row it is stored in. A synced Claude row can be another
+    /// organization of the same address, and the direct sign-in decides from then on, so its
+    /// organization stays unknown until the app has read it.
+    private static func inheritance(_ row: CliProxyRow) -> CliProxyIdentity {
+        let known = CliProxySubject(row: row).identity
+        guard row.kind == .synced, known.provider == .claude else { return known }
+        return CliProxyIdentity(provider: .claude, email: known.email, stableID: known.stableID, workspace: nil)
     }
 
     /// The row a usage account of a backup belongs to, or nil for a new unsigned row.

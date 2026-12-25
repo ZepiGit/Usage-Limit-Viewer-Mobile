@@ -117,6 +117,8 @@ class CliProxyTriggersTest {
         }.single().account
         assertTrue(added.isCliProxy)
 
+        // A pass has hidden the account between the tap and the removal.
+        container.repository.saveAccount(added.copy(attributes = added.attributes + ("cliproxyHidden" to "true")))
         vm.removeAccount(added.localId)
         // The record is stored before the row's deletion commits; only then is it the one entry.
         withTimeout(10_000) {

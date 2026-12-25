@@ -340,7 +340,9 @@ class UsageViewModel internal constructor(
             // was just removed — widgets do not observe the database, they are told.
             withContext(NonCancellable) {
                 try {
-                    val account = container.repository.account(accountId) ?: return@withContext
+                    // Hidden ones too: a pass can hide the account between the tap and this read.
+                    val account = container.repository.allAccounts().firstOrNull { it.localId == accountId }
+                        ?: return@withContext
                     if (account.isCliProxy) {
                         // Without a credential there is nothing else to delete. False means that it
                         // was signed in directly meanwhile, so it stays.

@@ -36,8 +36,10 @@
     <string name="cliproxy_error_address_insecure">The address must use https. The app does not send the key over http.</string>
     <string name="cliproxy_error_address_credentials">Remove the user name and password from the address.</string>
     <string name="cliproxy_error_key_missing">Enter the management key.</string>
+    <string name="cliproxy_error_key_invalid">The key contains characters that are not allowed. Copy it again.</string>
     <string name="cliproxy_error_key_unreadable">The stored key could not be read. Enter it again.</string>
     <string name="cliproxy_error_storage">The server accepted the key, but this device could not save it. Nothing was changed.</string>
+    <string name="cliproxy_restore_later">The account comes back with the next successful sync.</string>
     <string name="cliproxy_error_restore">The account could not be restored. Try again.</string>
     <string name="cliproxy_error_remove">The server could not be removed completely. Try again.</string>
 

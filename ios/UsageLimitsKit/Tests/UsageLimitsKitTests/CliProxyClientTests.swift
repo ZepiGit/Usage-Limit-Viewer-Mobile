@@ -633,19 +633,25 @@ final class CliProxyClientTests: XCTestCase {
         XCTAssertNil(answer.request)
     }
 
-    /// Sends two chunks of eight bytes, then ends, fails or stays open, as the path says.
+    /// Sends two chunks, then ends, fails or stays open, as the path says.
+    ///
+    /// Large and with a content type: a session may hold back a short body without one to find out
+    /// its type, and an answer that never ends would then never reach the delegate.
     private final class ChunkProtocol: URLProtocol {
+        static let chunk = Data(String(repeating: "12345678", count: 512).utf8)
+
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
 
         override func startLoading() {
             guard let url = request.url, let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"])
             else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data("12345678".utf8))
-            client?.urlProtocol(self, didLoad: Data("12345678".utf8))
+            client?.urlProtocol(self, didLoad: Self.chunk)
+            client?.urlProtocol(self, didLoad: Self.chunk)
             switch url.path {
             case "/whole": client?.urlProtocolDidFinishLoading(self)
             case "/lost": client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
@@ -729,9 +735,10 @@ final class CliProxyClientTests: XCTestCase {
         let lost = try XCTUnwrap(URL(string: "https://proxy.example.test/lost"))
         let endless = try XCTUnwrap(URL(string: "https://proxy.example.test/endless"))
 
-        let roomy = CliProxyTransport(configuration: configuration, bodyLimit: 16)
+        let size = ChunkProtocol.chunk.count
+        let roomy = CliProxyTransport(configuration: configuration, bodyLimit: 2 * size)
         let (data, response) = try await roomy.send(URLRequest(url: whole))
-        XCTAssertEqual(String(decoding: data, as: UTF8.self), "1234567812345678")
+        XCTAssertEqual(data, ChunkProtocol.chunk + ChunkProtocol.chunk)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         do {
             _ = try await roomy.send(URLRequest(url: lost))
@@ -741,9 +748,9 @@ final class CliProxyClientTests: XCTestCase {
         }
 
         // This answer never ends, so only the limit can settle it.
-        let small = CliProxyTransport(configuration: configuration, bodyLimit: 10)
+        let small = CliProxyTransport(configuration: configuration, bodyLimit: size + 1)
         let cut = try await withDeadline { try await small.send(URLRequest(url: endless)).0 }
-        XCTAssertGreaterThan(cut.count, 10)
+        XCTAssertGreaterThan(cut.count, size + 1)
     }
 
     // MARK: - Bridge

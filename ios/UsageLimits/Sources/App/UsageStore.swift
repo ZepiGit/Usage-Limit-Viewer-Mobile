@@ -352,6 +352,11 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    /// The ids of all stored accounts, those a CLIProxyAPI server hides too; nil when unknown.
+    func storedAccountIDs() async -> Set<String>? {
+        try? await container?.storedAccountIDs()
+    }
+
     /// Every window whose reset is still ahead at `now`, soonest first — the Resets screen.
     /// `now` moves at each reset time, so a reset that passes leaves the list without a sync.
     var upcomingResets: [(account: ProviderAccount, window: UsageWindow)] {
@@ -687,6 +692,8 @@ final class UsageStore: ObservableObject {
     /// Nil until it has been read once.
     @Published private(set) var cliProxyState: CliProxyState?
     @Published private(set) var isCliProxyBusy = false
+    /// Every page has to know: stopping a removal halfway would leave accounts without their server.
+    @Published private(set) var isCliProxyRemoving = false
     private var cliProxyAction: Task<Void, Never>?
     private let cliProxy: (any CliProxyService)?
 
@@ -711,13 +718,20 @@ final class UsageStore: ObservableObject {
     /// Queued with the settings writes like every removal, because it releases pins, mutes and
     /// alert rules that a later save of the copy held here would bring back.
     func removeCliProxyServer() async throws {
+        // Before the wait for the settings writes, so that another page shows it as busy too.
+        try claimCliProxy()
+        isCliProxyRemoving = true
+        defer {
+            isCliProxyRemoving = false
+            isCliProxyBusy = false
+        }
         let previous = settingsWrite
         let removal = Task { @MainActor in
             await previous?.value
             let before = await self.container?.settings()
             let result: Result<Void, any Error>
             do {
-                try await self.runCliProxy { try await $0.removeServer() }
+                try await self.performCliProxy { try await $0.removeServer() }
                 result = .success(())
             } catch {
                 result = .failure(error)
@@ -735,13 +749,27 @@ final class UsageStore: ObservableObject {
     private func runCliProxy<Value: Sendable>(
         _ operation: @escaping @Sendable (any CliProxyService) async throws -> Value
     ) async throws -> Value {
-        guard let cliProxy else {
+        try claimCliProxy()
+        defer { isCliProxyBusy = false }
+        return try await performCliProxy(operation)
+    }
+
+    /// The pages disable their buttons while busy, so a refusal here only stops a second tap that
+    /// was already on its way.
+    private func claimCliProxy() throws {
+        guard cliProxy != nil else {
             lastError = String(localized: "This build cannot reach its shared storage.")
             throw CancellationError()
         }
         guard !isCliProxyBusy else { throw CancellationError() }
         isCliProxyBusy = true
-        defer { isCliProxyBusy = false }
+    }
+
+    /// The caller has claimed the service. Returns once it has answered and the accounts are read.
+    private func performCliProxy<Value: Sendable>(
+        _ operation: @escaping @Sendable (any CliProxyService) async throws -> Value
+    ) async throws -> Value {
+        guard let cliProxy else { throw CancellationError() }
         let action = Task { try await operation(cliProxy) }
         cliProxyAction = Task {
             await withTaskCancellationHandler { _ = await action.result } onCancel: { action.cancel() }
@@ -751,7 +779,10 @@ final class UsageStore: ObservableObject {
         // Also after a failure or a cancellation: accounts may have been read before it.
         await load()
         await reloadCliProxy()
-        try? await container?.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        // Not awaited: the action is over, and the page must not wait for a post.
+        Task { [container] in
+            try? await container?.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        }
         return try result.get()
     }
 

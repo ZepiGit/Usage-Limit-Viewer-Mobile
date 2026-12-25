@@ -27,12 +27,16 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
             if let renewed { XCTAssertEqual(renewed.resolvedAt, Self.now, "time: \(vector.name)") }
             let identity = CliProxyAccounts.identity(of: vector.credential, remembered: renewed ?? vector.remembered)
             XCTAssertEqual(Values(identity), vector.identity, "identity: \(vector.name)")
+            XCTAssertEqual(
+                CliProxyAccounts.isUnresolved(vector.credential, remembered: renewed ?? vector.remembered),
+                vector.unresolved, "unresolved: \(vector.name)")
         }
     }
 
     func testEveryReconcileCaseInAnyOrder() throws {
         let vectors = try Self.load().reconcile
-        // Both keys are optional, so losing them all would otherwise go unnoticed.
+        // These keys are optional, so losing them all would otherwise go unnoticed.
+        XCTAssertTrue(vectors.contains { $0.server.contains(where: \.unresolved) })
         XCTAssertTrue(vectors.contains { $0.groups.contains { $0.identity != nil } })
         XCTAssertTrue(vectors.contains { $0.removedRecordsAfter != nil })
         for vector in vectors {
@@ -211,7 +215,7 @@ private struct VectorFile: Decodable {
     static let sections = ["identities", "reconcile", "signIn", "restore", "pins"]
     private static let texts = [
         "description", "identityRule", "keyRule", "conflictRule", "matchRule", "rowRule", "unsignedRule",
-        "identitiesRule", "legacyClaudeRule", "groupRule", "reconcileRule", "hidingRule", "removedRule",
+        "identitiesRule", "legacyClaudeRule", "groupRule", "reconcileRule", "unresolvedRule", "hidingRule", "removedRule",
         "signInRule", "externalIdRule", "restoreRule", "pinsRule", "schema",
     ]
 
@@ -282,9 +286,11 @@ private struct IdentityVector: Decodable {
     /// Whether the answer is remembered; nil when no request was needed.
     let stored: Bool?
     let identity: Values
+    let unresolved: Bool
 
     init(from decoder: Decoder) throws {
-        try requireExactKeys(decoder, ["name", "credential", "remembered", "ask", "answer", "stored", "identity"])
+        try requireExactKeys(decoder, ["name", "credential", "remembered", "ask", "answer", "stored", "identity"],
+                             optional: ["unresolved"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         let credential = try c.decode(Credential.self, forKey: Keys("credential")).account
@@ -297,6 +303,7 @@ private struct IdentityVector: Decodable {
         }
         stored = try c.decodeIfPresent(Bool.self, forKey: Keys("stored"))
         identity = try c.decode(Values.self, forKey: Keys("identity"))
+        unresolved = try c.decodeIfPresent(Bool.self, forKey: Keys("unresolved")) ?? false
     }
 
     private struct Credential: Decodable {
@@ -446,13 +453,14 @@ private struct ReconcileVector: Decodable {
         init(from decoder: Decoder) throws {
             try requireExactKeys(decoder, [
                 "id", "provider", "email", "stableId", "workspace", "enabled", "needsSignIn",
-            ])
+            ], optional: ["unresolved"])
             let c = try decoder.container(keyedBy: Keys.self)
             account = CliProxyServerAccount(
                 id: try c.decode(String.self, forKey: Keys("id")),
                 identity: try decodeIdentity(c),
                 enabled: try c.decode(Bool.self, forKey: Keys("enabled")),
-                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")))
+                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")),
+                unresolved: try c.decodeIfPresent(Bool.self, forKey: Keys("unresolved")) ?? false)
         }
     }
 

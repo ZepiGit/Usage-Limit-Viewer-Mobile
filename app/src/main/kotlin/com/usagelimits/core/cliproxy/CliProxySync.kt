@@ -17,23 +17,30 @@ import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.providers.antigravity.AntigravityProvider
 import com.usagelimits.providers.claude.ClaudeUsageParser
 import com.usagelimits.providers.codex.CodexProvider
-import com.usagelimits.providers.shortDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Address, key, gate and report, as [CliProxyClient] takes them. */
 internal typealias CliProxyClientFactory = (
@@ -66,11 +73,21 @@ internal class CliProxySync(
 
     private val passes = Mutex()
 
-    /** The generation whose rejected key or ban could not be stored, so that it still holds. */
-    @Volatile
-    private var unstoredHold: String? = null
+    /** Held while an outcome is compared with the last one and kept. */
+    private val records = Mutex()
 
-    /** Also set by a pass that sent nothing, which leaves no outcome. */
+    private class UnstoredOutcome(val generation: String, val outcome: CliProxyOutcome, val at: Long)
+
+    /** The last outcome when the device could not store it. It counts like a stored one. */
+    private val unstored = MutableStateFlow<UnstoredOutcome?>(null)
+
+    /** The generation whose key was missing or could not be decrypted when it was last needed. */
+    private val withoutKey = MutableStateFlow<String?>(null)
+
+    @Volatile
+    private var orphanedKeyChecked = false
+
+    /** Also set by a pass that sent nothing, which leaves no outcome, but not by a cancelled one. */
     @Volatile
     private var attemptedAt: Long? = null
 
@@ -79,18 +96,26 @@ internal class CliProxySync(
     override val state: Flow<CliProxyState> = combine(
         store.documents.catch { emit(CliProxyDocument()) },
         repository.observeAllAccounts().catch { emit(emptyList()) },
-    ) { document, accounts -> document to accounts }
+        unstored,
+        withoutKey,
+    ) { document, accounts, _, _ -> document.withUnstored() to accounts }
         .transformLatest<_, CliProxyState> { (document, accounts) ->
-            emit(stateOf(document, accounts))
+            val keyUnavailable = document.generation != null && document.generation == withoutKey.value ||
+                rows.references()?.contains(KEY_REFERENCE) == false
+            emit(stateOf(document, accounts, keyUnavailable))
             // The end of a ban changes the state without any write.
             while (document.outcome == CliProxyOutcome.BANNED && !allows(document, CliProxyTrigger.AUTOMATIC)) {
                 delay(MINUTE_MS - Math.floorMod(nowMs() - (document.checkedAt ?: 0L), MINUTE_MS))
-                emit(stateOf(document, accounts))
+                emit(stateOf(document, accounts, keyUnavailable))
             }
         }
         .distinctUntilChanged()
 
-    private fun stateOf(document: CliProxyDocument, accounts: List<ProviderAccount>): CliProxyState {
+    private fun stateOf(
+        document: CliProxyDocument,
+        accounts: List<ProviderAccount>,
+        keyUnavailable: Boolean,
+    ): CliProxyState {
         if (document.address == null) return CliProxyState()
         val (synced, others) = accounts.partition { it.isCliProxy }
         val directIds = others.mapTo(HashSet()) { it.localId }
@@ -99,6 +124,7 @@ internal class CliProxySync(
             outcome = document.outcome,
             checkedAt = document.checkedAt,
             held = !allows(document, CliProxyTrigger.AUTOMATIC),
+            keyUnavailable = keyUnavailable,
             accounts = buildList {
                 for (account in synced) {
                     val status = when {
@@ -138,7 +164,7 @@ internal class CliProxySync(
         }
         val entered = key.trimmed()
         // No header can carry anything else.
-        if (entered.any { it !in ' '..'~' }) return CliProxyConnectResult.KeyMissing
+        if (entered.any { it !in ' '..'~' }) return CliProxyConnectResult.KeyInvalid
         val unchanged = configured()?.address == target.base
         if (entered.isEmpty() && !unchanged) return CliProxyConnectResult.KeyMissing
         // The stored key typed again is a test of it, so that a rejection is stored and holds.
@@ -150,9 +176,14 @@ internal class CliProxySync(
             // Nothing is reported: until it is saved, this is not the server the stored outcome is about.
             val list = newClient(target, { entered }, { true }, { }).listAccounts()
             if (list.entries == null) return@withLock CliProxyConnectResult.Answered(list.outcome)
-            if (!save(target, entered, list.outcome)) return@withLock CliProxyConnectResult.StorageFailed
-            passAndPublish(CliProxyTrigger.MANUAL, list)
-            CliProxyConnectResult.Answered(list.outcome)
+            val caller = currentCoroutineContext().job
+            // From here on the accounts of the previous server must not stay under the new address,
+            // also when the user leaves the page. Only the requests still end with the caller.
+            withContext<CliProxyConnectResult>(NonCancellable) {
+                if (!save(target, entered, list.outcome)) return@withContext CliProxyConnectResult.StorageFailed
+                passAndPublish(CliProxyTrigger.MANUAL, list, requests = caller)
+                CliProxyConnectResult.Answered(list.outcome)
+            }
         }
     }
 
@@ -227,7 +258,7 @@ internal class CliProxySync(
      * server stopped changes no account, so the age of the last attempt bounds the synced ones.
      */
     suspend fun isDue(accounts: List<AccountUsage>, syncIntervalMinutes: Int, now: Long): Boolean {
-        val document = configured() ?: return false
+        val document = configured()?.withUnstored() ?: return false
         if (!allows(document, CliProxyTrigger.AUTOMATIC)) return false
         val last = listOfNotNull(document.checkedAt, attemptedAt).maxOrNull() ?: return true
         val interval = syncIntervalMinutes.coerceAtLeast(AppSettings.MIN_SYNC_INTERVAL_MINUTES) * MINUTE_MS
@@ -240,6 +271,7 @@ internal class CliProxySync(
 
     private suspend fun refresh(trigger: CliProxyTrigger, only: String?): List<SyncOutcome> = try {
         if (configured() == null) {
+            forgetOrphanedKey()
             emptyList()
         } else {
             passes.withLock { newPass(trigger)?.execute(only = only) }.orEmpty()
@@ -252,9 +284,33 @@ internal class CliProxySync(
         listOf(SyncOutcome(SERVER_ID, success = false))
     }
 
-    /** Called with [passes] held. Returns the outcome of the list request, null when none was sent. */
-    private suspend fun passAndPublish(trigger: CliProxyTrigger, listed: CliProxyList? = null): CliProxyOutcome? {
-        val pass = contained("starting a pass") { newPass(trigger) } ?: return null
+    /**
+     * Deletes a key that was stored without its server, because the app ended in between or both
+     * writes failed. Nothing in the app would show it. Once per process, and only when the state
+     * could be read; the lock keeps out a connect that is storing.
+     */
+    private suspend fun forgetOrphanedKey() {
+        if (orphanedKeyChecked) return
+        contained("deleting a key without a server") {
+            rows.exclusively {
+                if (store.saysNoServer() && KEY_REFERENCE in credentialStore.references()) {
+                    credentialStore.delete(KEY_REFERENCE)
+                }
+                orphanedKeyChecked = true
+            }
+        }
+    }
+
+    /**
+     * Called with [passes] held. Returns the outcome of the list request, null when none was sent.
+     * For [requests] see [Pass].
+     */
+    private suspend fun passAndPublish(
+        trigger: CliProxyTrigger,
+        listed: CliProxyList? = null,
+        requests: Job? = null,
+    ): CliProxyOutcome? {
+        val pass = contained("starting a pass") { newPass(trigger, requests) } ?: return null
         try {
             contained("a pass") { pass.execute(listed) }
         } finally {
@@ -263,10 +319,10 @@ internal class CliProxySync(
         return pass.listOutcome
     }
 
-    private suspend fun newPass(trigger: CliProxyTrigger): Pass? {
+    private suspend fun newPass(trigger: CliProxyTrigger, requests: Job? = null): Pass? {
         val document = configured() ?: return null
         val address = CliProxyAddress.parse(document.address.orEmpty()) as? CliProxyAddress.Parsed.Valid ?: return null
-        return Pass(address.address, document.generation ?: return null, trigger)
+        return Pass(address.address, document.generation ?: return null, trigger, requests)
     }
 
     /** The account a visible synced row stands for. Everything sent for it comes from [entry]. */
@@ -278,8 +334,16 @@ internal class CliProxySync(
 
     private class Resolved(val credentialId: String, val identity: CliProxyRememberedIdentity, val plan: String?)
 
-    /** One list request and what follows from it, for one [generation] of the server. */
-    private inner class Pass(address: CliProxyAddress, private val generation: String, trigger: CliProxyTrigger) {
+    /**
+     * One list request and what follows from it, for one [generation] of the server. With [requests]
+     * the pass itself runs where it cannot be cancelled, and that job ends its requests only.
+     */
+    private inner class Pass(
+        address: CliProxyAddress,
+        private val generation: String,
+        trigger: CliProxyTrigger,
+        private val requests: Job?,
+    ) {
         private val automatic = trigger == CliProxyTrigger.AUTOMATIC
 
         /** Only the list request of a test may pass a closed gate. */
@@ -303,7 +367,7 @@ internal class CliProxySync(
 
         private val client = newClient(
             address,
-            { storedKey(address) },
+            { storedKey(address).also { withoutKey.value = if (it == null) generation else null } },
             { stoppedBy == null && maySend(generation, gate) },
             { outcome ->
                 if (outcome.stopsPass) stoppedBy = outcome
@@ -312,15 +376,19 @@ internal class CliProxySync(
         )
 
         suspend fun execute(listed: CliProxyList? = null, only: String? = null): List<SyncOutcome> {
-            attemptedAt = nowMs()
             val list = listed ?: try {
                 client.listAccounts()
-            } catch (_: CliProxyRefusedException) {
+            } catch (e: CliProxyRefusedException) {
+                attemptedAt = nowMs()
                 // In the background, a held server is not a reason to retry.
                 if (automatic) return emptyList()
-                val document = store.read()
+                if (e.reason == CliProxyRefusedException.Reason.KEY_UNAVAILABLE) {
+                    return listOf(SyncOutcome(SERVER_ID, success = false, message = CLIPROXY_KEY_UNREADABLE))
+                }
+                val document = store.read().withUnstored()
                 return failed(because = document.outcome.takeUnless { allows(document, CliProxyTrigger.MANUAL) })
             }
+            attemptedAt = nowMs()
             listOutcome = list.outcome
             gate = CliProxyTrigger.AUTOMATIC
             val entries = list.entries ?: return failed()
@@ -329,13 +397,17 @@ internal class CliProxySync(
             val known = store.read().remembered
             val resolved = resolve(supported, known)
             val remembered = known + resolved.associate { it.credentialId to it.identity }
-            if (halted) {
+            // A cancelled request does not say that its answer stopped the pass.
+            if (halted || stoppedBy != null) {
                 store.update { if (it.generation == generation) it.copy(remembered = remembered) else it }
                 return failed()
             }
             val accounts = supported.map { entry ->
                 val account = entry.listed()
-                account.copy(identity = CliProxyAccounts.identityOf(account, remembered[entry.id]))
+                account.copy(
+                    identity = CliProxyAccounts.identityOf(account, remembered[entry.id]),
+                    unresolved = CliProxyAccounts.isUnresolved(account, remembered[entry.id]),
+                )
             }
             val targets = reconcile(
                 entries, accounts, list.outcome == CliProxyOutcome.COMPLETE, remembered,
@@ -343,7 +415,7 @@ internal class CliProxySync(
             ) ?: return emptyList()
             wrote = true
 
-            val outcomes = coroutineScope {
+            val outcomes = withContext(requests ?: EmptyCoroutineContext) {
                 targets.filter { only == null || it.localId == only }.map { async { read(it) } }.awaitAll()
             }.filterNotNull()
             return if (halted) outcomes + failed() else outcomes
@@ -355,15 +427,29 @@ internal class CliProxySync(
         private fun reader(entry: CliProxyListEntry.Supported) =
             CliProxyReader(client, checkNotNull(entry.authIndex), entry.provider, nowMs)
 
+        /** Runs [ask]. If [requests] ends meanwhile, what is not answered yet counts as failed. */
+        private suspend fun asking(ask: suspend CoroutineScope.() -> Unit) {
+            if (requests == null) return coroutineScope(ask)
+            try {
+                withContext(requests, ask)
+            } catch (e: CancellationException) {
+                if (requests.isActive) throw e
+            }
+        }
+
         /** The identities that had to be asked for and were answered. */
         private suspend fun resolve(
             supported: List<CliProxyListEntry.Supported>,
             known: Map<String, CliProxyRememberedIdentity>,
-        ): List<Resolved> = coroutineScope {
-            supported.filter { CliProxyAccounts.shouldAskIdentity(it.listed(), known[it.id], nowMs()) }
-                .map { entry -> async { resolve(entry, known[entry.id]) } }
-                .awaitAll()
-                .filterNotNull()
+        ): List<Resolved> {
+            val answered = ConcurrentLinkedQueue<Resolved>()
+            asking {
+                for (entry in supported) {
+                    if (!CliProxyAccounts.shouldAskIdentity(entry.listed(), known[entry.id], nowMs())) continue
+                    launch { resolve(entry, known[entry.id])?.let(answered::add) }
+                }
+            }
+            return answered.toList()
         }
 
         private suspend fun resolve(
@@ -390,7 +476,8 @@ internal class CliProxySync(
         private suspend fun organizations(accounts: List<CliProxyServerAccount>): Map<String, String> {
             val stored = rows.read()
             val ambiguous = CliProxyAccounts.ambiguousClaudeRows(accounts, stored.map { it.row }).map { it.localId }
-            return buildMap {
+            val organizations = mutableMapOf<String, String>()
+            asking {
                 for (account in stored.map { it.account }.filter { it.localId in ambiguous }) {
                     val profile = try {
                         syncEngine.readProfile(account)
@@ -400,9 +487,10 @@ internal class CliProxySync(
                         continue
                     }
                     if (profile.externalAccountId != account.externalAccountId.substringBefore('/')) continue
-                    profile.attributes[CliProxyAttributes.WORKSPACE]?.let { put(account.localId, it) }
+                    profile.attributes[CliProxyAttributes.WORKSPACE]?.let { organizations[account.localId] = it }
                 }
             }
+            return organizations
         }
 
         /** Null when the server was changed or removed meanwhile; then nothing is written. */
@@ -448,16 +536,19 @@ internal class CliProxySync(
                     )
                 }
 
-                val direct = plan.groups.filter { it.result == CliProxyGroupResult.DIRECT }.map { group ->
-                    val row = accountById.getValue(checkNotNull(group.matchedId))
-                    // Not the credential id itself, which is a file name on the server.
-                    CliProxyDirectAccount(
-                        id = "direct-" + shortDigest(group.credentialIds.first()),
-                        localId = row.localId,
-                        provider = row.provider,
-                        maskedEmail = masked(group.identity.email) ?: masked(row.email),
-                    )
-                }
+                // Several groups can belong to one row, for example two organizations of an undecided one.
+                val direct = plan.groups.filter { it.result == CliProxyGroupResult.DIRECT }
+                    .distinctBy { it.matchedId }
+                    .map { group ->
+                        val row = accountById.getValue(checkNotNull(group.matchedId))
+                        CliProxyDirectAccount(
+                            id = "direct-${row.localId}",
+                            localId = row.localId,
+                            provider = row.provider,
+                            maskedEmail = masked(group.identity.email) ?: masked(row.email),
+                        )
+                    }
+                val directIds = direct.mapTo(HashSet()) { it.localId }
                 val unsupported = entries.filterIsInstance<CliProxyListEntry.Unsupported>().filter { it.enabled }
                     .groupingBy { it.type }.eachCount()
                 // Last, because the transaction cannot take it back.
@@ -466,10 +557,12 @@ internal class CliProxySync(
                     it.copy(
                         removals = plan.removals,
                         remembered = if (complete) remembered.filterKeys(entryById::containsKey) else remembered,
-                        // An account that an incomplete list leaves out keeps its status.
-                        needsSignIn = (if (complete) emptySet<String>() else it.needsSignIn - listed) +
-                            targets.filter { target -> target.needsSignIn }.map { target -> target.localId },
-                        direct = direct,
+                        // A visible account without an entry keeps its status: an incomplete list left
+                        // it out, or its file could not be told apart.
+                        needsSignIn = it.needsSignIn.filter { id ->
+                            accountById[id]?.isCliProxy == true && id !in listed && id !in plan.hiddenLocalIds
+                        }.toSet() + targets.filter { target -> target.needsSignIn }.map { target -> target.localId },
+                        direct = if (complete) direct else it.direct.filter { old -> old.localId !in directIds } + direct,
                         unsupported = unsupported,
                     )
                 }
@@ -510,39 +603,56 @@ internal class CliProxySync(
         credentialStore.load(KEY_REFERENCE)?.takeIf { it.providerData[KEY_ADDRESS] == address.base }?.accessToken
 
     private suspend fun maySend(generation: String, trigger: CliProxyTrigger): Boolean {
-        val document = store.read()
+        val document = store.read().withUnstored()
         return document.generation == generation && allows(document, trigger)
     }
 
+    /** With the outcome that could not be stored for this server, if there is one. */
+    private fun CliProxyDocument.withUnstored(): CliProxyDocument {
+        val last = unstored.value?.takeIf { it.generation == generation } ?: return this
+        return copy(outcome = last.outcome, checkedAt = last.at)
+    }
+
+    /** [document] is one of [withUnstored]. */
     private fun allows(document: CliProxyDocument, trigger: CliProxyTrigger): Boolean =
-        (trigger == CliProxyTrigger.TEST || unstoredHold == null || unstoredHold != document.generation) &&
-            CliProxyProtocol.maySend(document.outcome, minutesSince(document), trigger)
+        CliProxyProtocol.maySend(document.outcome, minutesSince(document), trigger)
 
     private fun minutesSince(document: CliProxyDocument): Long =
         document.checkedAt?.let { CliProxyProtocol.minutesSince(it, nowMs()) } ?: 0
 
-    private suspend fun record(generation: String, outcome: CliProxyOutcome) {
-        val stored = contained("storing an outcome") {
-            store.update { document ->
-                val replaces = document.generation == generation &&
-                    CliProxyProtocol.replacesStored(document.outcome, minutesSince(document), outcome)
-                if (replaces) document.copy(outcome = outcome, checkedAt = nowMs()) else document
-            }
+    private suspend fun record(generation: String, outcome: CliProxyOutcome) = records.withLock {
+        val at = nowMs()
+        /** The document with the outcome that counts now. One of an older server changes nothing. */
+        fun recorded(stored: CliProxyDocument): CliProxyDocument {
+            val document = stored.withUnstored()
+            val replaces = document.generation == generation &&
+                CliProxyProtocol.replacesStored(document.outcome, minutesSince(document), outcome)
+            return if (replaces) document.copy(outcome = outcome, checkedAt = at) else document
         }
-        if (outcome == CliProxyOutcome.COMPLETE || outcome == CliProxyOutcome.INCOMPLETE) {
-            unstoredHold = null
-        } else if (stored == null && !CliProxyProtocol.maySend(outcome, 0, CliProxyTrigger.AUTOMATIC)) {
-            unstoredHold = generation
+        if (contained("storing an outcome") { store.update(::recorded) } != null) {
+            unstored.value = null
+            return@withLock
+        }
+        // The state may be unreadable too. The request was sent for this generation, so it counts.
+        val last = recorded(contained("reading the last outcome") { store.read() } ?: CliProxyDocument(generation))
+        val kept = last.outcome
+        if (last.generation == generation && kept != null) {
+            unstored.value = UnstoredOutcome(generation, kept, last.checkedAt ?: at)
         }
     }
 
     /**
      * The key is stored with the address it was entered for. Two stores cannot be written in one step,
      * and after a crash in between, the key must not go to the other address.
+     *
+     * Another server can use the same credential ids for other accounts, so a new address forgets
+     * them all. The rows come before the state: a crash in between leaves the old address without
+     * ids, which the next list brings back, and never the new address with old ones.
      */
     private suspend fun save(address: CliProxyAddress, key: String, outcome: CliProxyOutcome): Boolean =
         rows.exclusively {
             val previous = contained("reading the previous key") { credentialStore.load(KEY_REFERENCE) }
+            var forgotten = emptyList<ProviderAccount>()
             val saved = contained("saving the server") {
                 credentialStore.save(
                     KEY_REFERENCE,
@@ -551,19 +661,31 @@ internal class CliProxySync(
                         providerData = mapOf(KEY_ADDRESS to address.base),
                     ),
                 )
+                if (store.read().address != address.base) {
+                    val synced = repository.allAccounts().filter { it.isCliProxy }
+                    transactions.inTransaction {
+                        for (account in synced) {
+                            repository.saveAccount(account.copy(attributes = account.attributes - CREDENTIAL_ATTRIBUTES))
+                        }
+                    }
+                    forgotten = synced
+                }
                 store.update { document ->
                     val next = document.copy(
                         generation = UUID.randomUUID().toString(), address = address.base,
                         outcome = outcome, checkedAt = nowMs(),
                     )
-                    // Another server can use the same credential ids for other accounts.
                     if (document.address == address.base) next else next.copy(
+                        removals = document.removals.map { it.copy(credentialIds = emptyList()) },
                         remembered = emptyMap(), needsSignIn = emptySet(), direct = emptyList(),
                         unsupported = emptyMap(),
                     )
                 }
             } != null
             if (!saved) {
+                contained("restoring the accounts") {
+                    transactions.inTransaction { forgotten.forEach { repository.saveAccount(it) } }
+                }
                 contained("restoring the previous key") {
                     if (previous == null) credentialStore.delete(KEY_REFERENCE) else credentialStore.save(KEY_REFERENCE, previous)
                 }
@@ -589,6 +711,11 @@ internal class CliProxySync(
         const val SERVER_ID = "cliproxy"
 
         private const val KEY_ADDRESS = "address"
+
+        /** What a synced row says about its files on the server. */
+        private val CREDENTIAL_ATTRIBUTES =
+            setOf(CliProxyAttributes.CREDENTIAL, CliProxyAttributes.CREDENTIALS, CliProxyAttributes.AUTH_INDEX)
+
         private const val MINUTE_MS = 60_000L
         private const val TAG = "CliProxySync"
     }

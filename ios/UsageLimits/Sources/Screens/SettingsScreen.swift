@@ -206,9 +206,7 @@ struct SettingsScreen: View {
                 Toggle(isOn: pinBinding(for: usage.account.pinKey)) {
                     Text(verbatim: usage.account.label)
                 }
-                .disabled(
-                    !store.settings.pinnedAccountKeys.contains(usage.account.pinKey)
-                        && pinnedKeys.count >= PinnedAccounts.limit)
+                .disabled(!pinSwitch(for: usage.account.pinKey).isEnabled)
             }
             Text("\(pinnedKeys.count) of \(PinnedAccounts.limit) pinned")
                 .usageFont(.small)
@@ -360,9 +358,15 @@ struct SettingsScreen: View {
             usageAccountIDs: store.accounts.map { $0.account.pinKey })
     }
 
+    private func pinSwitch(for pinKey: String) -> (isOn: Bool, isEnabled: Bool) {
+        PinnedAccounts.pinSwitch(
+            for: pinKey, stored: store.settings.pinnedAccountKeys,
+            visible: store.accounts.map { $0.account.pinKey })
+    }
+
     private func pinBinding(for pinKey: String) -> Binding<Bool> {
         Binding(
-            get: { store.settings.pinnedAccountKeys.contains(pinKey) },
+            get: { pinSwitch(for: pinKey).isOn },
             set: { pinned in
                 if pinned {
                     Task { await store.pin(pinKey) }

@@ -160,12 +160,14 @@ struct CliProxyClient: Sendable {
         } catch {
             throw CliProxyRefusal.keyUnavailable
         }
-        // Outside printable ASCII no header can carry the key; a line break would even start
-        // another header.
-        guard let stored, stored.unicodeScalars.allSatisfy({ (" "..."~").contains($0) }),
-              stored.unicodeScalars.contains(where: { $0 != " " })
-        else { throw CliProxyRefusal.keyUnavailable }
+        guard let stored, Self.canSend(key: stored) else { throw CliProxyRefusal.keyUnavailable }
         return stored
+    }
+
+    /// Outside printable ASCII no header can carry the key; a line break would even start another
+    /// header.
+    static func canSend(key: String) -> Bool {
+        key.unicodeScalars.allSatisfy { (" "..."~").contains($0) } && key.unicodeScalars.contains { $0 != " " }
     }
 }
 

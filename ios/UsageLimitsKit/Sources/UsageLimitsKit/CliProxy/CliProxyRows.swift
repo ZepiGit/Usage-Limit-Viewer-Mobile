@@ -36,6 +36,15 @@ extension ProviderAccount {
         return with(attributes: attributes)
     }
 
+    /// Without the names of its credential files, which say nothing on another server.
+    func withoutCliProxyCredentials() -> ProviderAccount {
+        var attributes = attributes
+        for name in [CliProxyAttribute.credential, CliProxyAttribute.credentials, CliProxyAttribute.authIndex] {
+            attributes[name] = nil
+        }
+        return with(attributes: attributes)
+    }
+
     func with(attributes: [String: String]) -> ProviderAccount {
         ProviderAccount(
             id: id, provider: provider, externalAccountID: externalAccountID, email: email,
@@ -94,6 +103,18 @@ extension ProviderAccount {
             lastSuccessfulSync: existing?.lastSuccessfulSync,
             attributes: attributes,
             instanceID: existing?.instanceID)
+    }
+}
+
+extension CliProxyState {
+    /// Whether the removed account `entry` was restored since `before` and did not appear yet. The
+    /// account comes back under a new id, so any new or changed entry of its provider counts.
+    public func awaitsReturn(of entry: CliProxyAccountEntry, since before: CliProxyState) -> Bool {
+        guard address != nil, !accounts.contains(where: { $0.id == entry.id }) else { return false }
+        return !accounts.contains {
+            $0.provider == entry.provider && $0.status != .removed && $0.status != .hidden
+                && !before.accounts.contains($0)
+        }
     }
 }
 

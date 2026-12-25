@@ -373,7 +373,8 @@ enum CliProxyGate {
         // A list that was read proves that the server accepted the key.
         if received == .complete || received == .incomplete { return true }
         guard !maySend(last: stored, minutesSince: minutesSince, trigger: .automatic) else { return true }
-        return stored == .banned && (received == .keyRejected || received == .banned)
+        // A repeated rejection is a new check, so it takes the new time.
+        return received == .keyRejected || (stored == .banned && received == .banned)
     }
 
     static func replaces(

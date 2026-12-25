@@ -118,8 +118,13 @@ object NotificationEvaluator {
     data class Outcome(
         val states: List<AccountState>,
         val events: List<Event>,
-        val standingFindings: List<String>,
-    )
+        val standing: List<Standing>,
+    ) {
+        val standingFindings: List<String> get() = standing.map { it.line }
+    }
+
+    /** A line about a condition that still holds, and the account it is about. */
+    data class Standing(val accountId: String, val line: String)
 
     /**
      * A single edge-triggered alert, not yet known to be new.
@@ -147,7 +152,7 @@ object NotificationEvaluator {
         // that account permanently silent. Evicting state is the caller's job, on deletion.
         val newStates = LinkedHashMap(states)
         val events = mutableListOf<Event>()
-        val standing = mutableListOf<String>()
+        val standing = mutableListOf<Standing>()
         val quiet = settings.alertPolicy.isQuiet(nowMs, zone)
         val suppressed = mutableSetOf<String>()
 
@@ -177,11 +182,12 @@ object NotificationEvaluator {
             if (snapshot == null || snapshot.status == SnapshotStatus.FAILED) {
                 newStates[id] = previous
                 if (!muted) {
-                    standing += if (snapshot == null) {
+                    val lines = if (snapshot == null) {
                         authFinding(usage, null, settings, texts)
                     } else {
                         standingFindings(usage, snapshot, settings, nowMs, texts)
                     }
+                    lines.mapTo(standing) { Standing(id, it) }
                 }
                 continue
             }
@@ -201,7 +207,7 @@ object NotificationEvaluator {
             val takenSinceClockMovedBack = lastProcessed != null && lastProcessed > nowMs && snapshot.fetchedAt <= nowMs
             if (lastProcessed != null && snapshot.fetchedAt <= lastProcessed && !takenSinceClockMovedBack) {
                 newStates[id] = previous
-                if (!muted) standing += standingFindings(usage, snapshot, settings, nowMs, texts)
+                if (!muted) standingFindings(usage, snapshot, settings, nowMs, texts).mapTo(standing) { Standing(id, it) }
                 // Quota edges are a property of the snapshot and fire once; DEADLINES are a
                 // property of the clock. A reset two hours away at fetch time, with a
                 // thirty-minute lead and a three-hour sync interval, was never announced: the
@@ -217,7 +223,7 @@ object NotificationEvaluator {
             val (state, accountEvents) = evaluateAccount(usage, snapshot, settings, previous, nowMs, texts)
             newStates[id] = state
             events += accountEvents
-            if (!muted) standing += standingFindings(usage, snapshot, settings, nowMs, texts)
+            if (!muted) standingFindings(usage, snapshot, settings, nowMs, texts).mapTo(standing) { Standing(id, it) }
         }
 
         // Silenced here rather than at each `events +=` above. Every event carries the account

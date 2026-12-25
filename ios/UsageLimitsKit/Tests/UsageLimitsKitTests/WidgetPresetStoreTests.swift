@@ -14,6 +14,18 @@ final class WidgetPresetStoreTests: XCTestCase {
         XCTAssertEqual(restored, presets)
     }
 
+    func testAnEditKeepsTheMembersAServerHidesAtTheirPlaces() {
+        let layout = WidgetPreset(id: "a", name: "Work", accountIDs: ["hidden", "one", "gone", "two"])
+        let stored: Set = ["hidden", "one", "two", "three"]
+        let offered = ["one", "two", "three"]
+        XCTAssertEqual(layout.members(choosing: ["one", "two"], offered: offered, stored: stored), ["hidden", "one", "two"])
+        XCTAssertEqual(layout.members(choosing: ["three", "one"], offered: offered, stored: stored), ["hidden", "three", "one"])
+        XCTAssertEqual(layout.members(choosing: [], offered: offered, stored: stored), ["hidden"])
+        XCTAssertEqual(
+            layout.members(choosing: ["one"], offered: offered, stored: nil), ["hidden", "one", "gone"],
+            "an unreadable register makes nobody gone")
+    }
+
     func testUnreadablePresetFileIsNotTreatedAsAnotherSelection() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

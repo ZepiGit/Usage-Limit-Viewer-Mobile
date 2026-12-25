@@ -34,6 +34,14 @@ public final class UIApplication {
     @MainActor public func setAlternateIconName(_ name: String?) async throws { alternateIconName = name }
 }
 
+/// Spoken messages, for results that appear without the focus moving to them.
+public enum UIAccessibility {
+    public struct Notification: Sendable {
+        public static let announcement = Notification()
+    }
+    @MainActor public static func post(notification: Notification, argument: Any?) {}
+}
+
 /// The clipboard, for the device-code sign-in.
 ///
 /// A device code has to travel from this app to a browser on the same phone, and reading it off

@@ -1,7 +1,10 @@
 package com.usagelimits.core.cliproxy
 
 import android.app.Application
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.usagelimits.core.auth.CredentialStore
@@ -28,8 +31,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -61,7 +70,8 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
         db.accountDao(), db.usageSnapshotDao(), transactions = transactions, nowMs = { now },
     )
     val settings = SettingsStore(preferences("settings"))
-    val store = CliProxyStore(preferences("server"))
+    val storage = TestPreferences(preferences("server"))
+    val store = CliProxyStore(storage)
     val credentials = TestCredentials()
     val direct = DirectClaude()
     val engine = SyncEngine(repository, credentials, ProviderRegistry(mapOf(ProviderId.CLAUDE to direct)), { now })
@@ -75,12 +85,15 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
     val sync = newSync()
 
     /** What the app builds at its start. A second one is the app after a restart. */
-    fun newSync() = CliProxySync(
+    fun newSync(store: CliProxyStore = this.store, onClient: () -> Unit = {}) = CliProxySync(
         store, credentials, repository, rows, transactions, engine,
         forgetAccounts = settings::forgetAccounts,
         publish = { published.incrementAndGet() },
         nowMs = { now },
-        newClient = { address, key, maySend, report -> proxy.client(key, maySend, report, address.base) },
+        newClient = { address, key, maySend, report ->
+            onClient()
+            proxy.client(key, maySend, report, address.base)
+        },
     )
 
     private fun preferences(name: String) =
@@ -115,6 +128,42 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
     }
 }
 
+/** The state file of the server, which can fail and tells when it is written. */
+internal class TestPreferences(private val file: DataStore<Preferences>) : DataStore<Preferences> {
+    @Volatile
+    var readFailure: Exception? = null
+
+    @Volatile
+    var writeFailure: Exception? = null
+
+    /** Runs once, before the next write. */
+    @Volatile
+    var beforeWrite: (suspend () -> Unit)? = null
+
+    override val data: Flow<Preferences> = flow {
+        readFailure?.let { throw it }
+        emitAll(file.data)
+    }
+
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+        beforeWrite?.let {
+            beforeWrite = null
+            it()
+        }
+        writeFailure?.let { throw it }
+        return file.updateData(transform)
+    }
+}
+
+/** Preferences in memory. A read never suspends, so what follows it runs at once. */
+internal class MemoryPreferences : DataStore<Preferences> {
+    private val current = MutableStateFlow(emptyPreferences())
+    private val lock = Mutex()
+    override val data: Flow<Preferences> = current
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+        lock.withLock { transform(current.value).also { current.value = it } }
+}
+
 internal class TestCredentials(private val memory: MemoryCredentialStore = MemoryCredentialStore()) :
     CredentialStore by memory {
     val items get() = memory.items
@@ -123,8 +172,13 @@ internal class TestCredentials(private val memory: MemoryCredentialStore = Memor
     @Volatile
     var failure: Exception? = null
 
+    /** Entries are there but cannot be decrypted. */
+    @Volatile
+    var unreadable = false
+
     override suspend fun load(reference: String): OAuthCredentials? {
         loaded += reference
+        if (unreadable) return null
         return memory.load(reference)
     }
 
@@ -218,16 +272,21 @@ internal class ScriptedServer : Dispatcher() {
     )
 
     /** Lists one more Claude credential, whose identity request answers with these ids. */
-    fun add(id: String = "a", account: String = "uuid-one", organization: String = "org-one", needsSignIn: Boolean = false) {
+    fun add(
+        id: String = "a", account: String = "uuid-one", organization: String = "org-one", needsSignIn: Boolean = false,
+        email: String? = "ada@example.test",
+    ) {
         identities["index-$id"] = account to organization
-        files = files + entry(id, needsSignIn = needsSignIn)
+        files = files + entry(id, needsSignIn = needsSignIn, email = email)
     }
 
-    fun entry(id: String, disabled: Boolean = false, needsSignIn: Boolean = false) = buildJsonObject {
+    fun entry(
+        id: String, disabled: Boolean = false, needsSignIn: Boolean = false, email: String? = "ada@example.test",
+    ) = buildJsonObject {
         put("id", id)
         put("auth_index", "index-$id")
         put("type", "claude")
-        put("email", "ada@example.test")
+        put("email", email)
         put("disabled", disabled)
         put("requires_sign_in", needsSignIn)
     }

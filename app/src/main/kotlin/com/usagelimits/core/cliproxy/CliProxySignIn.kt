@@ -30,7 +30,12 @@ internal object CliProxySignIn {
         val subject = CliProxySubject(externalId, signIn, emptyList())
         val candidates = rows.filter { it.identity.provider == signIn.provider }
         val found = find(subject, externalId, candidates)
-        val identity = signIn.filledFrom(found?.let { subjectOf(it).identity } ?: signIn)
+        var identity = signIn.filledFrom(found?.let { subjectOf(it).identity } ?: signIn)
+        // A synced row can be another organization of the same address, and from now on the direct
+        // sign-in decides. The read before the next reconcile finds out which one it is.
+        if (found?.kind == CliProxyRowKind.SYNCED && signIn.provider == ProviderId.CLAUDE) {
+            identity = identity.copy(workspace = signIn.workspace)
+        }
         if (found != null && found.kind != CliProxyRowKind.SYNCED) {
             return CliProxySignInPlacement(found.localId, found.externalId, identity, emptyList())
         }

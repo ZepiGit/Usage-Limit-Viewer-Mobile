@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -143,7 +144,7 @@ class NotificationPublisher(
         // in whichever one is current when it is posted.
         val texts = ResourceNotificationTexts(context.resources)
 
-        val (outcome, claimed) = transactions.inTransaction {
+        val (outcome, claimed, live) = transactions.inTransaction {
             // Only accounts that still exist, decided INSIDE the transaction, so a delete
             // cannot slip in between the check and the writes it protects.
             val live = notificationDao.existingAccountIds().toHashSet()
@@ -191,7 +192,7 @@ class NotificationPublisher(
                 },
             )
             notificationDao.pruneEventsBefore(nowMs - EVENT_RETENTION_MS)
-            outcome to claimed
+            Triple(outcome, claimed, live)
         }
 
         val lowBalances = credits?.let {
@@ -214,12 +215,22 @@ class NotificationPublisher(
         // when it changes; the fingerprint of what was last posted is what says whether it did.
         val standingPrefs = context.getSharedPreferences(STANDING_PREFS, Context.MODE_PRIVATE)
         val lastStanding = standingPrefs.getString(STANDING_FINGERPRINT, null)
-        val standingNow = fingerprint(outcome.standingFindings)
-        // A cleared condition can alert again on its return. Never erase an unread alert.
-        if (standingNow.isEmpty() && standingNow != lastStanding) {
-            standingPrefs.edit().putString(STANDING_FINGERPRINT, standingNow).apply()
+        // A stored account that was not read is hidden. What was said about it stays remembered, or
+        // its return would say it again.
+        val hidden = live - accounts.mapTo(HashSet()) { it.account.localId }
+        val kept = standingLines(standingPrefs.getString(STANDING_LINES, null)).filterKeys { it in hidden }
+        val keptLines = kept.values.flatten()
+        val standingNow = fingerprint(outcome.standingFindings + keptLines)
+        fun rememberStanding() {
+            val lines = kept + outcome.standing.groupBy({ it.accountId }, { it.line })
+            standingPrefs.edit()
+                .putString(STANDING_FINGERPRINT, standingNow)
+                .putString(STANDING_LINES, json.encodeToString(STANDING_SERIALIZER, lines))
+                .apply()
         }
-        if (!shouldPost(alerts, outcome.standingFindings, lastStanding)) return
+        // A cleared condition can alert again on its return. Never erase an unread alert.
+        if (outcome.standing.isEmpty() && standingNow != lastStanding) rememberStanding()
+        if (!shouldPost(alerts, outcome.standingFindings, lastStanding, keptLines)) return
 
         ensureChannel()
 
@@ -267,9 +278,7 @@ class NotificationPublisher(
             // Permission can be revoked after hasPermission(); claimed events stay consumed.
             return
         }
-        if (standingNow.isNotEmpty() && standingNow != lastStanding) {
-            standingPrefs.edit().putString(STANDING_FINGERPRINT, standingNow).apply()
-        }
+        if (outcome.standing.isNotEmpty() && standingNow != lastStanding) rememberStanding()
     }
 
     private suspend fun claimCredits(entries: List<CreditEntry>, settings: AppSettings, nowMs: Long): List<CreditEntry> {
@@ -332,12 +341,20 @@ class NotificationPublisher(
     private fun decodeWindows(raw: String?): Map<String, NotificationEvaluator.WindowState> =
         raw?.let { runCatching { json.decodeFromString(WINDOWS_SERIALIZER, it) }.getOrNull() }.orEmpty()
 
+    /** Lines that cannot be read are forgotten; at worst a finding is posted once more. */
+    private fun standingLines(raw: String?): Map<String, List<String>> =
+        raw?.let { runCatching { json.decodeFromString(STANDING_SERIALIZER, it) }.getOrNull() }.orEmpty()
+
     companion object {
+        private val STANDING_SERIALIZER = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
         private val CREDIT_STATES = stringPreferencesKey("episodes")
         private val CREDIT_SERIALIZER = MapSerializer(String.serializer(), CreditAlertState.serializer())
         private val WINDOWS_SERIALIZER = MapSerializer(String.serializer(), NotificationEvaluator.WindowState.serializer())
         internal const val STANDING_PREFS = "usage_limits_notifications"
         internal const val STANDING_FINGERPRINT = "standing_fingerprint"
+
+        /** The lines behind [STANDING_FINGERPRINT], by account. */
+        private const val STANDING_LINES = "standing_lines"
 
         /** Order-independent identity of a set of standing lines; empty set is the empty string. */
         fun fingerprint(standing: List<String>): String = standing.sorted().joinToString("\u0000")
@@ -348,9 +365,15 @@ class NotificationPublisher(
          * A new alert always posts. With no new alert, standing findings post only if they
          * differ from what was last posted — a dismissed one must not come back unchanged —
          * and a refresh with nothing at all says nothing, leaving whatever is in the shade.
+         * [kept] are the earlier lines of hidden accounts, which are part of the fingerprint.
          */
-        fun shouldPost(alerts: List<String>, standing: List<String>, lastStandingFingerprint: String?): Boolean =
-            alerts.isNotEmpty() || (standing.isNotEmpty() && fingerprint(standing) != lastStandingFingerprint)
+        fun shouldPost(
+            alerts: List<String>,
+            standing: List<String>,
+            lastStandingFingerprint: String?,
+            kept: List<String> = emptyList(),
+        ): Boolean =
+            alerts.isNotEmpty() || (standing.isNotEmpty() && fingerprint(standing + kept) != lastStandingFingerprint)
 
         /** The title over several findings; one finding is its own title. Counts come from the caller. */
         fun titleForCount(resources: Resources, count: Int): String =

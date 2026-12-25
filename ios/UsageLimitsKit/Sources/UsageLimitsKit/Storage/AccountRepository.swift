@@ -37,7 +37,9 @@ public actor AccountRepository {
                 resetCreditCount: result.resetCreditCount,
                 applicableResetCreditCount: result.applicableResetCreditCount,
                 errorMessage: result.errorMessage,
-                connectionStatus: result.connectionStatus)
+                // Beside such a sentence the answer says nothing about the sign-in on the server.
+                connectionStatus: StoredMessage.comesFromCliProxy(result.errorMessage)
+                    ? previous?.connectionStatus ?? .unknown : result.connectionStatus)
             snapshot = reading
             if account.provider == .claude, pendingResetConfirmationAt == nil,
                !reading.confirmedResetWindowIDs(previous: previous).isEmpty {

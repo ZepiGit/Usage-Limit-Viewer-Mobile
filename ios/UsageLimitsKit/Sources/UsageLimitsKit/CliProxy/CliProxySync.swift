@@ -23,6 +23,7 @@ actor CliProxySync: CliProxyService {
 
     private let passes = CliProxySlots(1)
     private var cancelRunning: (@Sendable () -> Void)?
+    private var hasCheckedForOrphanedKey = false
 
     init(
         store: CliProxyStateStore, repository: AccountRepository, credentials: any CredentialStore,
@@ -44,6 +45,10 @@ actor CliProxySync: CliProxyService {
     // MARK: - What Settings shows
 
     func state() async -> CliProxyState {
+        await dropOrphanedKey()
+        // Between the two writes of a new server, its key would look like a lost one.
+        await changes.acquire()
+        defer { changes.release() }
         guard let server = try? await store.document() else { return CliProxyState() }
         let accounts = (try? await self.accounts()) ?? []
         let direct = Set(server.directRowIDs)
@@ -69,12 +74,46 @@ actor CliProxySync: CliProxyService {
         let held = !(await store.maySend(generation: server.generation, trigger: .automatic))
         return CliProxyState(
             address: server.address, outcome: server.outcome, checkedAt: server.checkedAt, held: held,
-            accounts: entries,
+            keyUnavailable: await isKeyLost(address: server.address), accounts: entries,
             unsupported: server.unsupported.map { CliProxyUnsupportedType(type: $0.type, count: $0.count) })
     }
 
     private func accounts() async throws -> [ProviderAccount] {
         try await repository.allUsage().map(\.account)
+    }
+
+    /// The stored key, or nil when there is none for `address`.
+    private static func storedKey(_ credentials: any CredentialStore, address: String) async throws -> String? {
+        guard let stored = try await credentials.load(reference: CliProxyReference.key),
+              stored.providerData[keyAddress] == address else { return nil }
+        return stored.accessToken
+    }
+
+    /// Only for a key that is absent or cannot be decoded. A keychain that is locked now can be
+    /// read later, so its error is no loss.
+    private func isKeyLost(address: String) async -> Bool {
+        do {
+            return try await Self.storedKey(credentials, address: address) == nil
+        } catch CredentialStoreError.decodingFailed {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Deletes a key without a server, once per process. The app can be killed between storing the
+    /// two, and then nothing on the page could delete the key. Does nothing while the state cannot
+    /// be read.
+    private func dropOrphanedKey() async {
+        guard !hasCheckedForOrphanedKey else { return }
+        await changes.acquire()
+        defer { changes.release() }
+        do {
+            if try await store.document() == nil { try await credentials.delete(reference: CliProxyReference.key) }
+            hasCheckedForOrphanedKey = true
+        } catch {
+            // The next call tries again.
+        }
     }
 
     // MARK: - Changes to the server
@@ -91,6 +130,7 @@ actor CliProxySync: CliProxyService {
                   let outcome = try await test() else { return .keyMissing }
             return .answered(outcome)
         }
+        guard CliProxyClient.canSend(key: key) else { return .keyInvalid }
 
         // Before the key is stored: the check of a new installation empties the credential store.
         try? await owner.container?.prepareForUse()
@@ -116,7 +156,8 @@ actor CliProxySync: CliProxyService {
         guard listing.entries != nil else { return .answered(listing.outcome) }
         guard let generation = try await save(address, key: key, outcome: listing.outcome) else { return .storageFailed }
         await gate.proceed(with: generation)
-        try await apply(listing, client: client, generation: generation, automatic: false)
+        // Until it is reconciled, the accounts of the old server would show as those of the new one.
+        try await apply(listing, client: client, generation: generation, automatic: false, mustReconcile: true)
         return .answered(listing.outcome)
     }
 
@@ -138,10 +179,16 @@ actor CliProxySync: CliProxyService {
         var server = CliProxyServerState(
             address: address.base, generation: UUID().uuidString, outcome: outcome, checkedAt: now())
         server.removed = previous?.removed ?? []
-        if let previous, previous.address == address.base {
+        let isSameServer = previous?.address == address.base
+        if let previous, isSameServer {
             server.identities = previous.identities
             server.directRowIDs = previous.directRowIDs
             server.needsSignInRowIDs = previous.needsSignInRowIDs
+        } else {
+            // Another server can use the same file names for other accounts.
+            server.removed = server.removed.map {
+                CliProxyRemoval(id: $0.id, identity: $0.identity, credentialIDs: [])
+            }
         }
 
         let previousKey = try? await credentials.load(reference: CliProxyReference.key)
@@ -152,9 +199,17 @@ actor CliProxySync: CliProxyService {
         } catch {
             return nil
         }
+        var synced: [ProviderAccount] = []
         do {
+            if !isSameServer {
+                // Before the new address is stored, so that a crash in between cannot leave it
+                // with the file names of the old server.
+                synced = try await accounts().filter(\.isCliProxy)
+                try await repository.merge(synced.map { $0.withoutCliProxyCredentials() })
+            }
             try await store.replace(with: server)
         } catch {
+            try? await repository.merge(synced)
             if let previousKey {
                 try? await credentials.save(previousKey, reference: CliProxyReference.key)
             } else {
@@ -195,15 +250,16 @@ actor CliProxySync: CliProxyService {
         defer { changes.release() }
         try await credentials.delete(reference: CliProxyReference.key)
 
+        // The rows last: after a failure the next attempt still finds the ids to clean up for.
         let synced = try await accounts().filter(\.isCliProxy)
-        try await repository.merge([], removing: synced.map(\.id))
-        // Best-effort, as in `UsageLimitsContainer.remove`: what stays names accounts that are gone.
-        try? await settingsStore.update { settings in
+        try await settingsStore.update { settings in
             for account in synced {
                 settings = UsageLimitsContainer.forgetting(account.id, pinKey: account.pinKey, in: settings)
             }
         }
+        // Best-effort: a synced account never comes back under the same id.
         for account in synced { try? await ledger.forget(accountID: account.id) }
+        try await repository.merge([], removing: synced.map(\.id))
         try await store.replace(with: nil)
     }
 
@@ -256,6 +312,7 @@ actor CliProxySync: CliProxyService {
 
     /// The list outcome, or nil when nothing was sent.
     private func run(trigger: CliProxyGate.Trigger) async throws -> CliProxyOutcome? {
+        await dropOrphanedKey()
         guard (try? await store.document()) != nil else { return nil }
         return try await exclusively { try await self.runAlone(trigger: trigger) }
     }
@@ -268,11 +325,8 @@ actor CliProxySync: CliProxyService {
         else { return nil }
         let gate = CliProxyPassGate(store: store, generation: server.generation, trigger: trigger)
         let credentials = self.credentials
-        let client = self.client(address, gate: gate, key: {
-            guard let stored = try await credentials.load(reference: CliProxyReference.key),
-                  stored.providerData[Self.keyAddress] == address.base else { return nil }
-            return stored.accessToken
-        })
+        let client = self.client(
+            address, gate: gate, key: { try await Self.storedKey(credentials, address: address.base) })
         let listing: CliProxyListing
         do {
             listing = try await client.listAccounts()
@@ -282,7 +336,8 @@ actor CliProxySync: CliProxyService {
         // Only the list request itself is a test.
         if trigger == .test { await gate.proceed(with: server.generation) }
         try await apply(
-            listing, client: client, generation: server.generation, automatic: trigger == .automatic)
+            listing, client: client, generation: server.generation, automatic: trigger == .automatic,
+            mustReconcile: false)
         return listing.outcome
     }
 
@@ -311,14 +366,20 @@ actor CliProxySync: CliProxyService {
     }
 
     /// Everything after the list request.
+    ///
+    /// - Parameter mustReconcile: whether a cancellation only cuts requests short, and the accounts
+    ///   are still brought in line with the list. An identity request it ends counts as failed.
     private func apply(
-        _ listing: CliProxyListing, client: CliProxyClient, generation: String, automatic: Bool
+        _ listing: CliProxyListing, client: CliProxyClient, generation: String, automatic: Bool, mustReconcile: Bool
     ) async throws {
         guard listing.entries != nil else { return }
         do {
-            guard let found = try await identify(listing.credentials, client: client, generation: generation) else { return }
-            try await readMissingOrganizations(found.accounts, generation: generation)
-            let reads = try await reconcile(listing, found, client: client, generation: generation)
+            guard let found = try await identify(
+                listing.credentials, client: client, generation: generation, mustReconcile: mustReconcile)
+            else { return }
+            try await readMissingOrganizations(found.accounts, generation: generation, mustReconcile: mustReconcile)
+            let reads = try await reconcile(
+                listing, found, client: client, generation: generation, mustReconcile: mustReconcile)
             try await engine.sync(
                 reads, automatic: automatic,
                 sink: CliProxySink(repository: repository, store: store, changes: changes, generation: generation))
@@ -338,7 +399,7 @@ actor CliProxySync: CliProxyService {
 
     /// Asks who the credentials belong to. Nil when the pass has to end.
     private func identify(
-        _ credentials: [CliProxyCredential], client: CliProxyClient, generation: String
+        _ credentials: [CliProxyCredential], client: CliProxyClient, generation: String, mustReconcile: Bool
     ) async throws -> Identified? {
         guard let server = try await store.document(), server.generation == generation else { return nil }
         var remembered = Dictionary(
@@ -390,22 +451,25 @@ actor CliProxySync: CliProxyService {
             defer { changes.release() }
             guard try await store.update(generation: generation, { $0.identities = identities }) else { return nil }
         }
-        try Task.checkCancellation()
+        if !mustReconcile { try Task.checkCancellation() }
         guard !stopped else { return nil }
 
         let accounts = credentials.map { credential in
             let listed = CliProxyServerAccount(credential)
+            let known = remembered[CliProxyText(listed.id)]
             return CliProxyServerAccount(
-                id: listed.id,
-                identity: CliProxyAccounts.identity(of: listed, remembered: remembered[CliProxyText(listed.id)]),
-                enabled: listed.enabled, needsSignIn: listed.needsSignIn)
+                id: listed.id, identity: CliProxyAccounts.identity(of: listed, remembered: known),
+                enabled: listed.enabled, needsSignIn: listed.needsSignIn,
+                unresolved: CliProxyAccounts.isUnresolved(listed, remembered: known))
         }
         return Identified(accounts: accounts, plans: plans)
     }
 
     /// Asks Anthropic, with the account's own sign-in, which organization a direct Claude account
     /// belongs to when the server lists several. After a failure the next pass asks again.
-    private func readMissingOrganizations(_ accounts: [CliProxyServerAccount], generation: String) async throws {
+    private func readMissingOrganizations(
+        _ accounts: [CliProxyServerAccount], generation: String, mustReconcile: Bool
+    ) async throws {
         let stored = try await self.accounts().filter { $0.provider == .claude }
         let ambiguous = CliProxyAccounts.ambiguousClaudeRows(
             accounts: accounts, rows: await CliProxyAccounts.rows(stored, credentials: credentials))
@@ -422,18 +486,19 @@ actor CliProxySync: CliProxyService {
                 guard try await store.document()?.generation == generation else { return }
                 try await repository.learnWorkspace(workspace, of: account)
             } catch {
-                try Task.checkCancellation()
+                if !mustReconcile { try Task.checkCancellation() }
             }
         }
     }
 
     /// Writes every row change in one file replacement and returns what to read afterwards.
     private func reconcile(
-        _ listing: CliProxyListing, _ found: Identified, client: CliProxyClient, generation: String
+        _ listing: CliProxyListing, _ found: Identified, client: CliProxyClient, generation: String,
+        mustReconcile: Bool
     ) async throws -> [CliProxyRead] {
         await changes.acquire()
         defer { changes.release() }
-        try Task.checkCancellation()
+        if !mustReconcile { try Task.checkCancellation() }
         // Read here and not earlier: an account signed in, removed or restored meanwhile counts.
         guard let server = try await store.document(), server.generation == generation else { return [] }
         let stored = Dictionary(uniqueKeysWithValues: try await accounts().map { ($0.id, $0) })
@@ -460,6 +525,9 @@ actor CliProxySync: CliProxyService {
         let direct = plan.groups.filter { $0.result == .direct }.compactMap(\.matchedID)
         let seen = Set(shown.map { $0.id })
         let needsSignIn = shown.filter { $0.needsSignIn }.map { $0.id }
+        // Visible accounts this list says nothing certain about keep what was known.
+        let hidden = Set(plan.hiddenRowIDs)
+        let unsettled = Set(stored.values.filter(\.isCliProxy).map(\.id)).subtracting(seen).subtracting(hidden)
         let unsupported = Dictionary(grouping: listing.unsupported.filter(\.enabled), by: { CliProxyText($0.type) })
             .map { CliProxyServerState.Unsupported(type: $0.key.text, count: $0.value.count) }
             .sorted { CliProxyText.precedes($0.type, $1.type) }
@@ -468,13 +536,12 @@ actor CliProxySync: CliProxyService {
         _ = try? await store.update(generation: generation) { state in
             state.removed = plan.removals
             state.unsupported = unsupported
+            state.needsSignInRowIDs = state.needsSignInRowIDs.filter(unsettled.contains) + needsSignIn
             if complete {
                 state.directRowIDs = direct
-                state.needsSignInRowIDs = needsSignIn
                 state.identities.removeAll { !listed.contains(CliProxyText($0.credentialID)) }
             } else {
                 state.directRowIDs = Array(Set(state.directRowIDs).union(direct)).sorted()
-                state.needsSignInRowIDs = state.needsSignInRowIDs.filter { !seen.contains($0) } + needsSignIn
             }
         }
 

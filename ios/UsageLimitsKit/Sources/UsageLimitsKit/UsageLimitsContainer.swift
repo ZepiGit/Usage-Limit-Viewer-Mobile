@@ -186,6 +186,11 @@ public actor UsageLimitsContainer {
         return all.map(\.account).filter(\.isCliProxyHidden).map(\.pinKey)
     }
 
+    /// The ids of every stored account, with those a CLIProxyAPI server disabled or dropped.
+    public func storedAccountIDs() async throws -> Set<String> {
+        Set(try await repository.allUsage().map(\.account.id))
+    }
+
     /// The usage, or the reason the account register could not be read.
     public func checkedUsage() async throws -> [AccountUsage] {
         try await repository.checkedUsage()
@@ -385,7 +390,9 @@ public actor UsageLimitsContainer {
         var attributes = profile.attributes
         // From the row's own attributes: the external id of a Codex row can be a user id, which
         // must not be sent as a workspace.
-        attributes[workspaceKey] = profile.attributes[workspaceKey] ?? existing?.attributes[workspaceKey]
+        // For Claude the placement decides, which takes no organization from a synced row.
+        attributes[workspaceKey] = provider == .claude
+            ? placement.identity.workspace : profile.attributes[workspaceKey] ?? existing?.attributes[workspaceKey]
         let account = ProviderAccount(
             id: id,
             provider: provider,
@@ -849,7 +856,9 @@ public actor UsageLimitsContainer {
     private func forgetRow(_ id: String) async throws -> ProviderAccount? {
         await cliProxySync.changes.acquire()
         defer { cliProxySync.changes.release() }
-        guard let account = await repository.accounts().first(where: { $0.id == id }) else {
+        // Also a hidden one: a pass can hide the account between the tap and this lock, and without
+        // a record it would return as soon as the server enables it again.
+        guard let account = try await repository.allUsage().map(\.account).first(where: { $0.id == id }) else {
             try await repository.remove(id: id)
             return nil
         }

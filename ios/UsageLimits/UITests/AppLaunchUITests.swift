@@ -1187,17 +1187,18 @@ final class AppLaunchUITests: XCTestCase {
         let connect = app.buttons["cliproxy-connect"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
 
-        XCTAssertTrue(scrollTo(connect, in: app))
-        connect.tap()
-        XCTAssertTrue(app.staticTexts["Enter the address of the server."].waitForExistence(timeout: 10))
-
-        XCTAssertTrue(scrollTo(address, in: app))
-        address.tap()
-        address.typeText("https://proxy.example.test/management.html")
         let emptyKey = key.value as? String
         XCTAssertTrue(scrollTo(key, in: app))
         key.tap()
         key.typeText("wrong")
+        XCTAssertTrue(scrollTo(connect, in: app))
+        connect.tap()
+        XCTAssertTrue(app.staticTexts["Enter the address of the server."].waitForExistence(timeout: 10))
+        XCTAssertNotEqual(key.value as? String, emptyKey, "nothing was sent, so the key stays")
+
+        XCTAssertTrue(scrollTo(address, in: app))
+        address.tap()
+        address.typeText("https://proxy.example.test/management.html")
         XCTAssertTrue(scrollTo(connect, in: app))
         connect.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "30 minutes"))

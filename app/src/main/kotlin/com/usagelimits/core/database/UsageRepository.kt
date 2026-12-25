@@ -360,12 +360,10 @@ class UsageRepository(
 
     /** Claims and clears together, ordered against every snapshot commit and account removal. */
     suspend fun claimPendingResetConfirmations(): Set<String> = transactions.inTransaction {
-        // One of a hidden account waits until the account is back.
-        val pending = accountDao.getAll().filter {
-            it.pendingResetConfirmationAt != null && it.toDomain()?.isCliProxyHidden != true
-        }
+        val pending = accountDao.getAll().filter { it.pendingResetConfirmationAt != null }
         for (account in pending) accountDao.upsert(account.copy(pendingResetConfirmationAt = null))
-        pending.mapTo(linkedSetOf()) { it.localId }
+        // That of a hidden account is dropped: when the account returns, its reset is old news.
+        pending.filter { it.toDomain()?.isCliProxyHidden != true }.mapTo(linkedSetOf()) { it.localId }
     }
 
     private fun AccountEntity.isSynced(): Boolean = toDomain()?.isCliProxy == true

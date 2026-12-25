@@ -62,6 +62,20 @@ final class PinnedAccountsVectorsTests: XCTestCase {
         try rejected([nested])
     }
 
+    /// A hidden pinned account came back, so four pins are stored and three count.
+    func testASwitchIsOnOnlyForAPinInUse() {
+        func switches(_ stored: [String]) -> [Bool] {
+            ["h", "a", "b", "c"].map {
+                PinnedAccounts.pinSwitch(for: $0, stored: stored, visible: ["h", "a", "b", "c"]).isOn
+            }
+        }
+        XCTAssertEqual(switches(["h", "a", "b", "c"]), [true, true, true, false])
+        XCTAssertEqual(switches(["h", "b", "c"]), [true, false, true, true])
+        XCTAssertFalse(PinnedAccounts.pinSwitch(for: "c", stored: ["h", "a", "b", "c"], visible: ["h", "a", "b", "c"]).isEnabled)
+        XCTAssertTrue(PinnedAccounts.pinSwitch(for: "a", stored: ["h", "a", "b"], visible: ["h", "a", "b", "c"]).isEnabled)
+        XCTAssertTrue(PinnedAccounts.pinSwitch(for: "c", stored: ["h"], visible: ["h", "a", "b", "c"]).isEnabled)
+    }
+
     func testEverySharedVectorSelectsTheExpectedAccounts() throws {
         let file = try SharedVectors.parse(File.self, from: Data(contentsOf: SharedVectors.file("pinned-accounts.json")))
         for vector in file.vectors {

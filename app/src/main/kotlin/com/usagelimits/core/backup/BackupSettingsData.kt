@@ -97,8 +97,23 @@ internal data class BackupSettingsData(
         require(providerIcons.all(::knownIcon))
     }
 
-    fun restore(ids: Map<String, String>, current: AppSettings): AppSettings {
+    /**
+     * [synced] and [hidden] are the visible and hidden accounts of a CLIProxyAPI server. A backup
+     * knows nothing about them, so those it did not match keep their pins; hidden ones do not count
+     * against the limit.
+     */
+    fun restore(
+        ids: Map<String, String>,
+        current: AppSettings,
+        synced: Set<String> = emptySet(),
+        hidden: Set<String> = emptySet(),
+    ): AppSettings {
         val replaced = ids.values.toSet()
+        val restoredPins = pins.map(ids::getValue).distinct()
+        var free = MAX_PINNED_ACCOUNTS - restoredPins.count { it !in hidden }
+        val keptPins = current.pinnedAccountIds.filter { id ->
+            id !in replaced && (id in hidden || (id in synced && free-- > 0))
+        }
         return current.copy(
             syncIntervalMinutes = syncIntervalMinutes,
             notifyBelow20Percent = notifyBelow20Percent,
@@ -115,7 +130,7 @@ internal data class BackupSettingsData(
             providerIcons = providerIcons,
             percentDisplay = percentDisplay,
             statusIconsEnabled = statusIconsEnabled,
-            pinnedAccountIds = pins.map(ids::getValue),
+            pinnedAccountIds = restoredPins + keptPins,
             showCreditPinsOnLockScreen = false,
             appTheme = appTheme,
             textFont = textFont,

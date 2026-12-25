@@ -58,22 +58,27 @@ private val Context.cliProxyDataStore by preferencesDataStore(
 internal class CliProxyStore(private val dataStore: DataStore<Preferences>) {
     constructor(context: Context) : this(context.applicationContext.cliProxyDataStore)
 
-    val documents: Flow<CliProxyDocument> = dataStore.data.map { it.document() }.distinctUntilChanged()
+    /** One that cannot be read counts as no server, so the user can connect again. */
+    val documents: Flow<CliProxyDocument> =
+        dataStore.data.map { it.document() ?: CliProxyDocument() }.distinctUntilChanged()
 
     suspend fun read(): CliProxyDocument = documents.first()
 
+    /** Whether the stored state was readable and names no server. */
+    suspend fun saysNoServer(): Boolean = dataStore.data.first().document().let { it != null && it.address == null }
+
     /** Reads and writes as one step. */
     suspend fun update(change: (CliProxyDocument) -> CliProxyDocument) {
-        dataStore.edit { it[DOCUMENT] = json.encodeToString(CliProxyDocument.serializer(), change(it.document())) }
+        dataStore.edit { it[DOCUMENT] = json.encodeToString(CliProxyDocument.serializer(), change(it.document() ?: CliProxyDocument())) }
     }
 
-    /** One that cannot be read counts as no server, so the user can connect again. */
-    private fun Preferences.document(): CliProxyDocument {
+    /** Null when there is something stored that cannot be read. */
+    private fun Preferences.document(): CliProxyDocument? {
         val raw = this[DOCUMENT] ?: return CliProxyDocument()
         return try {
             json.decodeFromString(CliProxyDocument.serializer(), raw)
         } catch (_: IllegalArgumentException) {
-            CliProxyDocument()
+            null
         }
     }
 

@@ -34,8 +34,10 @@
     <string name="cliproxy_error_address_insecure">Die Adresse muss https verwenden. Die App sendet den Schlüssel nicht über http.</string>
     <string name="cliproxy_error_address_credentials">Entferne Benutzername und Passwort aus der Adresse.</string>
     <string name="cliproxy_error_key_missing">Gib den Management-Schlüssel ein.</string>
+    <string name="cliproxy_error_key_invalid">Der Schlüssel enthält unzulässige Zeichen. Kopiere ihn erneut.</string>
     <string name="cliproxy_error_key_unreadable">Der gespeicherte Schlüssel konnte nicht gelesen werden. Gib ihn erneut ein.</string>
     <string name="cliproxy_error_storage">Der Server hat den Schlüssel akzeptiert, aber dieses Gerät konnte ihn nicht speichern. Es wurde nichts geändert.</string>
+    <string name="cliproxy_restore_later">Das Konto kommt mit der nächsten erfolgreichen Synchronisierung zurück.</string>
     <string name="cliproxy_error_restore">Das Konto konnte nicht wiederhergestellt werden. Versuche es erneut.</string>
     <string name="cliproxy_error_remove">Der Server konnte nicht vollständig entfernt werden. Versuche es erneut.</string>
 

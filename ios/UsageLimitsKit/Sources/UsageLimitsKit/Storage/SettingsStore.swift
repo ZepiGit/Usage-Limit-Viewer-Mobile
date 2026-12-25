@@ -14,6 +14,8 @@ public actor SettingsStore {
 
     private let fileURL: URL
     private var current: AppSettings?
+    /// Set while `current` holds a change of `update` that the file does not have.
+    private var isUnsaved = false
 
     /// No I/O here, for the reason given on `AccountRepository.init`: this is constructed on the
     /// launch path, and an actor initialiser runs inline on the thread that built it.
@@ -42,6 +44,7 @@ public actor SettingsStore {
         try encoder.encode(normalised).write(to: fileURL, options: ContainerFile.writingOptions)
 
         current = normalised
+        isUnsaved = false
         return normalised
     }
 
@@ -50,13 +53,14 @@ public actor SettingsStore {
     /// For what belongs to an account that is gone or was merged, so its pin no longer counts
     /// against the limit. Removal stays successful when this write fails; a stale pin on disk is
     /// harmless, because it names an instance that no longer exists. Throws the write error
-    /// afterwards.
+    /// afterwards; the next call writes again, even if it changes nothing more.
     func update(_ change: @Sendable (inout AppSettings) -> Void) throws {
         let before = settings()
         var changed = before
         change(&changed)
-        guard changed != before else { return }
+        guard changed != before || isUnsaved else { return }
         current = changed.normalised()
+        isUnsaved = true
         try save(changed)
     }
 

@@ -28,6 +28,9 @@ internal enum class CliProxyMessage(val sentence: String) {
     INCOMPLETE("Part of the CLIProxyAPI account list could not be read, so no accounts were hidden."),
 }
 
+/** Not a [CliProxyMessage], because nothing was sent and it is never stored; the UI translates it too. */
+internal const val CLIPROXY_KEY_UNREADABLE = "The stored key could not be read. Enter it again."
+
 /** How a request to the server ended. [stopsPass] marks what is about the server, not one account. */
 internal enum class CliProxyOutcome(val message: CliProxyMessage?, val stopsPass: Boolean) {
     /** List only. */
@@ -242,8 +245,9 @@ internal object CliProxyProtocol {
         // A list that was read proves that the server accepted the key.
         received == CliProxyOutcome.COMPLETE || received == CliProxyOutcome.INCOMPLETE -> true
         maySend(stored, minutesSince, CliProxyTrigger.AUTOMATIC) -> true
-        else -> stored == CliProxyOutcome.BANNED &&
-            (received == CliProxyOutcome.KEY_REJECTED || received == CliProxyOutcome.BANNED)
+        // A repeated rejection is a new check with a new time.
+        else -> received == CliProxyOutcome.KEY_REJECTED ||
+            (stored == CliProxyOutcome.BANNED && received == CliProxyOutcome.BANNED)
     }
 
     /** Whole minutes, rounded down also for a time in the future. */

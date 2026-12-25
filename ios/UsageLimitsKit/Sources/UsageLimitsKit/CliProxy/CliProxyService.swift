@@ -10,17 +10,21 @@ public struct CliProxyState: Sendable, Equatable {
     public var checkedAt: Date?
     /// Whether requests are held back after a rejected key or during a ban.
     public var held: Bool
+    /// Whether the stored key is lost, so that nothing can be sent until it is entered again.
+    /// False while the device only cannot open it right now.
+    public var keyUnavailable: Bool
     public var accounts: [CliProxyAccountEntry]
     public var unsupported: [CliProxyUnsupportedType]
 
     public init(
         address: String? = nil, outcome: CliProxyOutcome? = nil, checkedAt: Date? = nil, held: Bool = false,
-        accounts: [CliProxyAccountEntry] = [], unsupported: [CliProxyUnsupportedType] = []
+        keyUnavailable: Bool = false, accounts: [CliProxyAccountEntry] = [], unsupported: [CliProxyUnsupportedType] = []
     ) {
         self.address = address
         self.outcome = outcome
         self.checkedAt = checkedAt
         self.held = held
+        self.keyUnavailable = keyUnavailable
         self.accounts = accounts
         self.unsupported = unsupported
     }
@@ -66,8 +70,10 @@ public struct CliProxyUnsupportedType: Sendable, Equatable {
 public enum CliProxyConnectResult: Sendable, Equatable {
     /// The address cannot be used; nothing was sent.
     case invalidAddress(CliProxyAddressError)
-    /// No usable key was entered, or the address changed without a new key; nothing was sent.
+    /// No key was entered, or the address changed without a new key; nothing was sent.
     case keyMissing
+    /// The entered key has a character no request header can carry; nothing was sent.
+    case keyInvalid
     /// What the server answered. Address and key are stored only for `complete` and `incomplete`.
     case answered(CliProxyOutcome)
     /// The server accepted the key, but the device could not store it. Nothing changed.

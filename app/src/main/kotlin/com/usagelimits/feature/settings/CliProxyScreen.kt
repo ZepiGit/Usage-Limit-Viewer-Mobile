@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -92,6 +93,9 @@ internal fun CliProxyScreen(
                 Credentials(model, changing = false)
             }
             else -> {
+                LaunchedEffect(state.keyUnavailable) {
+                    if (state.keyUnavailable && !model.editing) model.startEditing(address)
+                }
                 Server(model, state, address, nowMs, zone)
                 if (model.editing) Credentials(model, changing = true)
                 Accounts(model, state)
@@ -136,12 +140,15 @@ private fun Credentials(model: CliProxyViewModel, changing: Boolean) {
     var submissions by remember { mutableIntStateOf(0) }
     UsageCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LedgerField(
-                label = stringResource(R.string.cliproxy_address), value = model.address,
-                onValueChange = { model.address = it }, enabled = !model.busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                fieldModifier = Modifier.testTag("cliproxy-address"),
-            )
+            // Until it is refused, a typed address can contain a password.
+            PrivateTextInput {
+                LedgerField(
+                    label = stringResource(R.string.cliproxy_address), value = model.address,
+                    onValueChange = { model.address = it }, enabled = !model.busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                    fieldModifier = Modifier.testTag("cliproxy-address"),
+                )
+            }
             // A new field per submission: the old one's undo history still holds the key.
             key(submissions) {
                 PrivateTextInput {
@@ -161,7 +168,7 @@ private fun Credentials(model: CliProxyViewModel, changing: Boolean) {
                 val entered = managementKey
                 managementKey = ""
                 submissions++
-                model.connect(entered)
+                model.connect(entered, keepKey = { managementKey = entered })
             }, Modifier.fillMaxWidth(), enabled = !model.busy)
         }
     }
@@ -175,13 +182,15 @@ private fun Server(model: CliProxyViewModel, state: CliProxyState, address: Stri
             Text(address, style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
             Column(Announced, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val notice = state.outcome?.notice()
-                if (notice != null) {
+                if (state.keyUnavailable) {
+                    Notice(CliProxyNotice(R.string.cliproxy_error_key_unreadable), UsageColors.Negative)
+                } else if (notice != null) {
                     Notice(notice, if (state.outcome == CliProxyOutcome.INCOMPLETE) UsageColors.Warning else UsageColors.Negative)
                 } else {
                     Text(stringResource(if (state.outcome == null) R.string.cliproxy_not_checked else R.string.cliproxy_connected),
                         style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
                 }
-                if (state.held && state.outcome == CliProxyOutcome.KEY_REJECTED) {
+                if (!state.keyUnavailable && state.held && state.outcome == CliProxyOutcome.KEY_REJECTED) {
                     SmallText(stringResource(R.string.cliproxy_held))
                 }
                 state.checkedAt?.let {
@@ -261,7 +270,7 @@ private fun Progress(model: CliProxyViewModel) {
             Text(stringResource(R.string.cliproxy_working), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
         }
     } else if (notice != null) {
-        Notice(notice, UsageColors.Negative, Announced)
+        Notice(notice, if (notice.failure) UsageColors.Negative else UsageColors.Warning, Announced)
     }
 }
 
