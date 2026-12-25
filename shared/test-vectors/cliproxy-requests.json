@@ -1,9 +1,25 @@
 {
-  "description": "Everything the app may ask a CLIProxyAPI server. 'management' lists the only two routes, relative to base + '/v8/management'. 'allowed' lists the only upstream requests api-call may carry, per provider of the credential; the method and the whole URL must be equal, character for character, and the Authorization header must be exactly 'Bearer $TOKEN$', which the server replaces. An api-call body is { auth_index, method, url, header, data } and nothing else, so never proxy_url, and its header map never has a Host. The management key appears in the outer Authorization header only. Anything else is refused inside the app before a connection is opened: 'denied' holds examples.",
-  "schema": "management: array of { method; route }. allowed: array of { provider; method; url }. denied: array of { name; provider; method; url; authorization }.",
+  "description": "Everything the app may ask a CLIProxyAPI server. Anything else is refused inside the app before a connection is opened; the lists that start with 'denied' hold examples.",
+  "managementRule": "'management' lists the only two routes, relative to base + '/v8/management'. It is an exact allowlist: method and route must be equal, character for character, with no query. The route that returns a server id is not used. The management key appears in the outer Authorization header only.",
+  "upstreamRule": "'allowed' lists the only upstream requests api-call may carry, per provider of the credential. The method and the whole URL must be equal, character for character, and the Authorization header must be exactly 'Bearer $TOKEN$', which the server replaces. All of them are reads, including the three Antigravity POSTs, which ask for the quota summary.",
+  "bodyRule": "An api-call body is { auth_index, method, url, header, data } and nothing else, so never proxy_url. auth_index, method, url and header are required; data is left out when the provider client sends no body. Apart from Authorization, the header map and data are what the provider client sends for a direct account (for example anthropic-beta, Chatgpt-Account-Id, the Antigravity body with the project), minus any Host, whose name compares without case.",
+  "schema": "description, managementRule, upstreamRule and bodyRule: text. management: array of { method; route }. deniedManagement: array of { name; method; route }. allowed: array of { provider; method; url }. denied: array of { name; provider; method; url; authorization }. deniedBodies: array of { name; body: the api-call body, for a claude credential, with the keys auth_index, method, url, header and data as far as the example has them }.",
   "management": [
     {"method": "GET", "route": "/credentials"},
     {"method": "POST", "route": "/requests/api-call"}
+  ],
+  "deniedManagement": [
+    {"name": "downloading a credential file", "method": "GET", "route": "/credentials/download?name=a.json"},
+    {"name": "the configuration", "method": "GET", "route": "/config"},
+    {"name": "the configuration file", "method": "GET", "route": "/config.yaml"},
+    {"name": "verifying credentials", "method": "POST", "route": "/credentials/verify"},
+    {"name": "refreshing credentials", "method": "POST", "route": "/credentials/refresh"},
+    {"name": "deleting credentials", "method": "DELETE", "route": "/credentials"},
+    {"name": "switching a credential on or off", "method": "PATCH", "route": "/credentials/status"},
+    {"name": "uploading a credential", "method": "POST", "route": "/credentials"},
+    {"name": "a query on an allowed route", "method": "GET", "route": "/credentials?page=1"},
+    {"name": "the usage queue", "method": "GET", "route": "/observability/usage/queue"},
+    {"name": "another method on an allowed route", "method": "GET", "route": "/requests/api-call"}
   ],
   "allowed": [
     {"provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage"},
@@ -31,6 +47,21 @@
     {"name": "loadCodeAssist", "provider": "antigravity", "method": "POST", "url": "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "authorization": "Bearer $TOKEN$"},
     {"name": "a provider without support", "provider": "kimi", "method": "GET", "url": "https://api.kimi.com/coding/v1/usages", "authorization": "Bearer $TOKEN$"},
     {"name": "a real credential instead of the placeholder", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "authorization": "Bearer secret"},
-    {"name": "the placeholder with something added", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "authorization": "Bearer $TOKEN$ x"}
+    {"name": "the placeholder with something added", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "authorization": "Bearer $TOKEN$ x"},
+    {"name": "an uppercase host", "provider": "claude", "method": "GET", "url": "https://API.anthropic.com/api/oauth/usage", "authorization": "Bearer $TOKEN$"},
+    {"name": "an explicit default port", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com:443/api/oauth/usage", "authorization": "Bearer $TOKEN$"},
+    {"name": "userinfo before the host", "provider": "claude", "method": "GET", "url": "https://user@api.anthropic.com/api/oauth/usage", "authorization": "Bearer $TOKEN$"},
+    {"name": "a fragment", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage#x", "authorization": "Bearer $TOKEN$"},
+    {"name": "a lowercase bearer", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "authorization": "bearer $TOKEN$"},
+    {"name": "two spaces after Bearer", "provider": "claude", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "authorization": "Bearer  $TOKEN$"},
+    {"name": "GET on an Antigravity quota URL", "provider": "antigravity", "method": "GET", "url": "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", "authorization": "Bearer $TOKEN$"},
+    {"name": "xAI billing with another query", "provider": "xai", "method": "GET", "url": "https://cli-chat-proxy.grok.com/v1/billing?format=tokens", "authorization": "Bearer $TOKEN$"}
+  ],
+  "deniedBodies": [
+    {"name": "a proxy_url", "body": {"auth_index": "00000000000000a1", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "header": {"Authorization": "Bearer $TOKEN$"}, "proxy_url": "http://proxy.example.test"}},
+    {"name": "a Host header", "body": {"auth_index": "00000000000000a1", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "header": {"Authorization": "Bearer $TOKEN$", "Host": "api.anthropic.com"}}},
+    {"name": "a Host header in another case", "body": {"auth_index": "00000000000000a1", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "header": {"Authorization": "Bearer $TOKEN$", "hOsT": "api.anthropic.com"}}},
+    {"name": "no auth_index", "body": {"method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "header": {"Authorization": "Bearer $TOKEN$"}}},
+    {"name": "an unknown extra field", "body": {"auth_index": "00000000000000a1", "method": "GET", "url": "https://api.anthropic.com/api/oauth/usage", "header": {"Authorization": "Bearer $TOKEN$"}, "note": "x"}}
   ]
 }
