@@ -58,10 +58,10 @@ public actor AccountRepository {
 
         /// Takes over `new`, which has this row's id.
         mutating func resave(_ new: ProviderAccount) {
-            let becomesDirect = account.isCliProxy && !new.isCliProxy
+            let changesSides = account.isCliProxy != new.isCliProxy
             account = AccountRepository.resaved(new, over: account)
-            // What the last reading says about the sign-in is about the one on the server.
-            if becomesDirect { snapshot = snapshot?.withoutConnection() }
+            // The last reading was made with the other sign-in, the app's own or the server's.
+            if changesSides { snapshot = snapshot?.withoutConnection() }
         }
 
         mutating func retainHistory(adding new: [UsageSample] = [], at time: Date) {

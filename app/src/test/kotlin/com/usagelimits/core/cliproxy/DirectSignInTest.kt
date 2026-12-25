@@ -15,6 +15,7 @@ import com.usagelimits.core.backup.usageRef
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.WidgetConfigEntity
 import com.usagelimits.core.model.ConnectionStatus
+import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.WidgetScope
@@ -86,18 +87,63 @@ class DirectSignInTest {
         assertEquals(listOf(direct.localId), app.repository.allAccounts().map { it.localId })
     }
 
-    @Test fun `a sign-in needed on the server is not said about the direct one that replaces it`() = run { app ->
-        shadowOf(app.context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val manager = app.context.getSystemService(NotificationManager::class.java)
-        val alerts = NotificationPublisher(
-            app.context, app.settings, app.db.notificationDao(), now = { app.now }, transactions = app.transactions,
+    /** Dismisses what is there, evaluates the alerts and returns what that posts. */
+    private suspend fun CliProxyTestApp.posted(): List<String> {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancelAll()
+        NotificationPublisher(context, settings, db.notificationDao(), now = { now }, transactions = transactions)
+            .publishFor(repository::accountUsageOnce)
+        return manager.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+    }
+
+    /** An account from a backup, which has no sign-in. */
+    private suspend fun CliProxyTestApp.restored(): ProviderAccount {
+        val document = BackupDocument(
+            1, listOf(BackupUsage("claude", "uuid-one", null, null)), emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap()), emptyList(),
         )
-        /** Dismisses what is there and returns what this evaluation posts. */
-        suspend fun posted(): List<String> {
-            manager.cancelAll()
-            alerts.publishFor(app.repository::accountUsageOnce)
-            return manager.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
-        }
+        backup(this).applyDocument(document, emptyMap())
+        return repository.accounts().single()
+    }
+
+    @Test fun `the missing sign-in of a restored account is not said about the one on the server`() = run { app ->
+        val id = app.restored().localId
+        assertFalse(app.engine.syncAccount(id).success)
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, app.repository.snapshot(id)!!.connectionStatus)
+        assertEquals(listOf("uuid-one needs to be reconnected"), app.posted())
+
+        app.server.add()
+        app.server.usageAnswer = app.server.delivered(429, "")
+        app.connect()
+        assertTrue("taken over", app.repository.account(id)!!.isCliProxy)
+        assertEquals("the server's sign-in works", emptyList<String>(), app.posted())
+        val reading = app.repository.snapshot(id)!!
+        assertEquals(SnapshotStatus.FAILED, reading.status)
+        assertEquals(ConnectionStatus.UNKNOWN, reading.connectionStatus)
+
+        app.server.files = listOf(app.server.entry("a", needsSignIn = true))
+        app.pass()
+        assertEquals("a real one", listOf("a***@example.test needs a new sign-in in CLIProxyAPI"), app.posted())
+    }
+
+    @Test fun `a direct reading that ends after the server took over the account is not stored`() = run { app ->
+        val before = app.restored()
+        app.server.add()
+        app.connect()
+        assertTrue("taken over", app.repository.account(before.localId)!!.isCliProxy)
+        val reading = app.repository.snapshot(before.localId)!!
+        app.now += 60_000
+
+        // The refresh read the row before it was taken over.
+        assertFalse(app.engine.syncAccount(before).success)
+        assertEquals("a failure", reading, app.repository.snapshot(before.localId))
+        app.credentials.save(before.credentialReference, OAuthCredentials("direct-token", null, null, null))
+        assertTrue(app.engine.syncAccount(before).success)
+        assertEquals("a success", reading, app.repository.snapshot(before.localId))
+    }
+
+    @Test fun `a sign-in needed on the server is not said about the direct one that replaces it`() = run { app ->
         app.server.add()
         app.connect()
         val id = app.repository.accounts().single().localId
@@ -111,10 +157,10 @@ class DirectSignInTest {
         assertEquals(ConnectionStatus.RECONNECT_REQUIRED, synced.connectionStatus)
         assertEquals(SnapshotStatus.FAILED, synced.status)
         assertEquals(1, synced.windows.size)
-        assertEquals(listOf("a***@example.test needs a new sign-in in CLIProxyAPI"), posted())
+        assertEquals(listOf("a***@example.test needs a new sign-in in CLIProxyAPI"), app.posted())
 
         assertEquals(id, app.signIn().localId)
-        assertEquals("before the next read", emptyList<String>(), posted())
+        assertEquals("before the next read", emptyList<String>(), app.posted())
         assertEquals(
             "only the connection and the message go",
             synced.copy(connectionStatus = ConnectionStatus.UNKNOWN, errorMessage = null), app.repository.snapshot(id),
@@ -122,7 +168,7 @@ class DirectSignInTest {
 
         app.direct.expired = true
         assertFalse(app.engine.syncAccount(id).success)
-        assertEquals("a real expiry", listOf("a***@example.test needs to be reconnected"), posted())
+        assertEquals("a real expiry", listOf("a***@example.test needs to be reconnected"), app.posted())
         val expired = app.repository.snapshot(id)
         app.signIn()
         assertEquals("from direct to direct nothing changes", expired, app.repository.snapshot(id))

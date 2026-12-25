@@ -247,8 +247,9 @@ class UsageRepository(
     /**
      * Writes the row of [account] as it is. Its place in the list and pending confirmation stay.
      *
-     * When a synced account becomes a direct one, its last reading stays, but not what it says about
-     * the connection: that was the sign-in on the server, and the new one has not been tried yet.
+     * When an account changes between its own sign-in and the one on a CLIProxyAPI server, its last
+     * reading stays, but not what it says about the connection: that was the other sign-in, and the
+     * one that counts now has not been tried yet.
      */
     internal suspend fun saveAccount(account: ProviderAccount) = transactions.inTransaction {
         val existing = accountDao.getById(account.localId)
@@ -271,7 +272,7 @@ class UsageRepository(
                 pendingResetConfirmationAt = existing?.pendingResetConfirmationAt,
             ),
         )
-        if (existing?.isSynced() == true && !account.isCliProxy) {
+        if (existing != null && existing.isSynced() != account.isCliProxy) {
             snapshotDao.getForAccount(account.localId)?.let {
                 snapshotDao.upsert(it.copy(connectionStatus = ConnectionStatus.UNKNOWN.name, errorMessage = null))
             }

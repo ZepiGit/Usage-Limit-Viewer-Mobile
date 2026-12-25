@@ -468,10 +468,49 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(pinnedText(), "Sign-in expired")
     }
 
-    /// Break `becomesDirect` in `AccountRepository`, by always clearing: the other rows lose it too.
-    func testOnlyTheStepFromSyncedToDirectClearsTheConnection() async throws {
+    /// Clear only from synced to direct in `Stored.resave`: after the 429 the app asks for a new
+    /// sign-in on the server, where nothing is wrong.
+    func testARestoredAccountTheServerTakesOverAsksForNoSignIn() async throws {
         let app = app()
-        for (wasSynced, isSynced) in [(true, false), (true, true), (false, false)] {
+        let archive = try BackupArchive(
+            accounts: [claude("x", external: "uuid-one", reference: "x")], credits: [], settings: AppSettings(),
+            layouts: [])
+        try await app.restoreBackup(archive, presets: presets)
+        let stored = await app.usage()
+        let restored = try XCTUnwrap(stored.first?.account)
+        try await app.save(settings: AppSettings(statusIconsEnabled: true, pinnedAccountKeys: [restored.pinKey]))
+        _ = try await app.refresh()
+        let said = try await deliver(app)
+        XCTAssertEqual(said.map(\.line), ["uuid-one needs to be reconnected"])
+        XCTAssertEqual(pinnedText(), "Sign-in expired")
+
+        await world.set(files: [.one])
+        await world.set(usageStatus: 429)
+        let result = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
+        XCTAssertEqual(result, .answered(.complete))
+        let usage = await app.usage()
+        XCTAssertEqual(usage.map(\.account.id), [restored.id])
+        XCTAssertEqual(usage.first?.account.isCliProxy, true)
+        XCTAssertEqual(usage.first?.snapshot?.errorMessage, StoredMessage.rateLimitedPauseMessage)
+        XCTAssertEqual(usage.first?.snapshot?.connectionStatus, .unknown)
+        let news = try await deliver(app)
+        XCTAssertEqual(news, [])
+        XCTAssertEqual(pinnedText(), "Error")
+
+        // One that is really needed there is still announced.
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }])
+        _ = try await app.refresh()
+        let needed = try await deliver(app)
+        XCTAssertEqual(needed.map(\.line), ["uuid-one needs a new sign-in in CLIProxyAPI"])
+    }
+
+    /// Break `changesSides` in `AccountRepository`: always true, the rows that stay lose their
+    /// connection too; for one direction only, the other one keeps it.
+    ///
+    /// Break the comparison with `synced` in `apply`: the late reading asks for a sign-in again.
+    func testOnlyAChangeOfSidesClearsTheConnection() async throws {
+        let app = app()
+        for (wasSynced, isSynced) in [(true, false), (false, true), (true, true), (false, false)] {
             for isMerged in [true, false] {
                 let name = "synced \(wasSynced) to \(isSynced), merged \(isMerged)"
                 func row(synced: Bool, email: String) -> ProviderAccount {
@@ -488,9 +527,17 @@ final class CliProxySyncTests: XCTestCase {
 
                 let usage = await app.usage().first { $0.account.id == name }
                 XCTAssertEqual(usage?.account.email, "new@example.test", name)
-                let isCleared = wasSynced && !isSynced
+                let isCleared = wasSynced != isSynced
                 XCTAssertEqual(usage?.snapshot?.connectionStatus, isCleared ? .unknown : .reconnectRequired, name)
                 XCTAssertEqual(usage?.snapshot?.errorMessage, isCleared ? nil : message, name)
+
+                guard isSynced, !wasSynced else { continue }
+                // A direct reading that was under way when the row changed.
+                await RepositorySink(repository: app.repository).record(
+                    .failure(accountID: name, message: message), at: now, accountCreatedAt: now,
+                    accountInstanceID: usage?.account.instanceID)
+                let late = await app.usage().first { $0.account.id == name }
+                XCTAssertEqual(late, usage, name)
             }
         }
     }

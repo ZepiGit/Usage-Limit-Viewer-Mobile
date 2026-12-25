@@ -593,7 +593,8 @@ final class UsageStore: ObservableObject {
             }
             accounts = report.usage
             await reloadCredits(from: container)
-            lastError = report.serverFailure
+            // The user may not have read an earlier error yet, and did not ask for this refresh.
+            if origin != .signIn { lastError = report.serverFailure }
 
             // Posted from the foreground too, not only from the background task. A user who
             // opens the app and pulls to refresh should hear about a limit that has just run
