@@ -116,9 +116,12 @@ public actor AccountRepository {
 
     // MARK: - Reading
 
+    // Every read leaves out the accounts a CLIProxyAPI server disabled or dropped, except
+    // `allUsage()`.
+
     public func accounts() -> [ProviderAccount] {
         ensureLoaded()
-        return ordered().map(\.account)
+        return visible().map(\.account)
     }
 
     public func usage() -> [AccountUsage] {
@@ -137,15 +140,30 @@ public actor AccountRepository {
         return orderedUsage()
     }
 
+    /// `checkedUsage()` with the hidden accounts, for whoever changes the register as a whole:
+    /// the server's list, a sign-in, a backup.
+    func allUsage() throws -> [AccountUsage] {
+        try requireLoaded()
+        return ordered().map(Self.reading)
+    }
+
     private func orderedUsage() -> [AccountUsage] {
-        ordered().map {
-            AccountUsage(account: $0.account, snapshot: $0.snapshot, automaticSyncNotBefore: $0.automaticSyncNotBefore)
-        }
+        visible().map(Self.reading)
+    }
+
+    private static func reading(_ stored: Stored) -> AccountUsage {
+        AccountUsage(
+            account: stored.account, snapshot: stored.snapshot, automaticSyncNotBefore: stored.automaticSyncNotBefore)
+    }
+
+    private func visible() -> [Stored] {
+        ordered().filter { !$0.account.isCliProxyHidden }
     }
 
     public func history(accountID: String) throws -> [UsageSample] {
         try requireLoaded()
-        guard let samples = records[accountID]?.samples else { return [] }
+        guard let stored = records[accountID], !stored.account.isCliProxyHidden,
+              let samples = stored.samples else { return [] }
         return UsageTrends.retained(samples: samples, now: now())
     }
 
@@ -182,15 +200,53 @@ public actor AccountRepository {
         var stored: Stored
         if let existing = records[account.id] {
             stored = existing
-            stored.account = account.with(instanceID: existing.account.instanceID)
-            if let success = existing.account.lastSuccessfulSync, success != account.lastSuccessfulSync {
-                stored.account = stored.account.withSync(plan: account.plan, lastSuccessfulSync: success)
-            }
+            stored.account = Self.resaved(account, over: existing.account)
         } else {
             stored = Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
         }
         // A pasted key has already returned a reading. Commit it with the login, not in a second write.
         if let initialUsage { stored.record(initialUsage, at: time ?? now()) }
+        updated[account.id] = stored
+        try persist(updated)
+    }
+
+    /// `account` as the row that already holds it stores it.
+    private static func resaved(_ account: ProviderAccount, over existing: ProviderAccount) -> ProviderAccount {
+        let kept = account.with(instanceID: existing.instanceID)
+        guard let success = existing.lastSuccessfulSync, success != account.lastSuccessfulSync else { return kept }
+        return kept.withSync(plan: account.plan, lastSuccessfulSync: success)
+    }
+
+    /// Saves and deletes several accounts in one file replacement, or changes nothing. A saved
+    /// account that exists keeps its instance, reading, history and place.
+    func merge(_ accounts: [ProviderAccount], removing ids: [String] = []) throws {
+        try requireLoaded()
+        var updated = records
+        var isChanged = false
+        for id in ids where updated.removeValue(forKey: id) != nil { isChanged = true }
+        for account in accounts {
+            var stored = updated[account.id]
+                ?? Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
+            let saved = Self.resaved(account, over: stored.account)
+            guard updated[account.id] == nil || saved != stored.account else { continue }
+            stored.account = saved
+            updated[account.id] = stored
+            isChanged = true
+        }
+        if isChanged { try persist(updated) }
+    }
+
+    /// Stores the organization a direct Claude account turned out to belong to, unless the row
+    /// was replaced or learned one meanwhile.
+    func learnWorkspace(_ workspace: String, of account: ProviderAccount) throws {
+        try requireLoaded()
+        guard var stored = records[account.id], !stored.account.isCliProxy,
+              stored.account.instanceID == account.instanceID, stored.account.createdAt == account.createdAt,
+              stored.account.attributes[CliProxyAttribute.workspace] == nil else { return }
+        var attributes = stored.account.attributes
+        attributes[CliProxyAttribute.workspace] = workspace
+        stored.account = stored.account.with(attributes: attributes)
+        var updated = records
         updated[account.id] = stored
         try persist(updated)
     }
@@ -234,7 +290,16 @@ public actor AccountRepository {
     /// two apart, which it could not if the windows were simply gone.
     public func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date? = nil,
                        accountInstanceID: String? = nil) throws {
+        try record(outcome, at: time, accountCreatedAt: accountCreatedAt,
+                   accountInstanceID: accountInstanceID, synced: nil)
+    }
+
+    /// - Parameter synced: whether the reading came through the CLIProxyAPI server. It is dropped
+    ///   when the account has changed sides since, because it says nothing about the other one.
+    func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date?,
+                accountInstanceID: String?, synced: Bool?) throws {
         try requireLoaded()
+        if let synced, let stored = records[outcome.accountID], stored.account.isCliProxy != synced { return }
         var updated = records
         switch outcome {
         case .success(let accountID, let result):
@@ -278,22 +343,26 @@ public actor AccountRepository {
     /// asked for no longer holds: an earlier build stored every 403 as an expired sign-in.
     /// Anything else says nothing about the sign-in and keeps what was known.
     private static func connectionStatus(afterFailure message: String, previous: ConnectionStatus?) -> ConnectionStatus {
+        if message == CliProxyMessage.signInRequired.text { return .reconnectRequired }
         if ConnectionStatus.legacy(status: .failed, message: message) == .reconnectRequired { return .reconnectRequired }
         if message == StoredMessage.accessDeniedMessage, previous == .reconnectRequired { return .unknown }
         return previous ?? .unknown
     }
 
     /// Clears all pending marks in the same atomic register replacement before returning them.
+    /// The mark of a hidden account is cleared too, so that its return does not celebrate an old reset.
     public func claimPendingResetConfirmations() throws -> Set<String> {
         try requireLoaded()
         var updated = records
         var claimed = Set<String>()
+        var isChanged = false
         for (id, var stored) in records where stored.pendingResetConfirmationAt != nil {
             stored.pendingResetConfirmationAt = nil
             updated[id] = stored
-            claimed.insert(id)
+            isChanged = true
+            if !stored.account.isCliProxyHidden { claimed.insert(id) }
         }
-        if !claimed.isEmpty { try persist(updated) }
+        if isChanged { try persist(updated) }
         return claimed
     }
 
@@ -306,13 +375,28 @@ public actor AccountRepository {
     /// Ids this caller does not know about are left alone: an account added on another screen
     /// while the overview was open keeps whatever place it had rather than being renumbered to
     /// the front. Same rule as the Android repository.
+    ///
+    /// A hidden account is not among `ids` either, but it keeps its position between the others
+    /// for the day it comes back.
     public func reorder(ids: [String]) throws {
         try requireLoaded()
         var updated = records
-        for (index, id) in ids.enumerated() {
-            guard var stored = updated[id] else { continue }
-            stored.sortOrder = index
-            updated[id] = stored
+        var seen = Set<String>()
+        let wanted = ids.filter { records[$0] != nil && seen.insert($0).inserted }
+        var next = wanted.makeIterator()
+        var position = 0
+        for row in ordered() {
+            let id: String
+            if seen.contains(row.account.id) {
+                guard let moved = next.next() else { break }
+                id = moved
+            } else if row.account.isCliProxyHidden {
+                id = row.account.id
+            } else {
+                continue
+            }
+            updated[id]?.sortOrder = position
+            position += 1
         }
         try persist(updated)
     }
@@ -396,7 +480,8 @@ public struct RepositorySink: SyncSink {
     }
 
     public func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date, accountInstanceID: String?) async {
-        try? await repository.record(outcome, at: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID)
+        try? await repository.record(
+            outcome, at: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID, synced: false)
     }
 
     public func automaticSyncNotBefore(accountID: String) async -> TimeInterval? {

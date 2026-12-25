@@ -136,13 +136,17 @@ public actor NotificationLedger {
     /// A cancelled caller claims nothing. Checked here, in the same isolated step as the claim,
     /// because every wait before it (the account read, the settings read, the hop to this actor)
     /// is a moment a background refresh can be told to stop.
+    ///
+    /// `hidden` are the ids of stored accounts that are shown nowhere and so not in `accounts`.
+    /// What was said about them stays remembered, or their return would say it again.
     public func evaluateAndClaim(
         accounts: [AccountSummary],
         settings: NotificationSettings,
         percentDisplay: PercentDisplay,
         texts: any NotificationTexts = EnglishNotificationTexts(),
         credits: [CreditEntry]? = nil,
-        staleAfter: TimeInterval = AppSettings().staleAfter
+        staleAfter: TimeInterval = AppSettings().staleAfter,
+        hidden: Set<String> = []
     ) throws -> [NotificationEvaluator.Event] {
         try Task.checkCancellation()
         let time = now()
@@ -151,7 +155,7 @@ public actor NotificationLedger {
             percentDisplay: percentDisplay, texts: texts)
 
         var candidate = stored
-        var posts = Self.advance(&candidate, with: outcome, at: time)
+        var posts = Self.advance(&candidate, with: outcome, at: time, hidden: hidden)
         // A failed register read is not an empty register. Keep its episodes until a readable
         // list can tell us which accounts were removed. The active flag itself claims the edge.
         if let credits {
@@ -191,7 +195,8 @@ public actor NotificationLedger {
     static func advance(
         _ memory: inout Stored,
         with outcome: NotificationEvaluator.Outcome,
-        at time: Date
+        at time: Date,
+        hidden: Set<String> = []
     ) -> [NotificationEvaluator.Event] {
         memory.states = outcome.states
         var claimed: [NotificationEvaluator.Event] = []
@@ -206,7 +211,7 @@ public actor NotificationLedger {
         // previously dismissed findings as soon as the quiet interval ended.
         if outcome.quiet { return [] }
 
-        var shown: [String: Standing] = [:]
+        var shown = memory.standing.filter { hidden.contains($0.value.accountId) }
         var seen = Set<String>()
         var changed: [NotificationEvaluator.Event] = []
         for finding in outcome.standing where seen.insert(finding.key).inserted {

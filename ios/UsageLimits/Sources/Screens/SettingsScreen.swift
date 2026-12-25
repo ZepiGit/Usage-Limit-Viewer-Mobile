@@ -31,6 +31,8 @@ struct SettingsScreen: View {
                         settingsPage { backupSettings }.navigationTitle("Backup & privacy")
                     }
                     .accessibilityIdentifier("settings-backup")
+                    NavigationLink("CLIProxyAPI") { CliProxyScreen() }
+                        .accessibilityIdentifier("settings-cliproxy")
                 }
                 .listRowBackground(colors.surface)
 
@@ -361,18 +363,13 @@ struct SettingsScreen: View {
     private func pinBinding(for pinKey: String) -> Binding<Bool> {
         Binding(
             get: { store.settings.pinnedAccountKeys.contains(pinKey) },
-            set: { setPinned($0, pinKey: pinKey) })
-    }
-
-    private func setPinned(_ pinned: Bool, pinKey: String) {
-        if pinned {
-            let selected = selectedPinKeys
-            guard !store.settings.pinnedAccountKeys.contains(pinKey),
-                selected.count < PinnedAccounts.limit else { return }
-            store.settings.pinnedAccountKeys = selected + [pinKey]
-        } else {
-            store.settings.pinnedAccountKeys.removeAll { $0 == pinKey }
-        }
+            set: { pinned in
+                if pinned {
+                    Task { await store.pin(pinKey) }
+                } else {
+                    store.settings.pinnedAccountKeys.removeAll { $0 == pinKey }
+                }
+            })
     }
 
     private var warningTitle: String {

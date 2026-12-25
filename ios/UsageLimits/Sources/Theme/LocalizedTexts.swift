@@ -81,6 +81,10 @@ struct LocalizedNotificationTexts: NotificationTexts {
     func needsReconnect(name: String) -> String {
         String(localized: "\(name) needs to be reconnected")
     }
+
+    func needsServerSignIn(name: String) -> String {
+        String(localized: "\(name) needs a new sign-in in CLIProxyAPI")
+    }
 }
 
 /// The kit's spoken ring wording uses the app's catalog-backed `PercentText`.
@@ -93,6 +97,7 @@ struct LocalizedPercentTexts: PercentTexts {
 struct LocalizedPinnedAccountTexts: PinnedAccountTexts {
     var error: String { String(localized: "Error") }
     var signInExpired: String { String(localized: "Sign-in expired") }
+    var signInNeeded: String { String(localized: "Sign-in needed") }
     var exhausted: String { String(localized: "Exhausted") }
     var unknown: String { String(localized: "Unknown") }
     var outdated: String { String(localized: "Stale") }
@@ -195,6 +200,8 @@ enum DisplayText {
             // The advice is the detail of the malformed-response sentence, so it keeps that frame.
             let advice = String(localized: "loadCodeAssist returned no GCP project id. If this account has never used Antigravity, sign in to the desktop client once to provision it, then add it here.")
             return String(localized: "The provider answered in a shape this app does not understand (\(advice)).")
+        case .signInAmbiguous:
+            return String(localized: "This account cannot be told apart from another one that is already here. Nothing was changed.")
         case .noKeyEntered:
             return String(localized: "No key was entered.")
         case .keyRejected(let status):
@@ -223,7 +230,48 @@ enum DisplayText {
             return String(localized: "The account does not name a provider.")
         case .providerNotRegistered(let id):
             return String(localized: "No provider is registered for provider id \"\(id)\".")
+        case .cliProxy(let message):
+            return cliProxy(message)
         }
+    }
+
+    static func cliProxy(_ message: CliProxyMessage) -> String {
+        switch message {
+        case .keyRejected:
+            return String(localized: "CLIProxyAPI rejected the management key. Check it in Settings.")
+        case .banned:
+            return String(localized: "CLIProxyAPI has blocked this device's address for a while after failed sign-ins.")
+        case .remoteDisabled:
+            return String(localized: "Remote management is not available in CLIProxyAPI. Check that it is turned on and has a key.")
+        case .blocked:
+            return String(localized: "Access to the CLIProxyAPI server was blocked.")
+        case .notFound:
+            return String(localized: "No CLIProxyAPI management API was found at this address.")
+        case .redirected:
+            return String(localized: "The CLIProxyAPI address redirects elsewhere. Enter the final address in Settings.")
+        case .serverError:
+            return String(localized: "The CLIProxyAPI server reported an error.")
+        case .unreachable:
+            return String(localized: "The CLIProxyAPI server could not be reached.")
+        case .invalidResponse:
+            return String(localized: "The CLIProxyAPI server sent an unexpected answer.")
+        case .credentialUnavailable:
+            return String(localized: "CLIProxyAPI could not use its sign-in for this account.")
+        case .relayFailed:
+            return String(localized: "CLIProxyAPI could not reach the provider.")
+        case .providerRefused:
+            return String(localized: "The provider refused CLIProxyAPI's sign-in for this account.")
+        case .signInRequired:
+            return String(localized: "Sign in to this account again in CLIProxyAPI.")
+        case .incomplete:
+            return String(localized: "Part of the CLIProxyAPI account list could not be read, so no accounts were hidden.")
+        }
+    }
+
+    /// The short mark of an account whose sign-in no longer works. One that is read through
+    /// CLIProxyAPI cannot be reconnected in the app.
+    static func reconnect(status: String?) -> String {
+        StoredMessage.comesFromCliProxy(status) ? String(localized: "Sign-in needed") : String(localized: "Reconnect")
     }
 
     /// The state of a choice, for VoiceOver.

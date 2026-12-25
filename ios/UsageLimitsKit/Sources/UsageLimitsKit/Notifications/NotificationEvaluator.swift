@@ -315,7 +315,10 @@ public enum NotificationEvaluator {
                     // condition differently is the divergence this shared kit exists to stop.
                     findings.append(Event(
                         accountId: id, key: "\(id)|needs-reconnect",
-                        line: texts.needsReconnect(name: account.label), isStanding: true))
+                        line: StoredMessage.comesFromCliProxy(snapshot.errorMessage)
+                            ? texts.needsServerSignIn(name: account.label)
+                            : texts.needsReconnect(name: account.label),
+                        isStanding: true))
                 }
                 if !muted {
                     appendCreditsAvailableFinding(

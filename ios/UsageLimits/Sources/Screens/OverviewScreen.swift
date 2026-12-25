@@ -368,7 +368,9 @@ struct OverviewAccountContent: View {
                         expired: expired, calendar: calendar, preview: preview)
                 }
                 if expired {
-                    Text("Sign-in expired · showing last known data")
+                    Text(verbatim: StoredMessage.comesFromCliProxy(account.statusMessage)
+                        ? String(localized: "Sign-in needed · showing last known data")
+                        : String(localized: "Sign-in expired · showing last known data"))
                         .usageFont(.small).foregroundStyle(colors.negativeText)
                 }
                 if !expired || account.statusMessage != NotificationEvaluator.signInExpiredMessage,
@@ -397,7 +399,7 @@ struct OverviewAccountContent: View {
                 .fill(severity == .medium ? Color.clear : colors.accent(severity))
                 .overlay(Circle().stroke(colors.accent(severity), lineWidth: severity == .medium ? 1.5 : 0))
                 .frame(width: 8, height: 8)
-                .accessibilityLabel(expired ? String(localized: "Reconnect") : SeverityPalette.label(severity))
+                .accessibilityLabel(expired ? DisplayText.reconnect(status: account.statusMessage) : SeverityPalette.label(severity))
                 .accessibilityIdentifier("overview-mark-\(account.id)")
         }
     }

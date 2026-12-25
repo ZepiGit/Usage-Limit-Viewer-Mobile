@@ -11,6 +11,7 @@ final class PinnedAccountInlineTests: XCTestCase {
     private struct German: PinnedAccountTexts {
         let error = "Fehler"
         let signInExpired = "Anmeldung abgelaufen"
+        let signInNeeded = "Anmeldung nötig"
         let exhausted = "Aufgebraucht"
         let unknown = "Unbekannt"
         let outdated = "Veraltet"
@@ -71,6 +72,14 @@ final class PinnedAccountInlineTests: XCTestCase {
             "Sign-in expired")
         XCTAssertEqual(german([entry("zai", remaining: 42, connectionStatus: .reconnectRequired)])?.text,
             "Anmeldung abgelaufen")
+        let onServer = PinnedAccountEntry(
+            account: GlanceAccount(
+                id: "synced", title: "Claude", subtitle: nil, rows: [], severity: .error, providerID: "claude",
+                connectionStatus: .reconnectRequired, statusMessage: CliProxyMessage.signInRequired.text),
+            presentation: .absent(.left),
+            content: .of(headline: nil, validity: .error, needsReauthentication: true))
+        XCTAssertEqual(english([onServer])?.text, "Sign-in needed")
+        XCTAssertEqual(PinnedAccountText.spoken(entry: onServer, texts: German()), "Claude, Anmeldung nötig")
         XCTAssertEqual(english([entry("meta", remaining: nil)])?.text, "Unknown")
         XCTAssertEqual(german([entry("meta", remaining: nil)])?.text, "Unbekannt")
     }

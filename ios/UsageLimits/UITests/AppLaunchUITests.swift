@@ -1177,6 +1177,78 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertFalse(row.exists)
     }
 
+    func testCliProxyPageConnectsRestoresAndRemovesAServer() {
+        let app = launch(["-fixture-cliproxy"])
+        defer { app.terminate() }
+        tabButton("Settings", in: app).tap()
+        openSettingsPage("settings-cliproxy", title: "CLIProxyAPI", in: app)
+        let address = app.textFields["cliproxy-address"]
+        let key = app.secureTextFields["cliproxy-key"]
+        let connect = app.buttons["cliproxy-connect"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+
+        XCTAssertTrue(scrollTo(connect, in: app))
+        connect.tap()
+        XCTAssertTrue(app.staticTexts["Enter the address of the server."].waitForExistence(timeout: 10))
+
+        XCTAssertTrue(scrollTo(address, in: app))
+        address.tap()
+        address.typeText("https://proxy.example.test/management.html")
+        let emptyKey = key.value as? String
+        XCTAssertTrue(scrollTo(key, in: app))
+        key.tap()
+        key.typeText("wrong")
+        XCTAssertTrue(scrollTo(connect, in: app))
+        connect.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "30 minutes"))
+            .firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(key.value as? String, emptyKey, "the key must not stay in the field")
+
+        XCTAssertTrue(scrollTo(key, in: app))
+        key.tap()
+        key.typeText("fixture-key")
+        XCTAssertTrue(scrollTo(connect, in: app))
+        connect.tap()
+        let server = app.staticTexts["cliproxy-server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 10))
+        XCTAssertEqual(server.label, "https://proxy.example.test")
+        XCTAssertFalse(key.exists)
+
+        let restore = app.buttons["cliproxy-restore-two"]
+        XCTAssertTrue(scrollTo(restore, in: app, towardStart: false))
+        restore.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: restore)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+
+        let remove = app.buttons["cliproxy-remove"]
+        XCTAssertTrue(scrollTo(remove, in: app, towardStart: false))
+        remove.tap()
+        let confirm = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND identifier != %@", "Remove server", "cliproxy-remove")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        XCTAssertFalse(server.exists)
+    }
+
+    func testSyncedAccountDetailPointsToCliProxyInsteadOfReconnecting() {
+        let app = launch(["-fixture-cliproxy"])
+        defer { app.terminate() }
+        let row = app.buttons["overview-account-codex:fixture"]
+        XCTAssertTrue(scrollTo(row, in: app))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["account-via-cliproxy"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Sign in to this account again in CLIProxyAPI."].exists)
+        XCTAssertFalse(app.buttons["Reset limit"].exists)
+        app.buttons["Account actions"].tap()
+        let remove = app.buttons["Remove account"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Reconnect account"].exists)
+        remove.tap()
+        XCTAssertTrue(app.staticTexts["The account stays away until you restore it in Settings under CLIProxyAPI. Nothing changes on the server."]
+            .waitForExistence(timeout: 10))
+    }
+
     func testUnreadableRegisterDetailDoesNotClaimAccountWasRemoved() throws {
         guard #available(iOS 16.4, *) else {
             throw XCTSkip("XCUIDevice.system.open requires iOS 16.4")

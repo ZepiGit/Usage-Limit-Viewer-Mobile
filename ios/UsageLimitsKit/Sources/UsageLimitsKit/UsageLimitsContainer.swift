@@ -26,6 +26,10 @@ public actor UsageLimitsContainer {
     /// Kept rather than handed only to the engine: the pasted-key sign-in proves a key by
     /// calling the provider's own usage endpoint before any account exists.
     private let providers: [String: any SyncProvider]
+    /// The CLIProxyAPI server and the accounts that come from it.
+    public nonisolated let cliProxy: any CliProxyService
+    nonisolated let cliProxySync: CliProxySync
+    private let presets: WidgetPresetStore
     private let settingsStore: SettingsStore
     private let ledger: NotificationLedger
     let containerDirectory: URL
@@ -38,22 +42,32 @@ public actor UsageLimitsContainer {
     ///   - directory: the shared container. Both the account cache and the widget snapshot are
     ///     written here, so the widget process reads what the app last knew.
     ///   - credentials: the keychain on a device; an in-memory store in a test.
-    ///   - transport: injected so a test can answer without a network.
+    ///   - privateDirectory: a folder of its own for what only the app may read, the state of the
+    ///     CLIProxyAPI server. The app passes `appPrivateDirectory`, because a widget can read
+    ///     everything in `directory`.
+    ///   - transport: injected so a test can answer without a network, for the providers and for
+    ///     the CLIProxyAPI server. Without one each uses its own session.
+    ///   - presets: the saved widget layouts, which follow an account that is merged into another.
     public init(
         directory: URL,
         credentials: any CredentialStore,
-        transport: any HTTPTransport = URLSessionTransport(),
+        privateDirectory: URL? = nil,
+        transport: (any HTTPTransport)? = nil,
+        presets: WidgetPresetStore = .shared,
         now: @Sendable @escaping () -> Date = { Date() }
     ) {
         let repository = AccountRepository(directory: directory, now: now)
-        let http = UsageHTTPClient(transport: transport, now: now)
+        let http = UsageHTTPClient(transport: transport ?? URLSessionTransport(), now: now)
+        let settingsStore = SettingsStore(directory: directory)
+        let ledger = NotificationLedger(directory: directory, now: now)
 
         self.containerDirectory = directory
         self.http = http
         self.repository = repository
         self.credentials = credentials
-        self.settingsStore = SettingsStore(directory: directory)
-        self.ledger = NotificationLedger(directory: directory, now: now)
+        self.presets = presets
+        self.settingsStore = settingsStore
+        self.ledger = ledger
         self.now = now
         let providers: [String: any SyncProvider] = [
             ProviderID.codex.rawValue: CodexClient(httpClient: http),
@@ -78,11 +92,19 @@ public actor UsageLimitsContainer {
             .meta: MetaDeviceLogin(httpClient: http, now: now),
         ]
 
-        self.engine = SyncEngine(
+        let engine = SyncEngine(
             providers: providers,
             credentials: credentials,
             sink: RepositorySink(repository: repository),
             now: now)
+        self.engine = engine
+        let cliProxySync = CliProxySync(
+            store: CliProxyStateStore(
+                directory: privateDirectory ?? directory.appendingPathComponent("private"), now: now),
+            repository: repository, credentials: credentials, settingsStore: settingsStore, ledger: ledger,
+            engine: engine, directHTTP: http, transport: { transport ?? CliProxyTransport() }, now: now)
+        self.cliProxySync = cliProxySync
+        self.cliProxy = cliProxySync
 
         let creditRepository = CreditRepository(directory: directory)
         let creditProviders: [CreditProviderID: any CreditProvider] = [
@@ -102,6 +124,14 @@ public actor UsageLimitsContainer {
         self.creditEngine = CreditSyncEngine(
             providers: creditProviders, credentials: credentials,
             repository: creditRepository, now: now)
+        cliProxySync.owner.container = self
+    }
+
+    /// The app's own folder for `privateDirectory`, outside the container a widget shares.
+    public static var appPrivateDirectory: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support.appendingPathComponent("CLIProxyAPI")
     }
 
     /// Refreshes connected accounts and republishes what the widget reads. Automatic passes
@@ -109,10 +139,14 @@ public actor UsageLimitsContainer {
     ///
     /// Returns the usage as it stands afterwards, so a caller renders the result of this sync
     /// rather than re-reading and racing it.
+    ///
+    /// A CLIProxyAPI server is asked alongside, so it delays or fails no account signed in here.
+    /// What went wrong with it is in `cliProxy.state()` and is not thrown.
     @discardableResult
     public func refresh(automatic: Bool = false) async throws -> [AccountUsage] {
         try await recoverInterruptedBackup()
         let accounts = await repository.accounts()
+        async let server: Void = cliProxySync.pass(automatic: automatic)
 
         // An empty account list is not an error and not a reason to skip the publish: the
         // widget must be told the list is empty, or it goes on showing accounts that were
@@ -120,23 +154,36 @@ public actor UsageLimitsContainer {
         // `publishCurrent`.
         // Credit balances ride the same refresh, so a background run updates them too. Isolated
         // per account inside the engine; only cancellation escapes.
+        var failure: (any Error)?
         do {
             if !accounts.isEmpty { _ = try await engine.sync(accounts: accounts, automatic: automatic) }
             try await creditEngine.sync(automatic: automatic)
         } catch {
-            // Cancellation still leaves the accounts that finished recorded; the widget
-            // must get them too, or it stays a generation behind the app's own cache.
-            await publishCurrent(await repository.usage())
-            throw error
+            failure = error
+        }
+        do {
+            try await server
+        } catch {
+            failure = failure ?? error
         }
 
+        // Cancellation still leaves the accounts that finished recorded; the widget must get
+        // them too, or it stays a generation behind the app's own cache.
         let usage = await repository.usage()
         await publishCurrent(usage)
+        if let failure { throw failure }
         return usage
     }
 
     public func usage() async -> [AccountUsage] {
         await repository.usage()
+    }
+
+    /// The pin keys of the accounts a CLIProxyAPI server disabled or dropped. They are in no other
+    /// read; `PinnedAccounts.storing` needs them to keep their pins.
+    public func hiddenPinKeys() async -> [String] {
+        let all = (try? await repository.allUsage()) ?? []
+        return all.map(\.account).filter(\.isCliProxyHidden).map(\.pinKey)
     }
 
     /// The usage, or the reason the account register could not be read.
@@ -281,6 +328,9 @@ public actor UsageLimitsContainer {
         provider: ProviderID,
         initialUsage: UsageResult? = nil
     ) async throws -> ProviderAccount {
+        if CliProxyAccounts.providers.contains(provider) {
+            return try await place(profile: profile, credentials: credentials, provider: provider)
+        }
         let identifier = "\(provider.rawValue):\(profile.externalAccountID)"
         try await self.credentials.save(credentials, reference: identifier)
 
@@ -306,6 +356,96 @@ public actor UsageLimitsContainer {
             try await add(account)
         }
         return account
+    }
+
+    /// Stores a sign-in of a provider a CLIProxyAPI server can also list: in the row that is this
+    /// account already, whatever kind it is, or in a new one.
+    private func place(
+        profile: ProviderProfile, credentials: OAuthCredentials, provider: ProviderID
+    ) async throws -> ProviderAccount {
+        await cliProxySync.changes.acquire()
+        defer { cliProxySync.changes.release() }
+
+        let stored = try await repository.allUsage().map(\.account)
+        let named = CliProxyIdentity(provider: provider, externalID: profile.externalAccountID)
+        let workspaceKey = provider == .codex ? CliProxyAttribute.codexWorkspace : CliProxyAttribute.workspace
+        let signIn = CliProxyIdentity(
+            provider: provider, email: CliProxyText.knownEmail(profile.email) ?? named.email,
+            stableID: named.stableID, workspace: profile.attributes[workspaceKey])
+        let rows = await CliProxyAccounts.rows(stored.filter { $0.provider == provider }, credentials: self.credentials)
+        guard let placement = CliProxySignIn.place(signIn, externalID: profile.externalAccountID, rows: rows) else {
+            throw DeviceLoginError.unsupportedOnThisPlatform(Self.ambiguousSignInMessage)
+        }
+
+        let existing = placement.rowID.flatMap { id in stored.first { $0.id == id } }
+        let isDirect = rows.contains { $0.id == placement.rowID && $0.kind == .direct }
+        let id = existing?.id ?? ProviderAccount.localID(
+            provider: provider, externalID: placement.externalID, taken: Set(stored.map(\.id)))
+        let reference = isDirect ? existing?.credentialReference ?? id : id
+        var attributes = profile.attributes
+        // From the row's own attributes: the external id of a Codex row can be a user id, which
+        // must not be sent as a workspace.
+        attributes[workspaceKey] = profile.attributes[workspaceKey] ?? existing?.attributes[workspaceKey]
+        let account = ProviderAccount(
+            id: id,
+            provider: provider,
+            externalAccountID: placement.externalID,
+            email: placement.identity.email,
+            displayName: profile.displayName,
+            plan: profile.plan,
+            credentialReference: reference,
+            // Kept, so re-authenticating does not move the account to the bottom of the list.
+            createdAt: existing?.createdAt ?? now(),
+            lastSuccessfulSync: existing?.lastSuccessfulSync,
+            attributes: attributes)
+
+        try await self.credentials.save(credentials, reference: reference)
+        do {
+            try await repository.merge([account], removing: placement.deletedRowIDs)
+        } catch {
+            // The row still is what it was, so nothing names this credential.
+            if !isDirect { try? await self.credentials.delete(reference: reference) }
+            throw error
+        }
+        let merged = stored.filter { placement.deletedRowIDs.contains($0.id) }
+        if !merged.isEmpty, let kept = existing { await moveChoices(from: merged, to: kept) }
+        await publishCurrent(await repository.usage())
+        return account
+    }
+
+    /// Two accounts would need one external id, and nothing tells them apart.
+    static let ambiguousSignInMessage =
+        "This account cannot be told apart from another one that is already here. Nothing was changed."
+
+    /// Points the pins, mutes, alert rules and widget layouts of deleted rows to the row that is
+    /// the same account. Best-effort: the account itself is already stored.
+    private func moveChoices(from merged: [ProviderAccount], to kept: ProviderAccount) async {
+        try? await settingsStore.update { settings in
+            for account in merged {
+                if let index = settings.pinnedAccountKeys.firstIndex(of: account.pinKey),
+                   !settings.pinnedAccountKeys.contains(kept.pinKey) {
+                    settings.pinnedAccountKeys[index] = kept.pinKey
+                }
+                let wasMuted = settings.notifications.mutedAccountIDs.contains(account.id)
+                let rule = settings.notifications.alertPolicy.accountOverrides[account.id]
+                settings = Self.forgetting(account.id, pinKey: account.pinKey, in: settings)
+                if wasMuted { settings.notifications.mutedAccountIDs.insert(kept.id) }
+                if settings.notifications.alertPolicy.accountOverrides[kept.id] == nil {
+                    settings.notifications.alertPolicy.accountOverrides[kept.id] = rule
+                }
+            }
+        }
+        let ids = Set(merged.map(\.id))
+        if let layouts = try? await presets.load(), layouts.contains(where: { !ids.isDisjoint(with: $0.accountIDs) }) {
+            try? await presets.save(layouts.map { layout in
+                var seen = Set<String>()
+                return WidgetPreset(
+                    id: layout.id, name: layout.name,
+                    accountIDs: layout.accountIDs.map { ids.contains($0) ? kept.id : $0 }
+                        .filter { seen.insert($0).inserted })
+            })
+        }
+        for id in ids { try? await ledger.forget(accountID: id) }
     }
 
     /// Starts a loopback sign-in and returns what the app needs to present it.
@@ -362,7 +502,8 @@ public actor UsageLimitsContainer {
         defer { redeeming.remove(accountID) }
 
         guard let usage = await repository.usage().first(where: { $0.account.id == accountID }),
-              usage.account.provider == .codex
+              // The credential of a synced account is on its server, where nothing may be spent.
+              usage.account.provider == .codex, !usage.account.isCliProxy
         else {
             throw ResetCreditError.notAvailable
         }
@@ -601,14 +742,16 @@ public actor UsageLimitsContainer {
         // means the evaluator reached a threshold the user has switched off, or a weaker tier
         // consumed by a stronger one — and the claim is what stops it arriving later as a
         // stale alert the moment that setting is switched back on.
-        let accounts = await repository.usage().map(AccountSummary.init)
+        let all = (try? await repository.allUsage()) ?? []
+        let accounts = all.filter { !$0.account.isCliProxyHidden }.map(AccountSummary.init)
         // An unreadable credit register must neither re-arm low balances nor block usage alerts.
         let credits = try? await checkedCredits()
         let settings = await settingsStore.settings()
         return try await ledger.evaluateAndClaim(
             accounts: accounts, settings: settings.notifications,
             percentDisplay: settings.percentDisplay, texts: texts,
-            credits: credits, staleAfter: settings.staleAfter)
+            credits: credits, staleAfter: settings.staleAfter,
+            hidden: Set(all.map(\.account).filter(\.isCliProxyHidden).map(\.id)))
     }
 
     // A credit mutation must wait through the post, not just the claim. As in SyncEngine,
@@ -684,22 +827,15 @@ public actor UsageLimitsContainer {
     /// The credential is deleted first. If that fails the account stays visible, which is
     /// recoverable; the other order can leave a keychain entry nothing references — invisible,
     /// unreachable, and still granting access to a paid account.
+    ///
+    /// A synced account has no credential. A record of it is stored first, which keeps the next
+    /// pass from adding it again.
     public func remove(id: String) async throws {
-        let accounts = await repository.accounts()
-        let removed = accounts.first(where: { $0.id == id })
-        if let removed {
-            try await credentials.delete(reference: removed.credentialReference)
-        }
-        try await repository.remove(id: id)
+        let removed = try await forgetRow(id)
 
-        // Best-effort: a key left on disk names this instance only, so it never selects the
+        // Best-effort: a pin left on disk names this instance only, so it never selects the
         // same account added again.
-        if let removed { try? await settingsStore.releasePin(removed.pinKey) }
-
-        // The mute goes with the account too. Best-effort, like the pin.
-        let settings = await settingsStore.settings()
-        let kept = Self.forgetting(id, pinKey: removed?.pinKey, in: settings)
-        if kept != settings { _ = try? await settingsStore.save(kept) }
+        try? await settingsStore.update { $0 = Self.forgetting(id, pinKey: removed?.pinKey, in: $0) }
 
         // The ledger is cleared too. Its keys embed the account id, so an account removed and
         // added back under the same id would inherit records saying every one of its edges had
@@ -708,6 +844,28 @@ public actor UsageLimitsContainer {
         try? await ledger.forget(accountID: id)
 
         await publishCurrent(await repository.usage())
+    }
+
+    private func forgetRow(_ id: String) async throws -> ProviderAccount? {
+        await cliProxySync.changes.acquire()
+        defer { cliProxySync.changes.release() }
+        guard let account = await repository.accounts().first(where: { $0.id == id }) else {
+            try await repository.remove(id: id)
+            return nil
+        }
+        guard account.isCliProxy else {
+            try await credentials.delete(reference: account.credentialReference)
+            try await repository.remove(id: id)
+            return account
+        }
+        let record = try await cliProxySync.keepAway(account)
+        do {
+            try await repository.remove(id: id)
+        } catch {
+            if let record { await cliProxySync.dropRecord(record) }
+            throw error
+        }
+        return account
     }
 
     /// `settings` without what a removed account left in them: its pin and its mute. Every
@@ -757,6 +915,7 @@ public actor UsageLimitsContainer {
     public func prepareForUse() async throws {
         try await recoverInterruptedBackup()
         if let preparation { return try await preparation.value }
+        let serverFile = cliProxySync.store.fileURL
         let task = Task<Void, any Error> { [containerDirectory, credentials, repository] in
             let marker = containerDirectory.appendingPathComponent(Self.installMarkerName)
             let fileManager = FileManager.default
@@ -769,7 +928,9 @@ public actor UsageLimitsContainer {
                 .appendingPathComponent(AccountRepository.fileName)
             // The file first, because it answers without decoding; the loaded accounts as a
             // fallback in case a caller pointed the repository at a different name.
+            // A server without accounts yet leaves only its own file.
             var isExistingInstall = fileManager.fileExists(atPath: accountsFile.path)
+                || fileManager.fileExists(atPath: serverFile.path)
             if !isExistingInstall {
                 isExistingInstall = await !repository.accounts().isEmpty
             }

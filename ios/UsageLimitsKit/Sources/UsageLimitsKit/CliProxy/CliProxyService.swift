@@ -1,0 +1,92 @@
+import Foundation
+
+/// What Settings shows about the CLIProxyAPI server. It never holds the management key or the name
+/// of a credential file.
+public struct CliProxyState: Sendable, Equatable {
+    /// The normalized address, or nil when no server is configured.
+    public var address: String?
+    /// The last outcome that is stored with the server; nil before the first one.
+    public var outcome: CliProxyOutcome?
+    public var checkedAt: Date?
+    /// Whether requests are held back after a rejected key or during a ban.
+    public var held: Bool
+    public var accounts: [CliProxyAccountEntry]
+    public var unsupported: [CliProxyUnsupportedType]
+
+    public init(
+        address: String? = nil, outcome: CliProxyOutcome? = nil, checkedAt: Date? = nil, held: Bool = false,
+        accounts: [CliProxyAccountEntry] = [], unsupported: [CliProxyUnsupportedType] = []
+    ) {
+        self.address = address
+        self.outcome = outcome
+        self.checkedAt = checkedAt
+        self.held = held
+        self.accounts = accounts
+        self.unsupported = unsupported
+    }
+}
+
+public struct CliProxyAccountEntry: Sendable, Equatable, Identifiable {
+    public enum Status: String, Sendable, CaseIterable {
+        case synced
+        /// Enabled, but the server needs a new sign-in for it.
+        case needsSignIn
+        /// Signed in directly in the app, so that sign-in is used.
+        case direct
+        /// Disabled on the server or no longer listed there; hidden in the app.
+        case hidden
+        /// Removed in the app; `id` is what `restoreAccount` takes.
+        case removed
+    }
+
+    public let id: String
+    public let provider: ProviderID
+    public let maskedEmail: String?
+    public let status: Status
+
+    public init(id: String, provider: ProviderID, maskedEmail: String?, status: Status) {
+        self.id = id
+        self.provider = provider
+        self.maskedEmail = maskedEmail
+        self.status = status
+    }
+}
+
+/// Enabled credentials of one type the app cannot read, for example an API key.
+public struct CliProxyUnsupportedType: Sendable, Equatable {
+    public let type: String
+    public let count: Int
+
+    public init(type: String, count: Int) {
+        self.type = type
+        self.count = count
+    }
+}
+
+public enum CliProxyConnectResult: Sendable, Equatable {
+    /// The address cannot be used; nothing was sent.
+    case invalidAddress(CliProxyAddressError)
+    /// No usable key was entered, or the address changed without a new key; nothing was sent.
+    case keyMissing
+    /// What the server answered. Address and key are stored only for `complete` and `incomplete`.
+    case answered(CliProxyOutcome)
+    /// The server accepted the key, but the device could not store it. Nothing changed.
+    case storageFailed
+}
+
+/// The only way the app's screens reach the CLIProxyAPI server.
+public protocol CliProxyService: Sendable {
+    func state() async -> CliProxyState
+    /// An empty key with an unchanged address tests the stored key.
+    func connect(address: String, key: String) async throws -> CliProxyConnectResult
+    /// Nil when no server is configured.
+    func test() async throws -> CliProxyOutcome?
+    /// Changes nothing on the server.
+    func removeServer() async throws
+    func restoreAccount(id: String) async throws
+}
+
+extension ProviderAccount {
+    /// Whether this account is read through the CLIProxyAPI server instead of its own sign-in.
+    public var isCliProxy: Bool { attributes["source"] == "cliproxy" }
+}

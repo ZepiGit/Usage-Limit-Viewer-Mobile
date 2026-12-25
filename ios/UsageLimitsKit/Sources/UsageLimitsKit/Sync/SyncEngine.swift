@@ -33,6 +33,13 @@ public enum SyncOutcome: Sendable {
 
     /// The provider ended the attempt with a rate limit, with or without a server hint.
     case rateLimited(accountID: String, message: String, retryAfter: TimeInterval?)
+
+    var accountID: String {
+        switch self {
+        case .success(let accountID, _), .failure(let accountID, _), .rateLimited(let accountID, _, _):
+            return accountID
+        }
+    }
 }
 
 /// Receives every outcome as it happens, successes and failures alike, so accounts settle on the
@@ -132,6 +139,8 @@ public actor SyncEngine {
     /// Every read goes through here rather than straight to the store, so an unwritable
     /// keychain degrades to "works until the process ends" instead of "works for one sync".
     private func currentCredentials(reference: String) async throws -> OAuthCredentials? {
+        // The management key must never be read as an account's token.
+        guard !CliProxyReference.isReserved(reference) else { throw SyncEngineError.credentialsAbsent }
         let stored = try await credentials.load(reference: reference)
         guard let pending = unsaved[reference] else { return stored }
         guard let stored else {
@@ -173,11 +182,49 @@ public actor SyncEngine {
         return outcomes.compactMap { $0 }
     }
 
+    /// Reads synced accounts through their server, under the same account lock and cooldown as
+    /// the direct ones. No credential is loaded or renewed for them. An outcome about the server
+    /// is recorded for no account.
+    func sync(_ reads: [CliProxyRead], automatic: Bool, sink: any SyncSink) async throws {
+        try Task.checkCancellation()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for read in reads {
+                group.addTask { try await self.run(read, automatic: automatic, sink: sink) }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    private func run(_ read: CliProxyRead, automatic: Bool, sink: any SyncSink) async throws {
+        let account = read.account
+        await acquireAccountLock(account.id)
+        defer { releaseAccountLock(account.id) }
+
+        try Task.checkCancellation()
+        let outcome: SyncOutcome?
+        if let usage = read.usage {
+            if automatic {
+                let deadline = await sink.automaticSyncNotBefore(accountID: account.id)
+                try Task.checkCancellation()
+                if RateLimitCooldown.shouldSkip(automatic: automatic, until: deadline, now: now()) { return }
+            }
+            outcome = try await isolatedOutcome(for: account, usage)
+        } else {
+            outcome = .failure(accountID: account.id, message: CliProxyMessage.signInRequired.text)
+        }
+        if let outcome {
+            await sink.record(outcome, at: now(), accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)
+        }
+        try Task.checkCancellation()
+    }
+
     /// Carries one account from outcome to recorded outcome, and returns it so the batch can be
     /// answered in the order it was asked for. Delivery is per account rather than at the end of
     /// the batch, so an outcome reaches the sink the moment it settles, whatever its neighbours
     /// are doing.
     private func run(_ account: ProviderAccount, automatic: Bool) async throws -> SyncOutcome? {
+        // Read through its server only; it has no credential to load.
+        guard !account.isCliProxy else { return nil }
         // Fetch and record are one step per account, not two.
         //
         // An actor is reentrant at every `await`, and only the token exchange was coordinated
@@ -199,7 +246,9 @@ public actor SyncEngine {
             try Task.checkCancellation()
             if RateLimitCooldown.shouldSkip(automatic: automatic, until: deadline, now: now()) { return nil }
         }
-        let outcome = try await isolatedOutcome(for: account)
+        guard let outcome = try await isolatedOutcome(for: account, { try await self.usage(for: account) }) else {
+            return nil
+        }
         await sink.record(outcome, at: now(), accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)
         try Task.checkCancellation()
         return outcome
@@ -237,10 +286,13 @@ public actor SyncEngine {
     /// accounts carry on and are recorded regardless. The caller giving up is the single
     /// exception: it arrives as `CancellationError`, or as any other error thrown by a task that
     /// is itself cancelled, and recording it as a failure would paint a healthy account red
-    /// because a screen was closed.
-    private func isolatedOutcome(for account: ProviderAccount) async throws -> SyncOutcome {
+    /// because a screen was closed. Nil when a request was stopped for a reason that is not about
+    /// the account.
+    private func isolatedOutcome(
+        for account: ProviderAccount, _ usage: @Sendable () async throws -> UsageResult
+    ) async throws -> SyncOutcome? {
         do {
-            let result = try await usage(for: account)
+            let result = try await usage()
             return .success(accountID: account.id, result: result)
         } catch let cancelled as CancellationError {
             throw cancelled
@@ -248,6 +300,7 @@ public actor SyncEngine {
             // Transport cancellation can arrive as a mapped provider error. Like Android,
             // check the task before publishing a failure; completed successes still persist.
             try Task.checkCancellation()
+            if (error as? any SettledTransportError)?.stopsFurtherRequests == true { return nil }
             if case .rateLimited(_, let retryAfter)? = error as? ProviderError {
                 return .rateLimited(accountID: account.id, message: StoredMessage.rateLimitedPauseMessage, retryAfter: retryAfter)
             }

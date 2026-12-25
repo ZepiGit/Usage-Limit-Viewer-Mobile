@@ -7,7 +7,7 @@ import Foundation
 /// the network.
 
 /// Who an account is. Nil means unknown, and unknown never equals anything.
-struct CliProxyIdentity: Sendable {
+struct CliProxyIdentity: Codable, Sendable {
     let provider: ProviderID
     let email: String?
     /// Claude account.uuid, Antigravity id, xAI user_id. Codex has none.
@@ -75,7 +75,7 @@ struct CliProxyRow: Sendable {
 }
 
 /// The record that keeps an account away which the user removed in the app.
-struct CliProxyRemoval: Sendable {
+struct CliProxyRemoval: Codable, Sendable {
     let id: String
     let identity: CliProxyIdentity
     let credentialIDs: [String]

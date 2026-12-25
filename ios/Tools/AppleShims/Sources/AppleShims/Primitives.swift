@@ -818,7 +818,14 @@ public struct SecureField: View {
 
 public struct KeyboardTypeShim {
     public static let decimalPad = KeyboardTypeShim()
+    public static let URL = KeyboardTypeShim()
     public static let `default` = KeyboardTypeShim()
+}
+
+/// `UITextContentType`: what the system may offer to fill into a field.
+public struct TextContentTypeShim {
+    public static let URL = TextContentTypeShim()
+    public static let oneTimeCode = TextContentTypeShim()
 }
 
 public struct TextFieldStyleShim {

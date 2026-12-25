@@ -171,7 +171,7 @@ struct CliProxyClient: Sendable {
 
 /// Admits a fixed number of holders and lets the others wait in order. The unchecked conformance
 /// is sound because `free` and `waiting` are only touched under the lock.
-private final class CliProxySlots: @unchecked Sendable {
+final class CliProxySlots: @unchecked Sendable {
     private let lock = NSLock()
     private var free: Int
     private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []

@@ -3,6 +3,8 @@ import Foundation
 public protocol PinnedAccountTexts: PercentTexts {
     var error: String { get }
     var signInExpired: String { get }
+    /// For an account that is signed in again on its CLIProxyAPI server, not in the app.
+    var signInNeeded: String { get }
     var exhausted: String { get }
     var unknown: String { get }
     var outdated: String { get }
@@ -17,6 +19,7 @@ public struct EnglishPinnedAccountTexts: PinnedAccountTexts {
 
     public var error: String { "Error" }
     public var signInExpired: String { "Sign-in expired" }
+    public var signInNeeded: String { "Sign-in needed" }
     public var exhausted: String { "Exhausted" }
     public var unknown: String { "Unknown" }
     public var outdated: String { "Stale" }

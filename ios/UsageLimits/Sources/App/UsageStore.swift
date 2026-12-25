@@ -226,6 +226,11 @@ final class UsageStore: ObservableObject {
 
     init(container: UsageLimitsContainer? = UsageStore.sharedContainer) {
         self.container = container
+        #if DEBUG
+        cliProxy = CliProxyFixture.service ?? container?.cliProxy
+        #else
+        cliProxy = container?.cliProxy
+        #endif
 
         #if DEBUG
         SettingsTrace.record("settings init source=defaults value={\(Self.traceSettings(settings))} container=\(container == nil ? "nil" : "present")")
@@ -334,6 +339,17 @@ final class UsageStore: ObservableObject {
             updated.notifications.mutedAccountIDs.insert(accountID)
         }
         settings = updated
+    }
+
+    /// Pins one account. Pins of accounts the CLIProxyAPI server currently disables are kept, so
+    /// they are read first; without them such a pin would look like one of a removed account.
+    func pin(_ pinKey: String) async {
+        let hidden = await container?.hiddenPinKeys() ?? []
+        if let pins = PinnedAccounts.storing(
+            pin: pinKey, in: settings.pinnedAccountKeys,
+            visible: accounts.map(\.account.pinKey), hidden: hidden) {
+            settings.pinnedAccountKeys = pins
+        }
     }
 
     /// Every window whose reset is still ahead at `now`, soonest first — the Resets screen.
@@ -447,6 +463,36 @@ final class UsageStore: ObservableObject {
         isLoadingSettings = false
     }
 
+    /// The stored settings once every edit made so far is saved.
+    func settledSettings() async -> AppSettings? {
+        await settingsWrite?.value
+        return await container?.settings()
+    }
+
+    /// Takes over what the container changed in the stored settings since `before`: a direct
+    /// sign-in can move pins, mutes and alert rules to another row. The next edit saves the copy
+    /// held here whole and would otherwise undo that.
+    func adoptSettings(changedSince before: AppSettings?) async {
+        guard let before, let after = await container?.settings() else { return }
+        var kept = settings
+        let released = Set(before.pinnedAccountKeys).subtracting(after.pinnedAccountKeys)
+        kept.pinnedAccountKeys.removeAll { released.contains($0) }
+        for key in after.pinnedAccountKeys
+        where !before.pinnedAccountKeys.contains(key) && !kept.pinnedAccountKeys.contains(key) {
+            kept.pinnedAccountKeys.append(key)
+        }
+        let mutedBefore = before.notifications.mutedAccountIDs
+        let mutedAfter = after.notifications.mutedAccountIDs
+        kept.notifications.mutedAccountIDs.subtract(mutedBefore.subtracting(mutedAfter))
+        kept.notifications.mutedAccountIDs.formUnion(mutedAfter.subtracting(mutedBefore))
+        let rulesBefore = before.notifications.alertPolicy.accountOverrides
+        let rulesAfter = after.notifications.alertPolicy.accountOverrides
+        for id in Set(rulesBefore.keys).union(rulesAfter.keys) where rulesBefore[id] != rulesAfter[id] {
+            kept.notifications.alertPolicy.accountOverrides[id] = rulesAfter[id]
+        }
+        if kept != settings { applyLoaded(kept) }
+    }
+
     #if DEBUG
     private static func traceSettings(_ value: AppSettings, changedFrom previous: AppSettings? = nil) -> String {
         var fields: [String] = []
@@ -550,6 +596,8 @@ final class UsageStore: ObservableObject {
             registerUnreadable = false
         }
 
+        if cliProxyState != nil { await reloadCliProxy() }
+
         // The container publishes the widget snapshot itself as part of a refresh, so the app
         // does not write the same file a second time from a second process-shared path.
 
@@ -632,6 +680,79 @@ final class UsageStore: ObservableObject {
         // The queue of settings writes waits for the removal, not for its answer.
         settingsWrite = Task { _ = await removal.value }
         return await removal.value
+    }
+
+    // MARK: - CLIProxyAPI
+
+    /// Nil until it has been read once.
+    @Published private(set) var cliProxyState: CliProxyState?
+    @Published private(set) var isCliProxyBusy = false
+    private var cliProxyAction: Task<Void, Never>?
+    private let cliProxy: (any CliProxyService)?
+
+    func reloadCliProxy() async {
+        cliProxyState = await cliProxy?.state() ?? CliProxyState()
+    }
+
+    func cancelCliProxyAction() { cliProxyAction?.cancel() }
+
+    func connectCliProxy(address: String, key: String) async throws -> CliProxyConnectResult {
+        try await runCliProxy { try await $0.connect(address: address, key: key) }
+    }
+
+    func testCliProxy() async throws -> CliProxyOutcome? {
+        try await runCliProxy { try await $0.test() }
+    }
+
+    func restoreCliProxyAccount(id: String) async throws {
+        try await runCliProxy { try await $0.restoreAccount(id: id) }
+    }
+
+    /// Queued with the settings writes like every removal, because it releases pins, mutes and
+    /// alert rules that a later save of the copy held here would bring back.
+    func removeCliProxyServer() async throws {
+        let previous = settingsWrite
+        let removal = Task { @MainActor in
+            await previous?.value
+            let before = await self.container?.settings()
+            let result: Result<Void, any Error>
+            do {
+                try await self.runCliProxy { try await $0.removeServer() }
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            // A removal that stopped midway may already have released some of them.
+            await self.adoptSettings(changedSince: before)
+            try result.get()
+        }
+        settingsWrite = Task { _ = await removal.result }
+        try await removal.value
+    }
+
+    /// One action at a time. It belongs to the store, so leaving the page neither stops it nor
+    /// lets a second one start beside it.
+    private func runCliProxy<Value: Sendable>(
+        _ operation: @escaping @Sendable (any CliProxyService) async throws -> Value
+    ) async throws -> Value {
+        guard let cliProxy else {
+            lastError = String(localized: "This build cannot reach its shared storage.")
+            throw CancellationError()
+        }
+        guard !isCliProxyBusy else { throw CancellationError() }
+        isCliProxyBusy = true
+        defer { isCliProxyBusy = false }
+        let action = Task { try await operation(cliProxy) }
+        cliProxyAction = Task {
+            await withTaskCancellationHandler { _ = await action.result } onCancel: { action.cancel() }
+        }
+        let result = await action.result
+        cliProxyAction = nil
+        // Also after a failure or a cancellation: accounts may have been read before it.
+        await load()
+        await reloadCliProxy()
+        try? await container?.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        return try result.get()
     }
 
     // MARK: - Credits
@@ -736,12 +857,14 @@ final class UsageStore: ObservableObject {
         if let fixture = HoorayOpeningFixture.container() { return fixture }
         if let fixture = RegisterFixture.container() { return fixture }
         if let fixture = CreditRegisterFixture.container() { return fixture }
+        if let fixture = CliProxyFixture.container() { return fixture }
         if let fixture = SettingsFixture.container() { return fixture }
         #endif
         guard let directory = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else { return nil }
         return UsageLimitsContainer(
-            directory: directory, credentials: KeychainCredentialStore())
+            directory: directory, credentials: KeychainCredentialStore(),
+            privateDirectory: UsageLimitsContainer.appPrivateDirectory)
     }()
 }
 

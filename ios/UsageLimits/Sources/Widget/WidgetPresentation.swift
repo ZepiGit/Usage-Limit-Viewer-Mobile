@@ -68,7 +68,7 @@ enum WidgetRingSpeech {
             : String(localized: "\(GlanceText.subject(account, row)): remaining unknown")]
         if !presentation.hasFigure, let identity = account.subtitle { parts.append(identity) }
         if let row { parts.append(row.displayLabel) }
-        if account.connectionStatus == .reconnectRequired { parts.append(String(localized: "Reconnect")) }
+        if account.connectionStatus == .reconnectRequired { parts.append(DisplayText.reconnect(status: account.statusMessage)) }
         if let message = account.statusMessage { parts.append(DisplayText.stored(message)) }
         let severity = account.displaySeverity(of: row, at: date, staleAfter: staleAfter)
         if severity != .healthy { parts.append(SeverityPalette.label(severity)) }
