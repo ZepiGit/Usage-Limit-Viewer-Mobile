@@ -19,6 +19,13 @@ struct CliProxyScreen: View {
     @State private var failure: String?
     /// Something to know that is no failure.
     @State private var notice: String?
+    /// False in a tab that is not selected and under an account opened from a notification, for
+    /// which the page itself need not disappear.
+    @Environment(\.claudeAnimationVisible) private var isInFront
+    @State private var visibility = Visibility()
+
+    /// A reference, because an action reads it after the page is gone.
+    private final class Visibility { var isShown = false }
 
     private var isWorking: Bool { store.isCliProxyBusy }
 
@@ -53,7 +60,12 @@ struct CliProxyScreen: View {
             offerFieldsIfKeyIsLost()
         }
         .onChange(of: store.cliProxyState?.keyUnavailable) { _ in offerFieldsIfKeyIsLost() }
-        .onDisappear { key = "" }
+        .onAppear { visibility.isShown = isInFront }
+        .onChange(of: isInFront) { visibility.isShown = $0 }
+        .onDisappear {
+            visibility.isShown = false
+            key = ""
+        }
         .confirmationDialog(
             "Remove this server?", isPresented: $isConfirmingRemove, titleVisibility: .visible
         ) {
@@ -136,7 +148,8 @@ struct CliProxyScreen: View {
             if !isEditing { progress }
             Button("Test connection", action: test)
                 .frame(minHeight: 44)
-                .disabled(isWorking)
+                // It tests the stored server, not what is being typed; Connect is the test of that.
+                .disabled(isWorking || isEditing)
                 .accessibilityIdentifier("cliproxy-test")
             Button(isEditing ? String(localized: "Keep the current server") : String(localized: "Change address or key")) {
                 key = ""
@@ -281,7 +294,10 @@ struct CliProxyScreen: View {
         announce(text)
     }
 
+    /// Silent after the page was left: the action goes on, but its result says nothing about the
+    /// screen the user is on by then.
     private func announce(_ text: String) {
+        guard visibility.isShown else { return }
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 

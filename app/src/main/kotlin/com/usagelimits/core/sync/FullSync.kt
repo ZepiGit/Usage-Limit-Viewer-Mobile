@@ -6,17 +6,23 @@ import com.usagelimits.core.database.UsageRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
-/** A refresh of everything the app reads. The caller publishes once afterwards. */
+/** A refresh of everything the app reads. The caller publishes afterwards. */
 internal class FullSync(
     private val repository: UsageRepository,
     private val usage: SyncEngine,
     private val credits: CreditSyncEngine,
     private val cliProxy: CliProxySync,
 ) {
-    /** The server runs alongside, so one that does not answer delays no other account. */
-    suspend fun all(automatic: Boolean = false): List<SyncOutcome> = coroutineScope {
+    /**
+     * The server runs alongside, so one that does not answer delays no other account. While it is
+     * still running, [publish] is called for what the other accounts brought.
+     */
+    suspend fun all(automatic: Boolean = false, publish: suspend () -> Unit): List<SyncOutcome> = coroutineScope {
         val server = async { cliProxy.sync(automatic) }
-        usage.syncAll(automatic) + credits.syncAll(automatic) + server.await()
+        val others = usage.syncAll(automatic) + credits.syncAll(automatic)
+        // Without a server that part can still be running too, but it brings nothing to wait for.
+        if (others.isNotEmpty() && cliProxy.hasServer() && !server.isCompleted) publish()
+        others + server.await()
     }
 
     suspend fun account(accountId: String): SyncOutcome =

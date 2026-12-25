@@ -125,12 +125,14 @@ actor CliProxySync: CliProxyService {
         case .success(let parsed): address = parsed
         }
         let key = CliProxyText.trimmed(key)
-        if key.isEmpty {
-            guard let server = try? await store.document(), server.address == address.base,
-                  let outcome = try await test() else { return .keyMissing }
+        guard key.isEmpty || CliProxyClient.canSend(key: key) else { return .keyInvalid }
+        let isUnchanged = (try? await store.document())?.address == address.base
+        // The stored key typed again is a test of it, so that a rejection is stored and holds.
+        let stored = isUnchanged ? (try? await Self.storedKey(credentials, address: address.base)) : nil
+        if key.isEmpty || key == stored {
+            guard isUnchanged, let outcome = try await test() else { return .keyMissing }
             return .answered(outcome)
         }
-        guard CliProxyClient.canSend(key: key) else { return .keyInvalid }
 
         // Before the key is stored: the check of a new installation empties the credential store.
         try? await owner.container?.prepareForUse()
@@ -191,7 +193,15 @@ actor CliProxySync: CliProxyService {
             }
         }
 
-        let previousKey = try? await credentials.load(reference: CliProxyReference.key)
+        let previousKey: OAuthCredentials?
+        do {
+            previousKey = try await credentials.load(reference: CliProxyReference.key)
+        } catch CredentialStoreError.decodingFailed {
+            previousKey = nil
+        } catch {
+            // It is there but cannot be read now, so the rollback below could not put it back.
+            return nil
+        }
         do {
             try await credentials.save(
                 OAuthCredentials(accessToken: key, providerData: [Self.keyAddress: address.base]),

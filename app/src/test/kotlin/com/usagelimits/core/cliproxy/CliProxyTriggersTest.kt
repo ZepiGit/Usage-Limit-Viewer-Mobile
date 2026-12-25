@@ -17,6 +17,7 @@ import com.usagelimits.feature.UsageViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -119,7 +120,13 @@ class CliProxyTriggersTest {
 
         // A pass has hidden the account between the tap and the removal.
         container.repository.saveAccount(added.copy(attributes = added.attributes + ("cliproxyHidden" to "true")))
+        container.settingsStore.setPinnedAccounts(listOf(added.localId))
+        val scope = vm.viewModelScope.coroutineContext[Job]!!
+        val earlier = scope.children.toSet()
         vm.removeAccount(added.localId)
+        withTimeout(10_000) { scope.children.filterNot { it in earlier }.toList().joinAll() }
+        assertEquals("the pin goes with the account", emptyList<String>(),
+            container.settingsStore.settings.first().pinnedAccountIds)
         // The record is stored before the row's deletion commits; only then is it the one entry.
         withTimeout(10_000) {
             container.cliProxy.state.first { it.accounts.singleOrNull()?.status == CliProxyAccountEntry.Status.REMOVED }

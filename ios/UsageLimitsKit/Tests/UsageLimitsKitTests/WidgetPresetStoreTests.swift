@@ -24,6 +24,10 @@ final class WidgetPresetStoreTests: XCTestCase {
         XCTAssertEqual(
             layout.members(choosing: ["one"], offered: offered, stored: nil), ["hidden", "one", "gone"],
             "an unreadable register makes nobody gone")
+        let last = WidgetPreset(id: "b", name: "Last", accountIDs: ["one", "two", "hidden"])
+        XCTAssertEqual(
+            last.members(choosing: ["one"], offered: offered, stored: stored), ["one", "hidden"],
+            "its old place is behind the end of the shorter list")
     }
 
     func testUnreadablePresetFileIsNotTreatedAsAnotherSelection() async throws {

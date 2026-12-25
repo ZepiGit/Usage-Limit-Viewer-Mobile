@@ -26,7 +26,7 @@ Every enabled Claude, Codex, Grok and Antigravity account. Other types and API k
 | Account needs a new sign-in | It stays visible and asks you to sign in again in CLIProxyAPI |
 | Several files for one account | One entry |
 | Server cannot be reached, or an error | Nothing appears or disappears |
-| A file cannot be identified yet | Existing accounts stay. If it may belong to one of them, no new entry appears until it is clear |
+| A file cannot be identified yet | Existing accounts stay. If it may belong to an account you have or removed, no new entry appears until it is clear |
 
 An account you have also signed in to in the app stays as it is, and Settings shows it as already connected. If you sign in directly to an account that came from the server, it stays one entry with its history and pins, and from then on the app reads it directly.
 
@@ -35,6 +35,7 @@ Accounts with the same email stay separate when their provider ids or workspaces
 ## Remove
 
 - **One account:** remove it as usual. It stays away until you restore it under **Settings → CLIProxyAPI** or sign in to it directly in the app. While the app may not send anything to the server, a restored account comes back with the next successful sync.
+- **An account you signed in to directly:** if the server still lists it as enabled, it comes back as an account of the server with the next refresh. Remove it once more to keep it away.
 - **The server:** this deletes the key, all accounts that came from it and the record of accounts you removed. If you connect the server again, those accounts appear again. Nothing changes on the server.
 
 Backups leave out the server and its accounts. Connect it again after restoring.

@@ -244,7 +244,10 @@ enum CliProxyAccounts {
 
         let direct = rows.filter { $0.kind == .direct && !ambiguous.contains(CliProxyText($0.id)) }
             .map(CliProxySubject.init(row:))
-        let covered = settle(direct, as: .direct).map { $0.group.subject }
+        let matchedDirect = settle(direct, as: .direct)
+        let covered = matchedDirect.map { $0.group.subject }
+        // Of every kind.
+        var matchedRows = Set(matchedDirect.map { CliProxyText($0.candidate.id) })
 
         let records = removals.map(CliProxySubject.init(removal:))
         var matchedRemovals = settle(records, as: .removed)
@@ -257,11 +260,12 @@ enum CliProxyAccounts {
             if let key = row.key, openKeys.contains(key) { return true }
             return !covered.contains { $0.matches(row, in: CliProxyTier.match) }
         }
-        var shown = Set(settle(synced, as: .synced).map { CliProxyText($0.candidate.id) })
+        matchedRows.formUnion(settle(synced, as: .synced).map { CliProxyText($0.candidate.id) })
 
-        _ = settle(
-            rows.filter { $0.kind == .unsigned }.map(CliProxySubject.init(row:)),
-            as: .synced, tiers: [.restoredHint] + CliProxyTier.match)
+        let unsigned = rows.filter { $0.kind == .unsigned }.map(CliProxySubject.init(row:))
+        matchedRows.formUnion(
+            settle(unsigned, as: .synced, tiers: [.restoredHint] + CliProxyTier.match)
+                .map { CliProxyText($0.candidate.id) })
 
         // One of these groups is the undecided row's own account, and nothing says which. Added,
         // that account would be shown twice; the next successful read decides.
@@ -281,25 +285,55 @@ enum CliProxyAccounts {
         let unresolved = keyed(accounts.filter { $0.enabled && $0.unresolved })
             .sorted { CliProxyText.precedes($0.members[0].id, $1.members[0].id) }
         let resolvedSubjects = groups.map(\.subject)
-        let known: [CliProxySubject] = everySynced + direct + undecided + records + resolvedSubjects
-        var untouched: Set<CliProxyText> = []
         var unresolvedPlans: [CliProxyGroupPlan] = []
+        var unsettled: [CliProxyGroup] = []
         for group in unresolved {
             let subject = group.subject
             func only(_ candidates: [CliProxySubject], in tiers: [CliProxyTier]) -> CliProxySubject? {
                 let fitting = candidates.filter { subject.matches($0, in: tiers) }
                 return fitting.count == 1 ? fitting[0] : nil
             }
+            // A file name alone does not give the usage of a file to an entry that is known by its
+            // address or id: another account can be signed in under the same name.
+            let openSynced = synced.filter {
+                !matchedRows.contains(CliProxyText($0.id))
+                    && (($0.email == nil && $0.stableID == nil) || subject.fits($0, in: .email))
+            }
             if let row = only(direct, in: CliProxyTier.match) {
+                matchedRows.insert(CliProxyText(row.id))
                 unresolvedPlans.append(group.plan(.direct, matching: row))
             } else if let record = only(records, in: CliProxyTier.match) {
                 matchedRemovals.append((group: group, candidate: record))
                 unresolvedPlans.append(group.plan(.removed, matching: record))
-            } else if let row = only(synced.filter { !shown.contains(CliProxyText($0.id)) }, in: [.credential]) {
-                shown.insert(CliProxyText(row.id))
+            } else if let row = only(openSynced, in: [.credential]) {
+                matchedRows.insert(CliProxyText(row.id))
                 unresolvedPlans.append(group.plan(.synced, matching: row))
-            } else if known.contains(where: subject.isRelative) {
-                untouched.formUnion(everySynced.filter(subject.isRelative).map { CliProxyText($0.id) })
+            } else {
+                unsettled.append(group)
+            }
+        }
+
+        // Only now is it known what nothing has matched, whatever the order of the files.
+        let matchedRecords = Set(matchedRemovals.map { CliProxyText($0.candidate.id) })
+        let openRecords = records.filter { !matchedRecords.contains(CliProxyText($0.id)) }
+        let openUnsigned = unsigned.filter { !matchedRows.contains(CliProxyText($0.id)) }
+        // Without hidden ones: an account deleted long ago must not keep a new one away.
+        let openRows = rows.filter {
+            $0.kind != .unsigned && !$0.hidden && !matchedRows.contains(CliProxyText($0.id))
+        }.map(CliProxySubject.init(row:))
+        let others: [CliProxySubject] = direct + undecided + records + resolvedSubjects
+        var untouched: Set<CliProxyText> = []
+        for group in unsettled {
+            let subject = group.subject
+            var relatives = everySynced.filter(subject.isRelative)
+            relatives += openUnsigned.filter { !subject.contradictsMask(of: $0) && !subject.conflicts(with: $0) }
+            var isKept = others.contains(where: subject.isRelative)
+            if subject.email == nil {
+                relatives += openRows.filter { !subject.conflicts(with: $0) }
+                isKept = isKept || openRecords.contains { !subject.conflicts(with: $0) }
+            }
+            if isKept || !relatives.isEmpty {
+                untouched.formUnion(relatives.map { CliProxyText($0.id) })
                 unresolvedPlans.append(group.plan(.kept, matching: nil))
             } else {
                 unresolvedPlans.append(group.plan(.added, matching: nil))
@@ -308,7 +342,7 @@ enum CliProxyAccounts {
 
         let hidden = rows.filter { row in
             let id = CliProxyText(row.id)
-            guard row.kind == .synced, !shown.contains(id) else { return false }
+            guard row.kind == .synced, !matchedRows.contains(id) else { return false }
             return row.hidden || (complete && !untouched.contains(id))
         }
         // The user brought these accounts back with a direct sign-in. One that also fits another
@@ -524,7 +558,7 @@ struct CliProxySubject: Sendable {
         self.init(
             id: row.id, identity: identity, credentialIDs: row.credentialIDs,
             hintedDigest: isUnsigned ? external.digest : nil,
-            hintedMask: isUnsigned && identity.provider == .codex ? row.label.flatMap(Self.mask(label:)) : nil)
+            hintedMask: isUnsigned ? row.label.flatMap(Self.mask(label:)) : nil)
     }
 
     /// The digest that tells accounts with the same plain external id apart, nil when the value
@@ -610,8 +644,14 @@ struct CliProxySubject: Sendable {
 
     private func contradictsHints(of row: CliProxySubject) -> Bool {
         if let hinted = row.hintedDigest, let own = ownDigest, own != hinted { return true }
-        if let hinted = row.hintedMask, email != nil, ownMask != hinted { return true }
-        return false
+        return identity.provider == .codex && contradictsMask(of: row)
+    }
+
+    /// Whether the label of the unsigned `row` shows another address. A CONFLICT for Codex only;
+    /// for every provider such a row is no relative of an unresolved group.
+    func contradictsMask(of row: CliProxySubject) -> Bool {
+        guard let hinted = row.hintedMask, email != nil else { return false }
+        return ownMask != hinted
     }
 
     /// The masked address. Not `ProviderAccount.maskedEmail`: that one keeps a whole grapheme

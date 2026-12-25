@@ -1,0 +1,138 @@
+package com.usagelimits.core.sync
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CliProxyTestApp
+import com.usagelimits.core.model.ProviderAccount
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SnapshotStatus
+import com.usagelimits.core.model.UsageSnapshot
+import com.usagelimits.core.model.UsageWindow
+import com.usagelimits.core.model.WindowCategory
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+
+/** What happens to the notification that is already shown when a CLIProxyAPI server hides an account. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [36], qualifiers = "en")
+class HiddenAccountNotificationTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private class Shade(val app: CliProxyTestApp) {
+        val manager: NotificationManager = app.context.getSystemService(NotificationManager::class.java)
+        private val publisher = NotificationPublisher(
+            app.context, app.settings, app.db.notificationDao(), now = { app.now }, transactions = app.transactions,
+        )
+
+        suspend fun publish() = publisher.publishFor(app.repository::accountUsageOnce)
+
+        fun shown(): Notification? =
+            manager.activeNotifications.singleOrNull { it.id == NotificationPublisher.NOTIFICATION_ID }?.notification
+
+        fun lines(): List<String>? =
+            shown()?.extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }
+
+        /** A synced account that needs a new sign-in, which is a standing finding. */
+        suspend fun synced(): ProviderAccount {
+            val account = app.repository.upsertFromLogin(ProviderId.CODEX, "cliproxy:one", null, "Ada", null, emptyMap())
+                .copy(credentialReference = "cliproxy:none", attributes = mapOf("source" to "cliproxy"))
+            app.repository.saveAccount(account)
+            app.repository.saveFailure(account.localId, "sign in", app.now, requiresReauthentication = true)
+            return account
+        }
+
+        /** A direct account that has run out, which is an alert and said only once. */
+        suspend fun direct() {
+            val account = app.repository.upsertFromLogin(ProviderId.CODEX, "two", null, "Bob", null, emptyMap())
+            val window = UsageWindow("w", "5h limit", WindowCategory.FIVE_HOUR, 100.0, 18_000, null, exhausted = true)
+            app.repository.saveSnapshot(UsageSnapshot(account.localId, app.now, SnapshotStatus.OK, listOf(window)))
+        }
+
+        suspend fun hide(account: ProviderAccount) =
+            app.repository.saveAccount(account.copy(attributes = account.attributes + ("cliproxyHidden" to "true")))
+    }
+
+    private fun run(test: suspend Shade.() -> Unit) = runBlocking {
+        CliProxyTestApp(folder.root).use { app ->
+            shadowOf(app.context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            app.context.getSharedPreferences(NotificationPublisher.STANDING_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            val shade = Shade(app)
+            shade.manager.cancelAll()
+            withTimeout(60_000) { shade.test() }
+        }
+    }
+
+    @Test fun `a notification about hidden accounts only is cancelled, also during quiet hours`() = run {
+        val ada = synced()
+        publish()
+        assertEquals(listOf(ADA), lines())
+        val local = Instant.ofEpochMilli(app.now).atZone(ZoneId.systemDefault())
+        val minute = local.hour * 60 + local.minute
+        app.settings.updateAlertPolicy {
+            it.copy(quietHoursEnabled = true, quietStartMinute = minute, quietEndMinute = (minute + 1) % 1440)
+        }
+        hide(ada)
+        publish()
+        assertNull(shown())
+    }
+
+    @Test fun `the lines of other accounts stay and are not announced again`() = run {
+        val ada = synced()
+        direct()
+        publish()
+        assertEquals(listOf(BOB, ADA), lines())
+        assertEquals("the alert may sound", Notification.GROUP_ALERT_ALL, shown()!!.groupAlertBehavior)
+        hide(ada)
+        publish()
+        assertEquals(listOf(BOB), lines())
+        assertEquals("silent", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+
+        app.repository.saveAccount(ada)
+        publish()
+        assertEquals("the same finding is not posted again", listOf(BOB), lines())
+    }
+
+    @Test fun `a dismissed notification does not come back without the hidden account`() = run {
+        val ada = synced()
+        direct()
+        publish()
+        manager.cancel(NotificationPublisher.NOTIFICATION_ID)
+        hide(ada)
+        publish()
+        assertNull(shown())
+    }
+
+    @Test fun `without a hidden account nothing is posted again`() = run {
+        direct()
+        publish()
+        assertEquals(listOf(BOB), lines())
+        // Stands in for the notification, so that any new post or cancellation shows.
+        manager.notify(
+            NotificationPublisher.NOTIFICATION_ID,
+            Notification.Builder(app.context, NotificationPublisher.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle("untouched").build(),
+        )
+        publish()
+        assertEquals("untouched", shown()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+    }
+
+    private companion object {
+        const val ADA = "Ada needs a new sign-in in CLIProxyAPI"
+        const val BOB = "Bob · 5h limit exhausted"
+    }
+}

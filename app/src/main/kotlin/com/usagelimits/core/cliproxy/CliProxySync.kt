@@ -249,13 +249,14 @@ internal class CliProxySync(
     suspend fun syncAccount(localId: String): SyncOutcome {
         val outcomes = refresh(CliProxyTrigger.MANUAL, only = localId)
         return outcomes.firstOrNull { it.accountId == localId } ?: outcomes.firstOrNull()
-            ?: SyncOutcome(localId, success = false, message = "Account not found")
+            ?: SyncOutcome(localId, success = false)
     }
 
     /**
      * Whether an automatic trigger that reads only when something is due has to run a pass. It does
-     * not depend on there being accounts, because the first ones come with the list. A pass the
-     * server stopped changes no account, so the age of the last attempt bounds the synced ones.
+     * not depend on there being accounts, because the first ones come with the list. An account that
+     * was read, or could not be, has an attempt time of its own. The others are bounded by the age of
+     * the last attempt: all of them when the server stopped that pass, else those without a file.
      */
     suspend fun isDue(accounts: List<AccountUsage>, syncIntervalMinutes: Int, now: Long): Boolean {
         val document = configured()?.withUnstored() ?: return false
@@ -263,11 +264,17 @@ internal class CliProxySync(
         val last = listOfNotNull(document.checkedAt, attemptedAt).maxOrNull() ?: return true
         val interval = syncIntervalMinutes.coerceAtLeast(AppSettings.MIN_SYNC_INTERVAL_MINUTES) * MINUTE_MS
         if (now - last !in 0 until interval) return true
+        val listed = document.outcome == CliProxyOutcome.COMPLETE || document.outcome == CliProxyOutcome.INCOMPLETE
+        val stopped = !listed || document.generation == withoutKey.value
         val synced = accounts.filter { it.account.isCliProxy }.mapNotNull { usage ->
+            if (!stopped && usage.account.localId !in document.unread) return@mapNotNull usage
             usage.snapshot?.let { usage.copy(snapshot = it.copy(lastAttemptAt = maxOf(it.lastAttemptAt, last))) }
         }
         return SyncWorker.cacheNeedsSync(synced, syncIntervalMinutes, now) { repository.backgroundNotBefore(it) }
     }
+
+    /** Whether a refresh asks a server, so that it can take long. */
+    suspend fun hasServer(): Boolean = configured() != null
 
     private suspend fun refresh(trigger: CliProxyTrigger, only: String?): List<SyncOutcome> = try {
         if (configured() == null) {
@@ -418,7 +425,12 @@ internal class CliProxySync(
             val outcomes = withContext(requests ?: EmptyCoroutineContext) {
                 targets.filter { only == null || it.localId == only }.map { async { read(it) } }.awaitAll()
             }.filterNotNull()
-            return if (halted) outcomes + failed() else outcomes
+            return when {
+                halted -> outcomes + failed()
+                // Without this, nothing would say why the one account was not read.
+                only != null && list.outcome == CliProxyOutcome.INCOMPLETE && targets.none { it.localId == only } -> failed()
+                else -> outcomes
+            }
         }
 
         private fun failed(because: CliProxyOutcome? = stoppedBy ?: listOutcome): List<SyncOutcome> =
@@ -553,15 +565,18 @@ internal class CliProxySync(
                     .groupingBy { it.type }.eachCount()
                 // Last, because the transaction cannot take it back.
                 val listed = targets.mapTo(HashSet()) { it.localId }
+                // Visible, but an incomplete list left it out or its file could not be told apart.
+                val unread = accountById.values
+                    .filter { it.isCliProxy && it.localId !in listed && it.localId !in plan.hiddenLocalIds }
+                    .mapTo(HashSet()) { it.localId }
                 store.update {
                     it.copy(
                         removals = plan.removals,
                         remembered = if (complete) remembered.filterKeys(entryById::containsKey) else remembered,
-                        // A visible account without an entry keeps its status: an incomplete list left
-                        // it out, or its file could not be told apart.
-                        needsSignIn = it.needsSignIn.filter { id ->
-                            accountById[id]?.isCliProxy == true && id !in listed && id !in plan.hiddenLocalIds
-                        }.toSet() + targets.filter { target -> target.needsSignIn }.map { target -> target.localId },
+                        // An account that was not read keeps its status.
+                        needsSignIn = it.needsSignIn.intersect(unread) +
+                            targets.filter { target -> target.needsSignIn }.map { target -> target.localId },
+                        unread = unread,
                         direct = if (complete) direct else it.direct.filter { old -> old.localId !in directIds } + direct,
                         unsupported = unsupported,
                     )
@@ -651,7 +666,11 @@ internal class CliProxySync(
      */
     private suspend fun save(address: CliProxyAddress, key: String, outcome: CliProxyOutcome): Boolean =
         rows.exclusively {
-            val previous = contained("reading the previous key") { credentialStore.load(KEY_REFERENCE) }
+            // Unknown is not absent: putting nothing back would delete the key of the server that stays.
+            // The list tells the two apart.
+            val stored = contained("reading the previous key") { listOfNotNull(credentialStore.load(KEY_REFERENCE)) }
+                ?: return@exclusively false
+            val previous = stored.firstOrNull()
             var forgotten = emptyList<ProviderAccount>()
             val saved = contained("saving the server") {
                 credentialStore.save(
@@ -677,8 +696,8 @@ internal class CliProxySync(
                     )
                     if (document.address == address.base) next else next.copy(
                         removals = document.removals.map { it.copy(credentialIds = emptyList()) },
-                        remembered = emptyMap(), needsSignIn = emptySet(), direct = emptyList(),
-                        unsupported = emptyMap(),
+                        remembered = emptyMap(), needsSignIn = emptySet(), unread = emptySet(),
+                        direct = emptyList(), unsupported = emptyMap(),
                     )
                 }
             } != null

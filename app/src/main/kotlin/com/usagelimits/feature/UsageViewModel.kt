@@ -202,7 +202,8 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val (server, outcomes) = container.fullSync.all().partition { it.accountId == CliProxySync.SERVER_ID }
+                val (server, outcomes) = container.fullSync.all { container.publication.cacheMoved() }
+                    .partition { it.accountId == CliProxySync.SERVER_ID }
                 val failures = outcomes.count { !it.success }
                 transientMessage.value = when {
                     failures == 0 && server.isNotEmpty() -> serverFailure(server.first())

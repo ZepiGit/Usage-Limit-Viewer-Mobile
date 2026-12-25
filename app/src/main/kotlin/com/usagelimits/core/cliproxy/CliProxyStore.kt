@@ -32,6 +32,8 @@ internal data class CliProxyDocument(
     // From here on: the summary of the last list that could be read.
     /** Local ids of the synced accounts the server cannot use without a new sign-in. */
     val needsSignIn: Set<String> = emptySet(),
+    /** Local ids of the visible synced accounts that list gave no file for, so they were not read. */
+    val unread: Set<String> = emptySet(),
     val direct: List<CliProxyDirectAccount> = emptyList(),
     /** Enabled entries of each type the app cannot read. */
     val unsupported: Map<String, Int> = emptyMap(),

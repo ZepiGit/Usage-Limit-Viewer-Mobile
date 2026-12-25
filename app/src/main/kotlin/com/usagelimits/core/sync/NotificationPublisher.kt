@@ -26,6 +26,7 @@ import com.usagelimits.core.database.NotificationEventEntity
 import com.usagelimits.core.database.NotificationStateEntity
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.Severity
+import com.usagelimits.core.model.creditAccountId
 import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.notifications.CreditAlertEvaluator
 import com.usagelimits.core.notifications.CreditAlertState
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -198,26 +200,28 @@ class NotificationPublisher(
         val lowBalances = credits?.let {
             creditOperation("claim balance alerts") { claimCredits(it, settings, nowMs) }
         }.orEmpty()
+        // A stored account that was not read is hidden.
+        val hidden = live - accounts.mapTo(HashSet()) { it.account.localId }
+        // Also during quiet hours, because it says nothing new.
+        withdraw(hidden)
         if (!hasPermission() || settings.alertPolicy.isQuiet(nowMs)) return
 
         // Newly claimed events lead: the six-line cap must not push a fresh escalation below a
         // standing fact the user has already seen.
         val alerts = buildList {
-            for (event in claimed) if (event.line.isNotBlank()) add(event.line)
-            for (entry in lowBalances) add(context.getString(R.string.notification_low_prepaid_balance, entry.account.label))
+            for (event in claimed) if (event.line.isNotBlank()) add(PostedLine(event.accountId, event.line))
+            for (entry in lowBalances) {
+                add(PostedLine(creditPinId(entry.id), context.getString(R.string.notification_low_prepaid_balance, entry.account.label)))
+            }
         }
-        val findings = alerts + outcome.standingFindings
 
         // A standing fact — "1 reset credit available" — is re-derived every sync. Posting it
         // again every thirty minutes meant a notification the user had DISMISSED came back,
         // silently, for ever, and the only way to be rid of it was the toggle that turns the
         // feature off — which is the outcome the feature exists to avoid. It is re-posted only
         // when it changes; the fingerprint of what was last posted is what says whether it did.
-        val standingPrefs = context.getSharedPreferences(STANDING_PREFS, Context.MODE_PRIVATE)
         val lastStanding = standingPrefs.getString(STANDING_FINGERPRINT, null)
-        // A stored account that was not read is hidden. What was said about it stays remembered, or
-        // its return would say it again.
-        val hidden = live - accounts.mapTo(HashSet()) { it.account.localId }
+        // What was said about a hidden account stays remembered, or its return would say it again.
         val kept = standingLines(standingPrefs.getString(STANDING_LINES, null)).filterKeys { it in hidden }
         val keptLines = kept.values.flatten()
         val standingNow = fingerprint(outcome.standingFindings + keptLines)
@@ -230,25 +234,52 @@ class NotificationPublisher(
         }
         // A cleared condition can alert again on its return. Never erase an unread alert.
         if (outcome.standing.isEmpty() && standingNow != lastStanding) rememberStanding()
-        if (!shouldPost(alerts, outcome.standingFindings, lastStanding, keptLines)) return
+        if (!shouldPost(alerts.map { it.line }, outcome.standingFindings, lastStanding, keptLines)) return
 
+        // Either ledger write can straddle the start of quiet hours.
+        if (settings.alertPolicy.isQuiet(now())) return
+        // A refresh that only restates standing facts replaces the notification silently.
+        // setOnlyAlertOnce cannot do this job: it would also mute a genuine escalation from
+        // 18 % to 8 % while the earlier notification is still on screen.
+        val posted = post(alerts + outcome.standing.map { PostedLine(it.accountId, it.line) }, silent = alerts.isEmpty())
+        // Permission can be revoked after hasPermission(); claimed events stay consumed.
+        if (!posted) return
+        if (outcome.standing.isNotEmpty() && standingNow != lastStanding) rememberStanding()
+    }
+
+    /**
+     * Takes the lines about [hidden] accounts out of the notification that is still shown. One that
+     * was dismissed does not come back, and the lines of other accounts stay.
+     */
+    private fun withdraw(hidden: Set<String>) {
+        if (hidden.isEmpty()) return
+        val shown = postedLines(standingPrefs.getString(POSTED_LINES, null))
+        val left = shown.filterNot { it.accountId in hidden }
+        if (left.size == shown.size) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return
+        if (left.isEmpty()) manager.cancel(NOTIFICATION_ID) else post(left, silent = true)
+    }
+
+    /** False when Android does not allow it. */
+    private fun post(findings: List<PostedLine>, silent: Boolean): Boolean {
         ensureChannel()
 
         val title = when {
-            findings.size == 1 -> findings.first()
-            lowBalances.isEmpty() -> titleForCount(context.resources, findings.size)
+            findings.size == 1 -> findings.first().line
+            findings.none { it.isCredit } -> titleForCount(context.resources, findings.size)
             else -> context.resources.getQuantityString(R.plurals.notification_combined_title, findings.size, findings.size)
         }
         val style = NotificationCompat.InboxStyle().also { style ->
-            findings.take(MAX_LINES).forEach(style::addLine)
+            findings.take(MAX_LINES).forEach { style.addLine(it.line) }
             if (findings.size > MAX_LINES) {
                 style.setSummaryText(overflowSummary(context.resources, findings.size - MAX_LINES))
             }
         }
 
         val target = ExternalRequest.openOverview(context).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (findings.size == 1 && lowBalances.isNotEmpty()) {
-            target.putExtra(ExternalRequest.EXTRA_ACCOUNT_ID, creditPinId(lowBalances.single().id))
+        findings.singleOrNull()?.takeIf { it.isCredit }?.let {
+            target.putExtra(ExternalRequest.EXTRA_ACCOUNT_ID, it.accountId)
         }
         val intent = android.app.PendingIntent.getActivity(
             context,
@@ -257,9 +288,6 @@ class NotificationPublisher(
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
 
-        // A refresh that only restates standing facts replaces the notification silently.
-        // setOnlyAlertOnce cannot do this job: it would also mute a genuine escalation from
-        // 18 % to 8 % while the earlier notification is still on screen.
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -267,18 +295,19 @@ class NotificationPublisher(
             .setContentIntent(intent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setSilent(alerts.isEmpty())
+            .setSilent(silent)
             .build()
 
-        // Either ledger write can straddle the start of quiet hours.
-        if (settings.alertPolicy.isQuiet(now())) return
-        try {
+        // First, so that a crash in between cannot leave a notification with the lines of an older one.
+        standingPrefs.edit()
+            .putString(POSTED_LINES, json.encodeToString(ListSerializer(PostedLine.serializer()), findings))
+            .apply()
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            true
         } catch (_: SecurityException) {
-            // Permission can be revoked after hasPermission(); claimed events stay consumed.
-            return
+            false
         }
-        if (outcome.standing.isNotEmpty() && standingNow != lastStanding) rememberStanding()
     }
 
     private suspend fun claimCredits(entries: List<CreditEntry>, settings: AppSettings, nowMs: Long): List<CreditEntry> {
@@ -337,6 +366,18 @@ class NotificationPublisher(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val standingPrefs get() = context.getSharedPreferences(STANDING_PREFS, Context.MODE_PRIVATE)
+
+    /** One line of the notification. [accountId] is a usage account id or a [creditPinId]. */
+    @Serializable
+    private data class PostedLine(val accountId: String, val line: String) {
+        val isCredit get() = creditAccountId(accountId) != null
+    }
+
+    /** Lines that cannot be read are forgotten; at worst the notification stays as it is. */
+    private fun postedLines(raw: String?): List<PostedLine> =
+        raw?.let { runCatching { json.decodeFromString(ListSerializer(PostedLine.serializer()), it) }.getOrNull() }.orEmpty()
+
     /** A map that cannot be read is an empty map: every window starts its own episode afresh. */
     private fun decodeWindows(raw: String?): Map<String, NotificationEvaluator.WindowState> =
         raw?.let { runCatching { json.decodeFromString(WINDOWS_SERIALIZER, it) }.getOrNull() }.orEmpty()
@@ -355,6 +396,9 @@ class NotificationPublisher(
 
         /** The lines behind [STANDING_FINGERPRINT], by account. */
         private const val STANDING_LINES = "standing_lines"
+
+        /** The lines of the notification posted last, with their accounts. */
+        private const val POSTED_LINES = "posted_lines"
 
         /** Order-independent identity of a set of standing lines; empty set is the empty string. */
         fun fingerprint(standing: List<String>): String = standing.sorted().joinToString("\u0000")

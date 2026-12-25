@@ -246,8 +246,9 @@ class CliProxyScreenTest {
         await(R.string.cliproxy_error_restore)
         service.storageWorks = true
         compose.onNodeWithContentDescription(restore).performClick()
-        compose.waitDrained { !shown(text(R.string.cliproxy_removed_accounts)) }
+        compose.waitDrained { !shown(text(R.string.cliproxy_removed_accounts)) && !shown(text(R.string.cliproxy_working)) }
         assertFalse(shown(text(R.string.cliproxy_error_restore)))
+        assertFalse("it is back already", shown(text(R.string.cliproxy_restore_later)))
         assertTrue(shown("Claude · e***@example.test"))
     }
 
@@ -267,6 +268,31 @@ class CliProxyScreenTest {
         await(R.string.cliproxy_error_key_unreadable)
         await(R.string.cliproxy_change_hint)
         assertFalse(shown(text(R.string.cliproxy_connected)))
+    }
+
+    @Test
+    fun `a test with an unreadable key says so once`() {
+        show(connected.copy(keyUnavailable = true))
+        await(R.string.cliproxy_change_hint)
+        click(R.string.cliproxy_keep)
+        compose.waitDrained { !shown(text(R.string.cliproxy_change_hint)) }
+        service.testResult = null
+        click(R.string.cliproxy_test)
+        compose.waitDrained { shown(text(R.string.cliproxy_change_hint)) && !shown(text(R.string.cliproxy_working)) }
+        val sentences = compose.onAllNodesWithText(text(R.string.cliproxy_error_key_unreadable), useUnmergedTree = true)
+        assertEquals(1, sentences.fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `the stored server cannot be tested while another one is typed`() {
+        show(connected)
+        click(R.string.cliproxy_change)
+        await(R.string.cliproxy_change_hint)
+        compose.onNodeWithText(text(R.string.cliproxy_test)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.cliproxy_connect)).assertIsEnabled()
+        click(R.string.cliproxy_keep)
+        compose.waitDrained { !shown(text(R.string.cliproxy_change_hint)) }
+        compose.onNodeWithText(text(R.string.cliproxy_test)).assertIsEnabled()
     }
 
     @Test

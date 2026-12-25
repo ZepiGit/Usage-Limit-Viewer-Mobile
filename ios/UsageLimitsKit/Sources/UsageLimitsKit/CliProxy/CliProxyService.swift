@@ -83,7 +83,7 @@ public enum CliProxyConnectResult: Sendable, Equatable {
 /// The only way the app's screens reach the CLIProxyAPI server.
 public protocol CliProxyService: Sendable {
     func state() async -> CliProxyState
-    /// An empty key with an unchanged address tests the stored key.
+    /// With an unchanged address, an empty key or the stored one typed again tests the stored key.
     func connect(address: String, key: String) async throws -> CliProxyConnectResult
     /// Nil when no server is configured.
     func test() async throws -> CliProxyOutcome?

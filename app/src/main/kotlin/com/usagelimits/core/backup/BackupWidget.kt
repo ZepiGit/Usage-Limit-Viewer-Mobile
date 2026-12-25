@@ -51,21 +51,40 @@ internal data class BackupWidget(
         require(metrics == null || (metrics.size == 4 && metrics.all { it.isFinite() && it in 1f..4096f }))
     }
 
-    fun restore(widgetId: Int, ids: Map<String, String>, now: Long) = WidgetConfigEntity(
+    /**
+     * An export leaves the [synced] accounts out, so a custom selection keeps those of the [placed]
+     * widget, hidden ones too.
+     */
+    fun restore(
+        widgetId: Int, ids: Map<String, String>, now: Long, placed: WidgetConfigEntity?, synced: Set<String>,
+    ) = WidgetConfigEntity(
         appWidgetId = widgetId,
         scope = scope.name,
         accountId = account?.let(ids::getValue),
         provider = provider?.id,
         updatedAt = now,
         transparent = opacity == 0,
-        customAccountIdsJson = Json.encodeToString(custom.map(ids::getValue).distinct()),
+        customAccountIdsJson = Json.encodeToString((custom.map(ids::getValue) + keptFrom(placed, synced)).distinct()),
         layoutMetricsJson = metrics?.let { WidgetMetrics(it[0], it[1], it[2], it[3]).toJson() } ?: "{}",
         backgroundArgb = backgroundArgb,
         backgroundOpacity = opacity,
         textTone = tone.name,
     )
 
+    private fun keptFrom(placed: WidgetConfigEntity?, synced: Set<String>): List<String> =
+        if (placed == null || scope != WidgetScope.CUSTOM || WidgetScope.fromName(placed.scope) != WidgetScope.CUSTOM) {
+            emptyList()
+        } else {
+            customIds(placed).filter { it in synced }
+        }
+
     companion object {
+        private fun customIds(config: WidgetConfigEntity): List<String> = try {
+            Json.decodeFromString<List<String>>(config.customAccountIdsJson)
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        }
+
         fun capture(
             configs: List<WidgetConfigEntity>,
             slots: Map<String, List<Int>>,
@@ -78,11 +97,7 @@ internal data class BackupWidget(
                     val scope = WidgetScope.fromName(config.scope)
                     val account = accounts[config.accountId]
                     val provider = ProviderId.fromId(config.provider)
-                    val custom = try {
-                        Json.decodeFromString<List<String>>(config.customAccountIdsJson).mapNotNull(accounts::get).distinct()
-                    } catch (_: IllegalArgumentException) {
-                        emptyList()
-                    }
+                    val custom = customIds(config).mapNotNull(accounts::get).distinct()
                     // An unavailable selection must not silently become All accounts.
                     if (scope == WidgetScope.ACCOUNT && account == null ||
                         scope == WidgetScope.PROVIDER && provider == null ||

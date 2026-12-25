@@ -306,8 +306,9 @@ internal object CliProxyAccounts {
         }
         val shown = settle(synced, CliProxyGroupResult.SYNCED).keys.toMutableSet()
 
+        val unsigned = rows.filter { it.kind == CliProxyRowKind.UNSIGNED }.map(::subjectOf)
         settle(
-            rows.filter { it.kind == CliProxyRowKind.UNSIGNED }.map(::subjectOf),
+            unsigned,
             CliProxyGroupResult.SYNCED,
             // First, so that the row that names its organization leaves the other one to the plain row.
             listOf(CliProxyTier.RESTORED_HINT) + CliProxyTier.MATCH,
@@ -326,10 +327,7 @@ internal object CliProxyAccounts {
 
         // UNRESOLVED. Any of these could be an account the app has, so doubt adds and hides nothing.
         val unresolved = groupsByKey(accounts.filter { it.enabled && it.unresolved }).sortedWith(byFirstCredential)
-        val syncedRows = rows.filter { it.kind == CliProxyRowKind.SYNCED }.map(::subjectOf)
-        val known = syncedRows + directSubjects + ambiguous + records + groups.map { it.subject }
-        val kept = mutableListOf<CliProxySubject>()
-        val doubtful = unresolved.map { group ->
+        val found = unresolved.map { group ->
             val subject = group.subject
             directSubjects.singleOrNull(subject::mayBe)?.let { return@map group.plan(CliProxyGroupResult.DIRECT, it) }
             records.singleOrNull(subject::mayBe)?.let {
@@ -337,14 +335,31 @@ internal object CliProxyAccounts {
                 return@map group.plan(CliProxyGroupResult.REMOVED, it)
             }
             synced.singleOrNull {
-                it.id !in shown && subject.fits(it, CliProxyTier.CREDENTIAL) && !subject.conflictsWith(it)
+                it.id !in shown && subject.isFileOf(it) && !subject.conflictsWith(it)
             }?.let {
                 shown += it.id
                 return@map group.plan(CliProxyGroupResult.SYNCED, it)
             }
-            if (known.none(subject::isRelativeOf)) return@map group.plan(CliProxyGroupResult.ADDED, null)
-            kept += subject
-            group.plan(CliProxyGroupResult.KEPT, null)
+            null
+        }
+        // Only now, so that the order of the files does not decide what is still unmatched.
+        val matched = (plans.asList() + found).mapNotNullTo(HashSet()) { it?.matchedId }
+        val (hiddenRows, visibleRows) = rows.filter { it.kind == CliProxyRowKind.SYNCED }.partition { it.hidden }
+        val visible = visibleRows.map(::subjectOf) + directSubjects + ambiguous + records
+        val known = visible + hiddenRows.map(::subjectOf) + groups.map { it.subject }
+        val open = visible.filter { it.id !in matched }
+        val restored = unsigned.filter { it.id !in matched }
+        val kept = mutableListOf<CliProxySubject>()
+        val doubtful = unresolved.zip(found) { group, plan ->
+            val subject = group.subject
+            when {
+                plan != null -> plan
+                known.any(subject::isRelativeOf) || open.any(subject::mayBeUnnamed) || restored.any(subject::mayBeRestored) -> {
+                    kept += subject
+                    group.plan(CliProxyGroupResult.KEPT, null)
+                }
+                else -> group.plan(CliProxyGroupResult.ADDED, null)
+            }
         }
 
         return CliProxyPlan(
@@ -352,7 +367,11 @@ internal object CliProxyAccounts {
                 .sortedWith { a, b -> compareUnicodeScalars(a.credentialIds[0], b.credentialIds[0]) },
             hiddenLocalIds = rows
                 .filter { it.kind == CliProxyRowKind.SYNCED && it.localId !in shown }
-                .filter { row -> row.hidden || (complete && subjectOf(row).let { kept.none(it::isRelativeOf) }) }
+                .filter { row ->
+                    if (row.hidden || !complete) return@filter row.hidden
+                    val subject = subjectOf(row)
+                    kept.none { it.isRelativeOf(subject) || it.mayBeUnnamed(subject) }
+                }
                 .map { it.localId }
                 .sortedWith(::compareUnicodeScalars),
             removals = removals.zip(records).mapNotNull { (record, subject) ->
@@ -481,6 +500,7 @@ internal class CliProxySubject(
     credentialIds: List<String>,
     /** The hints of an unsigned row, null for everything else. */
     val hintedDigest: String? = null,
+    /** The masked address in the label. In the matching it counts for Codex only. */
     val hintedMask: String? = null,
 ) {
     val key = keyOf(identity)
@@ -538,9 +558,25 @@ internal class CliProxySubject(
     fun isRelativeOf(other: CliProxySubject): Boolean = identity.provider == other.identity.provider &&
         (fits(other, CliProxyTier.EMAIL) || fits(other, CliProxyTier.CREDENTIAL))
 
+    /**
+     * Whether this unresolved file is the one the synced [row] was read from. The name of a file is
+     * not enough for a row known by an address or an id: another account can be stored under it.
+     */
+    fun isFileOf(row: CliProxySubject): Boolean = fits(row, CliProxyTier.CREDENTIAL) &&
+        (fits(row, CliProxyTier.EMAIL) || (row.email == null && row.identity.stableId == null))
+
+    /** Whether this unresolved file without an address could be the unmatched [other]. */
+    fun mayBeUnnamed(other: CliProxySubject): Boolean = email == null && !conflictsWith(other)
+
+    /** Whether this unresolved file could be the unmatched unsigned [row], which stores no address. */
+    fun mayBeRestored(row: CliProxySubject): Boolean = !conflictsWith(row) && !contradictsMaskOf(row)
+
     private fun contradictsHintsOf(row: CliProxySubject): Boolean =
         (row.hintedDigest != null && differ(row.hintedDigest, ownDigest)) ||
-            (row.hintedMask != null && email != null && row.hintedMask != ownMask)
+            (row.identity.provider == ProviderId.CODEX && contradictsMaskOf(row))
+
+    private fun contradictsMaskOf(row: CliProxySubject): Boolean =
+        row.hintedMask != null && email != null && row.hintedMask != ownMask
 
     private fun same(a: Any?, b: Any?) = a != null && a == b
 
@@ -562,7 +598,7 @@ internal fun subjectOf(row: CliProxyRow): CliProxySubject {
         },
         credentialIds = row.credentialIds,
         hintedDigest = if (unsigned && slash >= 0) row.externalId.substring(slash + 1) else null,
-        hintedMask = if (unsigned && row.identity.provider == ProviderId.CODEX) maskIn(row.label) else null,
+        hintedMask = if (unsigned) maskIn(row.label) else null,
     )
 }
 

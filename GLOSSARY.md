@@ -11,7 +11,7 @@ One identity at one provider whose usage windows or credit balance the app reads
 _Avoid_: Login, profile, subscription, connection
 
 **Synced account**:
-An account the app reads through the person's CLIProxyAPI server instead of its own sign-in. When a complete account list from the server shows it as disabled or leaves it out, it is **hidden**: stored with its history and pins, shown nowhere. An incomplete list hides nothing, and neither does a file the app could not identify.
+An account the app reads through the person's CLIProxyAPI server instead of its own sign-in. When a complete account list from the server shows it as disabled or leaves it out, it is **hidden**: stored with its history and pins, and shown only in Settings under CLIProxyAPI, as disabled or no longer on the server. An incomplete list hides nothing, and neither does a file the app could not identify.
 _Avoid_: Proxy account, imported account
 
 **Direct account**:

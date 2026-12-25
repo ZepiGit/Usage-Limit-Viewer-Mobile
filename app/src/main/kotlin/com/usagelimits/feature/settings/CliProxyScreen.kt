@@ -200,7 +200,9 @@ private fun Server(model: CliProxyViewModel, state: CliProxyState, address: Stri
             }
             // While the fields are open, the progress stands beside their button.
             if (!model.editing) Progress(model)
-            OutlineButton(stringResource(R.string.cliproxy_test), model::test, Modifier.fillMaxWidth(), enabled = !model.busy)
+            // It tests what is stored. What is typed in the open fields is tested by connecting.
+            OutlineButton(stringResource(R.string.cliproxy_test), model::test, Modifier.fillMaxWidth(),
+                enabled = !model.busy && !model.editing)
             OutlineButton(
                 stringResource(if (model.editing) R.string.cliproxy_keep else R.string.cliproxy_change),
                 { if (model.editing) model.stopEditing() else model.startEditing(address) },

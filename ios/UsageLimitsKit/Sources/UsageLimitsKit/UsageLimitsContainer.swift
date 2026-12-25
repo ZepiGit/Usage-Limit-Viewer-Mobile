@@ -142,11 +142,17 @@ public actor UsageLimitsContainer {
     ///
     /// A CLIProxyAPI server is asked alongside, so it delays or fails no account signed in here.
     /// What went wrong with it is in `cliProxy.state()` and is not thrown.
+    ///
+    /// - Parameter beforeServer: called with the usage as it stands, already published, when
+    ///   everything else is done and the server is still being asked. One that does not answer
+    ///   would otherwise hold back the other readings for over a minute.
     @discardableResult
-    public func refresh(automatic: Bool = false) async throws -> [AccountUsage] {
+    public func refresh(
+        automatic: Bool = false, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
+    ) async throws -> [AccountUsage] {
         try await recoverInterruptedBackup()
         let accounts = await repository.accounts()
-        async let server: Void = cliProxySync.pass(automatic: automatic)
+        let hasServer = (try? await cliProxySync.store.document()) != nil
 
         // An empty account list is not an error and not a reason to skip the publish: the
         // widget must be told the list is empty, or it goes on showing accounts that were
@@ -154,17 +160,42 @@ public actor UsageLimitsContainer {
         // `publishCurrent`.
         // Credit balances ride the same refresh, so a background run updates them too. Isolated
         // per account inside the engine; only cancellation escapes.
-        var failure: (any Error)?
-        do {
-            if !accounts.isEmpty { _ = try await engine.sync(accounts: accounts, automatic: automatic) }
-            try await creditEngine.sync(automatic: automatic)
-        } catch {
-            failure = error
-        }
-        do {
-            try await server
-        } catch {
-            failure = failure ?? error
+        enum Part { case own, server }
+        let failure: (any Error)? = await withTaskGroup(of: (Part, Optional<any Error>).self) { group in
+            group.addTask { [engine, creditEngine] in
+                do {
+                    if !accounts.isEmpty { _ = try await engine.sync(accounts: accounts, automatic: automatic) }
+                    try await creditEngine.sync(automatic: automatic)
+                    return (.own, nil)
+                } catch {
+                    return (.own, error)
+                }
+            }
+            group.addTask { [cliProxySync] in
+                do {
+                    try await cliProxySync.pass(automatic: automatic)
+                    return (.server, nil)
+                } catch {
+                    return (.server, error)
+                }
+            }
+            var ownFailure: (any Error)?
+            var serverFailure: (any Error)?
+            var isServerRunning = hasServer
+            for await (part, error) in group {
+                switch part {
+                case .server:
+                    serverFailure = error
+                    isServerRunning = false
+                case .own:
+                    ownFailure = error
+                    guard isServerRunning else { continue }
+                    let usage = await repository.usage()
+                    await publishCurrent(usage)
+                    await beforeServer?(usage)
+                }
+            }
+            return ownFailure ?? serverFailure
         }
 
         // Cancellation still leaves the accounts that finished recorded; the widget must get
@@ -498,7 +529,9 @@ public actor UsageLimitsContainer {
     private var redeeming: Set<String> = []
 
     @discardableResult
-    public func redeemResetCredit(accountID: String) async throws -> [AccountUsage] {
+    public func redeemResetCredit(
+        accountID: String, beforeServer: (@Sendable ([AccountUsage]) async -> Void)? = nil
+    ) async throws -> [AccountUsage] {
         // One spend in flight per account. A redemption is a network round-trip that consumes
         // a real credit, and a button can be tapped twice before the first answer lands; two
         // requests in flight are two credits spent for one reset. The guard lives here, in
@@ -537,7 +570,7 @@ public actor UsageLimitsContainer {
 
         // Refreshed straight away, because the whole point of the spend is the new limit — and
         // because the credit count the screen is showing is now certainly wrong.
-        return try await refresh()
+        return try await refresh(beforeServer: beforeServer)
     }
 
     /// Why a redemption did not happen. Deliberately not `ProviderError`: none of these is a
@@ -736,10 +769,12 @@ public actor UsageLimitsContainer {
     ) async throws -> [NotificationEvaluator.Event] {
         await acquireDelivery()
         defer { releaseDelivery() }
-        return try await claimNotifications(texts: texts)
+        return try await claimNotifications(texts: texts, withdraw: { _ in })
     }
 
-    private func claimNotifications(texts: any NotificationTexts) async throws -> [NotificationEvaluator.Event] {
+    private func claimNotifications(
+        texts: any NotificationTexts, withdraw: @Sendable (Set<String>) async -> Void
+    ) async throws -> [NotificationEvaluator.Event] {
         // One ledger step, not evaluate-then-save-then-claim from here. Split across three
         // calls, a failed first write left the ledger's cache advanced and its file not, and
         // the retry read the snapshot as a replay: the transition was consumed and its alert
@@ -751,14 +786,16 @@ public actor UsageLimitsContainer {
         // stale alert the moment that setting is switched back on.
         let all = (try? await repository.allUsage()) ?? []
         let accounts = all.filter { !$0.account.isCliProxyHidden }.map(AccountSummary.init)
+        let hidden = Set(all.map(\.account).filter(\.isCliProxyHidden).map(\.id))
+        // Before the claim, which can fail, and also in quiet hours, because it says nothing new.
+        if !hidden.isEmpty { await withdraw(hidden) }
         // An unreadable credit register must neither re-arm low balances nor block usage alerts.
         let credits = try? await checkedCredits()
         let settings = await settingsStore.settings()
         return try await ledger.evaluateAndClaim(
             accounts: accounts, settings: settings.notifications,
             percentDisplay: settings.percentDisplay, texts: texts,
-            credits: credits, staleAfter: settings.staleAfter,
-            hidden: Set(all.map(\.account).filter(\.isCliProxyHidden).map(\.id)))
+            credits: credits, staleAfter: settings.staleAfter, hidden: hidden)
     }
 
     // A credit mutation must wait through the post, not just the claim. As in SyncEngine,
@@ -806,13 +843,17 @@ public actor UsageLimitsContainer {
     /// stop claims nothing and reports the cancellation. A batch already claimed is still posted,
     /// since dropping it between the claim and the post would lose it for good, and the
     /// cancellation is reported once it has been.
+    ///
+    /// `withdraw` gets the ids of the accounts a CLIProxyAPI server disabled or dropped, if there
+    /// are any, to take back what is still shown about them.
     public func deliverNotifications(
         texts: any NotificationTexts = EnglishNotificationTexts(),
-        post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event]
+        post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event],
+        withdraw: @escaping @Sendable (Set<String>) async -> Void = { _ in }
     ) async throws {
         await acquireDelivery()
         defer { releaseDelivery() }
-        let pending = try await claimNotifications(texts: texts)
+        let pending = try await claimNotifications(texts: texts, withdraw: withdraw)
         // A ledger write can straddle the start of quiet hours. Edges remain spent;
         // unposted standing findings are not confirmed.
         let policy = await settingsStore.settings().notifications.alertPolicy

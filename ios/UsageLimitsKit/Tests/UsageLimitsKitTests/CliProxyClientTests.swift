@@ -346,6 +346,26 @@ final class CliProxyClientTests: XCTestCase {
         }
     }
 
+    /// A session can end a request as cancelled although nobody cancelled its task. Break the
+    /// comparison with `.cancelled` in `exchange`: the server counts as unreachable.
+    func testARequestTheSessionCancelledIsNoOutcome() async throws {
+        let requests: [(name: String, send: @Sendable (CliProxyClient) async throws -> Void)] = [
+            ("list", { _ = try await $0.listAccounts() }), ("call", { _ = try await Self.usageCall($0) }),
+        ]
+        for request in requests {
+            let state = ServerState()
+            let script = CliProxyScript { _ in throw URLError(.cancelled) }
+            do {
+                try await request.send(cliProxyClient(script, didReceive: { await state.record($0) }))
+                XCTFail(request.name)
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(request.name): \(error)")
+            }
+            let recorded = await state.outcomes
+            XCTAssertEqual(recorded, [], request.name)
+        }
+    }
+
     /// What the server has answered counts, whether or not anybody still waits for it: forgotten,
     /// the wrong key would be sent again by the next pass.
     func testAnAnswerThatArrivedIsRecordedAfterACancellation() async throws {
@@ -633,6 +653,68 @@ final class CliProxyClientTests: XCTestCase {
         XCTAssertNil(answer.request)
     }
 
+    /// Never answers, so that the test alone decides what the delegate is told and when.
+    private final class SilentProtocol: URLProtocol {
+        private static let starts = AsyncStream<Void>.makeStream()
+
+        /// Returns once for each request that has started.
+        static func start() async {
+            var iterator = starts.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() { Self.starts.continuation.yield() }
+        override func stopLoading() {}
+    }
+
+    /// The delegate is told by hand, because sessions differ in when they call it.
+    ///
+    /// Break `exchange.answer == nil` in `cancel`: the request of the 403 is cancelled. Let
+    /// `didReceive response` only allow the body: the 401 is not reported.
+    func testAnAnswerFromBeforeTheCancellationCountsUnlessItIsA200() async throws {
+        let configuration = CliProxyTransport.configuration()
+        configuration.protocolClasses = [SilentProtocol.self]
+        let cases: [(status: Int, outcome: CliProxyOutcome?)] = [(401, .keyRejected), (403, .banned), (200, nil)]
+        for expected in cases {
+            let name = "status \(expected.status)"
+            let transport = CliProxyTransport(configuration: configuration)
+            let session = transport.session
+            let delegate = try XCTUnwrap(session.delegate as? CliProxySessionDelegate)
+            let state = ServerState()
+            let client = cliProxyClient(transport, didReceive: { await state.record($0) })
+            let listing = Task { try await client.listAccounts() }
+            await SilentProtocol.start()
+            let running = await withCheckedContinuation { (continuation: CheckedContinuation<[URLSessionTask], Never>) in
+                session.getAllTasks { continuation.resume(returning: $0) }
+            }
+            let task = try XCTUnwrap(running.first as? URLSessionDataTask, name)
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: XCTUnwrap(task.originalRequest?.url), statusCode: expected.status, httpVersion: "HTTP/1.1",
+                headerFields: [:]))
+
+            delegate.urlSession(session, dataTask: task, didReceive: response, completionHandler: { _ in })
+            listing.cancel()
+            if expected.status == 403 {
+                XCTAssertEqual(task.state, .running, "its body tells whether this is a ban")
+                delegate.urlSession(session, dataTask: task, didReceive: Data(#"{"error":"IP banned"}"#.utf8))
+                delegate.urlSession(session, task: task, didCompleteWithError: nil)
+            }
+            let result = await listing.result
+            task.cancel()
+
+            let recorded = await state.outcomes
+            if let outcome = expected.outcome {
+                XCTAssertEqual(recorded, [outcome], name)
+                XCTAssertEqual(try? result.get().outcome, outcome, name)
+            } else {
+                XCTAssertEqual(recorded, [], name)
+                XCTAssertThrowsError(try result.get(), name) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+            }
+        }
+    }
+
     /// Sends two chunks, then ends, fails or stays open, as the path says.
     ///
     /// Large and with a content type: a session may hold back a short body without one to find out
@@ -646,7 +728,7 @@ final class CliProxyClientTests: XCTestCase {
 
         override func startLoading() {
             guard let url = request.url, let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                url: url, statusCode: url.path == "/rejected" ? 401 : 200, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "application/json"])
             else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -726,6 +808,17 @@ final class CliProxyClientTests: XCTestCase {
         let listing = try await withDeadline { try await client.listAccounts() }
         XCTAssertEqual(listing.outcome, .redirected)
         XCTAssertEqual(RedirectProtocol.hosts.take(), ["proxy.example.test"])
+    }
+
+    /// The session itself tells the delegate of the response. Without `finish` in `didReceive
+    /// response` this request ends only with the deadline.
+    func testARejectionCountsWhileItsBodyIsStillOpen() async throws {
+        let configuration = CliProxyTransport.configuration()
+        configuration.protocolClasses = [ChunkProtocol.self]
+        let transport = CliProxyTransport(configuration: configuration)
+        let rejected = try XCTUnwrap(URL(string: "https://proxy.example.test/rejected"))
+        let response = try await withDeadline { try await transport.send(URLRequest(url: rejected)).1 }
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 401)
     }
 
     func testTheSessionStopsReadingAboveTheLimit() async throws {

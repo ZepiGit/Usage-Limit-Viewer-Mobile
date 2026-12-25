@@ -382,7 +382,7 @@ final class CliProxyTransport: HTTPTransport {
             try await withCheckedThrowingContinuation { continuation in
                 receiver.start(task, continuation)
                 // A cancellation from before `start` found nothing to cancel.
-                if Task.isCancelled { task.cancel() }
+                if Task.isCancelled { receiver.cancel(task) }
             }
         } onCancel: {
             receiver.cancel(task)
@@ -396,6 +396,9 @@ final class CliProxySessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     private struct Exchange {
         let continuation: CheckedContinuation<(Data, URLResponse), any Error>
         var data = Data()
+        /// A response other than 200. Once it is here it counts, whatever happens afterwards.
+        var answer: URLResponse?
+        var isCancelled = false
     }
 
     private let bodyLimit: Int
@@ -415,14 +418,22 @@ final class CliProxySessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     /// Does nothing before `start`: the session would report the end to nobody, and the waiting
-    /// caller would never hear of it.
+    /// caller would never hear of it. Nothing either after an answer other than 200: cut off, a
+    /// rejected key would not be recorded and the next pass would send it again.
     func cancel(_ task: URLSessionTask) {
-        if lock.withLock({ exchanges[task.taskIdentifier] != nil }) { task.cancel() }
+        let isOpen = lock.withLock { () -> Bool in
+            guard let exchange = exchanges[task.taskIdentifier], exchange.answer == nil else { return false }
+            exchanges[task.taskIdentifier]?.isCancelled = true
+            return true
+        }
+        if isOpen { task.cancel() }
     }
 
     private func finish(_ task: URLSessionTask, error: (any Error)?) {
         guard let exchange = lock.withLock({ exchanges.removeValue(forKey: task.taskIdentifier) }) else { return }
-        if let error {
+        if let answer = exchange.answer {
+            exchange.continuation.resume(returning: (exchange.data, answer))
+        } else if let error {
             exchange.continuation.resume(throwing: error)
         } else if let response = task.response {
             exchange.continuation.resume(returning: (exchange.data, response))
@@ -439,6 +450,33 @@ final class CliProxySessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let status = (response as? HTTPURLResponse)?.statusCode, status != 200 else {
+            completionHandler(.allow)
+            return
+        }
+        // Only the body of a 403 says more than its status: whether it is a ban.
+        let needsBody = status == 403
+        lock.withLock {
+            // The body of a request that is already cancelled does not arrive any more.
+            if needsBody, exchanges[dataTask.taskIdentifier]?.isCancelled == true { return }
+            exchanges[dataTask.taskIdentifier]?.answer = response
+        }
+        if needsBody {
+            completionHandler(.allow)
+            return
+        }
+        finish(dataTask, error: nil)
+        completionHandler(.cancel)
+        // swift-corelibs-foundation ignores what the handler is given.
+        dataTask.cancel()
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

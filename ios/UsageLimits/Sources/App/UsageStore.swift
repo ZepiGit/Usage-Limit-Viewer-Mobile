@@ -572,7 +572,9 @@ final class UsageStore: ObservableObject {
         do {
             // The container returns the usage as it stands after the sync, rather than leaving
             // this to re-read it: re-reading races the write that just happened.
-            accounts = try await container.refresh(automatic: automatic)
+            accounts = try await container.refresh(automatic: automatic) { [weak self] in
+                await self?.showBeforeServer($0, from: container)
+            }
             await reloadCredits(from: container)
             lastError = nil
 
@@ -580,7 +582,7 @@ final class UsageStore: ObservableObject {
             // opens the app and pulls to refresh should hear about a limit that has just run
             // out; the ledger is what stops them hearing it twice when the background task
             // reaches the same conclusion later.
-            try await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+            try await NotificationScheduler.deliver(from: container)
         } catch is CancellationError {
             // A closed screen no longer cancels a pass, since others may be waiting on it, but a
             // cancellation from below is still not a failure and not something to paint red.
@@ -612,6 +614,14 @@ final class UsageStore: ObservableObject {
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
     }
 
+    /// Shows and announces what a pass has read so far, while it still waits for the CLIProxyAPI
+    /// server. The ledger keeps the end of the pass from saying any of it again.
+    private func showBeforeServer(_ usage: [AccountUsage], from container: UsageLimitsContainer) async {
+        accounts = usage
+        await reloadCredits(from: container)
+        try? await NotificationScheduler.deliver(from: container)
+    }
+
     /// Spends one Codex reset credit and republishes what the spend bought.
     ///
     /// Reported through `lastError` rather than thrown, because the only caller is a button: a
@@ -623,9 +633,11 @@ final class UsageStore: ObservableObject {
         isRedeeming = true
         defer { isRedeeming = false }
         do {
-            accounts = try await container.redeemResetCredit(accountID: accountID)
+            accounts = try await container.redeemResetCredit(accountID: accountID) { [weak self] in
+                await self?.showBeforeServer($0, from: container)
+            }
             await reloadCredits(from: container)
-            try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+            try? await NotificationScheduler.deliver(from: container)
             lastError = nil
         } catch is CancellationError {
             // The screen was closed mid-spend. Whatever the provider answered will be reflected
@@ -781,7 +793,7 @@ final class UsageStore: ObservableObject {
         await reloadCliProxy()
         // Not awaited: the action is over, and the page must not wait for a post.
         Task { [container] in
-            try? await container?.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+            if let container { try? await NotificationScheduler.deliver(from: container) }
         }
         return try result.get()
     }
@@ -826,7 +838,7 @@ final class UsageStore: ObservableObject {
         } onCancel: {
             addition.cancel()
         }
-        try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        try? await NotificationScheduler.deliver(from: container)
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
     }
 

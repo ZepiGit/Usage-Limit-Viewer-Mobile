@@ -136,11 +136,16 @@ internal class TestPreferences(private val file: DataStore<Preferences>) : DataS
     @Volatile
     var writeFailure: Exception? = null
 
+    /** Runs at the start of every read. */
+    @Volatile
+    var onRead: () -> Unit = {}
+
     /** Runs once, before the next write. */
     @Volatile
     var beforeWrite: (suspend () -> Unit)? = null
 
     override val data: Flow<Preferences> = flow {
+        onRead()
         readFailure?.let { throw it }
         emitAll(file.data)
     }
@@ -172,12 +177,17 @@ internal class TestCredentials(private val memory: MemoryCredentialStore = Memor
     @Volatile
     var failure: Exception? = null
 
+    /** Entries cannot be read right now. */
+    @Volatile
+    var loadFailure: Exception? = null
+
     /** Entries are there but cannot be decrypted. */
     @Volatile
     var unreadable = false
 
     override suspend fun load(reference: String): OAuthCredentials? {
         loaded += reference
+        loadFailure?.let { throw it }
         if (unreadable) return null
         return memory.load(reference)
     }

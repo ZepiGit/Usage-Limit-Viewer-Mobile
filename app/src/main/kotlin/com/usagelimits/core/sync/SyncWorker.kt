@@ -112,7 +112,7 @@ class SyncWorker(
             sync = {
                 // Credit accounts and the CLIProxyAPI server ride the same pass. Each is isolated, so
                 // a bad key costs one line.
-                container.fullSync.all(automatic = !manual)
+                container.fullSync.all(automatic = !manual) { container.publication.cacheMoved() }
                     .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
             },
             publish = { container.publication.cacheMoved() },

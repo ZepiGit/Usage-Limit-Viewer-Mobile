@@ -3,6 +3,8 @@ package com.usagelimits.core.cliproxy
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.usagelimits.core.cliproxy.CliProxyAccountEntry.Status
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
@@ -23,6 +25,7 @@ import com.usagelimits.providers.scriptedHttp
 import com.usagelimits.statusicon.StatusIconPublisher
 import com.usagelimits.widget.WidgetDataBuilder
 import com.usagelimits.widget.withHiddenIds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -38,6 +41,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -251,6 +255,66 @@ class CliProxySyncTest {
         assertEquals("""["c"]""", found.attributes["cliproxyCredentials"])
     }
 
+    @Test fun `a replaced file without an address hides nothing and is found later`() = run { app ->
+        app.server.add("a")
+        app.connect()
+        val added = app.repository.accounts().single()
+        app.server.files = listOf(app.server.entry("c", email = null))
+        app.pass()
+        assertEquals("kept", listOf(added.localId), app.repository.accounts().map { it.localId })
+
+        app.server.identities["index-c"] = "uuid-one" to "org-one"
+        app.pass()
+        val found = app.repository.allAccounts().single()
+        assertEquals(added.localId, found.localId)
+        assertFalse(found.isCliProxyHidden)
+        assertEquals("[\"c\"]", found.attributes["cliproxyCredentials"])
+    }
+
+    @Test fun `a restored entry gets no second one while its file cannot be identified`() = run { app ->
+        val restored = app.repository.upsertFromLogin(ProviderId.CLAUDE, "uuid-one", null, null, null, emptyMap())
+        app.server.files = listOf(app.server.entry("a"))
+        app.connect()
+        assertEquals("kept", listOf(restored.localId), app.repository.allAccounts().map { it.localId })
+
+        app.server.identities["index-a"] = "uuid-one" to "org-one"
+        app.pass()
+        val synced = app.repository.allAccounts().single()
+        assertEquals(restored.localId, synced.localId)
+        assertTrue(synced.isCliProxy)
+    }
+
+    @Test fun `a file that lost its address turns out to be another account`() = lostAddress(same = false)
+
+    @Test fun `a file that lost its address turns out to be the same account`() = lostAddress(same = true)
+
+    private fun lostAddress(same: Boolean) = run { app ->
+        app.server.add("a")
+        app.connect()
+        val row = app.repository.accounts().single()
+        val history = app.repository.history(row.localId)
+        fun usageReads() = app.server.calls.count { it.second == ProviderEndpoints.Claude.USAGE_URL }
+        val reads = usageReads()
+        app.server.identities.clear()
+        app.server.files = listOf(app.server.entry("a", email = null))
+        app.pass()
+        assertEquals("no usage is read for a kept file", reads, usageReads())
+        assertEquals("nothing is written to its entry", listOf(row), app.repository.accounts())
+        assertEquals(history, app.repository.history(row.localId))
+
+        app.server.identities["index-a"] = if (same) "uuid-one" to "org-one" else "uuid-two" to "org-two"
+        app.pass()
+        val visible = app.repository.accounts().single()
+        if (same) {
+            assertEquals(row.localId, visible.localId)
+            assertEquals(1, app.repository.allAccounts().size)
+        } else {
+            assertNotEquals(row.localId, visible.localId)
+            assertEquals(row.localId, app.repository.allAccounts().single { it.isCliProxyHidden }.localId)
+            assertEquals("the history stays its own", history, app.repository.history(row.localId))
+        }
+    }
+
     @Test fun `file names of another server say nothing`() = run { app ->
         app.server.add("a", account = "uuid-one")
         app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
@@ -261,7 +325,9 @@ class CliProxySyncTest {
         val document = app.store.read()
         val other = "${CliProxyTestApp.ADDRESS}/other"
         app.server.identities.clear()
-        app.server.files = listOf(app.server.entry("a", email = null), app.server.entry("b", email = null))
+        app.server.files = listOf(
+            app.server.entry("a", email = "cleo@example.test"), app.server.entry("b", email = "dora@example.test"),
+        )
 
         app.storage.writeFailure = IOException("no storage")
         assertEquals(CliProxyConnectResult.StorageFailed, app.connect(address = other))
@@ -453,17 +519,54 @@ class CliProxySyncTest {
         val own = app.signIn()
         app.connect()
         app.server.held = ScriptedServer.LIST
-        val credits = CreditSyncEngine(CreditRepository(app.db.creditDao()), MemoryCredentialStore(),
-            CreditRegistry(scriptedHttp(200 to "{}")))
+        val published = CompletableDeferred<Boolean>()
+        val publications = AtomicInteger()
         val refresh = async(start = CoroutineStart.UNDISPATCHED) {
-            FullSync(app.repository, app.engine, credits, app.sync).all()
+            app.fullSync().all {
+                publications.incrementAndGet()
+                published.complete(app.repository.snapshot(own.localId) != null)
+            }
         }
         app.server.arrived.receive()
-        app.repository.observeAccountUsage().first { usage -> usage.single().snapshot != null }
+        assertTrue("published with the direct reading", published.await())
         assertFalse(refresh.isCompleted)
 
         app.server.releaseAll()
         assertTrue(refresh.await().single { it.accountId == own.localId }.success)
+        assertEquals("the caller publishes the rest", 1, publications.get())
+    }
+
+    private fun CliProxyTestApp.fullSync() = FullSync(
+        repository, engine,
+        CreditSyncEngine(CreditRepository(db.creditDao()), MemoryCredentialStore(), CreditRegistry(scriptedHttp(200 to "{}"))),
+        sync,
+    )
+
+    @Test fun `without a server only the caller publishes`() = run { app ->
+        val own = app.signIn()
+        // The server part waits for this lock before it looks for a leftover key, so it is still
+        // running when the direct accounts are read.
+        val gate = CompletableDeferred<Unit>()
+        val holding = launch(start = CoroutineStart.UNDISPATCHED) { app.rows.exclusively { gate.await() } }
+        // Both parts read the state once, or something is published.
+        val decided = CompletableDeferred<Unit>()
+        val reads = AtomicInteger()
+        app.storage.onRead = { if (reads.incrementAndGet() == 2) decided.complete(Unit) }
+        val publications = AtomicInteger()
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) {
+            app.fullSync().all {
+                publications.incrementAndGet()
+                decided.complete(Unit)
+            }
+        }
+        try {
+            decided.await()
+        } finally {
+            gate.complete(Unit)
+        }
+        holding.join()
+        assertTrue(refresh.await().single { it.accountId == own.localId }.success)
+        assertEquals(0, publications.get())
     }
 
     @Test fun `an account that needs a sign-in on the server stays visible and sends nothing`() = run { app ->
@@ -505,6 +608,69 @@ class CliProxySyncTest {
         assertEquals(CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE), app.connect(""))
     }
 
+    @Test fun `a key that cannot be read right now is not lost with a failed save`() = run { app ->
+        app.connect()
+        val key = app.credentials.items.toMap()
+        val before = app.store.read()
+        app.credentials.loadFailure = IllegalStateException("locked")
+        app.storage.writeFailure = IOException("no storage")
+        assertEquals(CliProxyConnectResult.StorageFailed, app.connect("other"))
+        assertEquals("the key of the server that stays", key, app.credentials.items)
+        app.storage.writeFailure = null
+        assertEquals("nothing is written", CliProxyConnectResult.StorageFailed, app.connect("other"))
+        assertEquals(key, app.credentials.items)
+        assertEquals(before, app.store.read())
+
+        app.credentials.loadFailure = null
+        app.credentials.unreadable = true
+        assertEquals("one that can never be decrypted is replaced",
+            CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE), app.connect("other"))
+        assertEquals("other", app.credentials.items.getValue(CliProxySync.KEY_REFERENCE).accessToken)
+    }
+
+    @Test fun `a refresh of one account that was not read says what the pass ended with`() = run { app ->
+        app.server.add()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        app.server.listAnswer = MockResponse().setBody("""{"files":[],"has_more":true}""")
+        val incomplete = app.sync.syncAccount(id)
+        assertEquals(CliProxyMessage.INCOMPLETE.sentence, incomplete.message)
+        assertEquals("told as a failure of the server", CliProxySync.SERVER_ID, incomplete.accountId)
+
+        app.server.listAnswer = null
+        app.server.files = listOf(app.server.entry("c", email = null))
+        val kept = app.sync.syncAccount(id)
+        assertEquals(id, kept.accountId)
+        assertNull("the list was complete, so there is nothing to tell", kept.message)
+        assertEquals(1, app.repository.accounts().size)
+    }
+
+    @Test fun `whatever changes accounts outside a refresh is published`() = run { app ->
+        app.server.add()
+        app.connect()
+        assertEquals("connecting", 1, app.published.get())
+        app.server.files = emptyList()
+        app.sync.test()
+        assertEquals("a test that hid an account", 2, app.published.get())
+        app.sync.removeServer()
+        assertEquals("removing the server", 3, app.published.get())
+    }
+
+    @Test fun `a key stays while the stored server cannot be decoded`() = run { app ->
+        app.credentials.save(CliProxySync.KEY_REFERENCE, OAuthCredentials("synthetic", null, null, null))
+        app.storage.edit { it[stringPreferencesKey("document")] = "{" }
+        app.pass()
+        assertEquals(setOf(CliProxySync.KEY_REFERENCE), app.credentials.items.keys)
+    }
+
+    @Test fun `a held pass fails only when the user asked for it`() = run { app ->
+        app.connect()
+        app.server.listAnswer = MockResponse().setResponseCode(401)
+        app.pass()
+        assertEquals("automatic", emptyList<Any>(), app.sync.sync(automatic = true))
+        assertEquals("manual", CliProxyMessage.KEY_REJECTED.sentence, app.sync.sync(automatic = false).single().message)
+    }
+
     @Test fun `a stored key is not sent to another address`() = run { app ->
         app.connect()
         app.store.update { it.copy(address = "${CliProxyTestApp.ADDRESS}/other") }
@@ -521,6 +687,62 @@ class CliProxySyncTest {
         app.server.listAnswer = MockResponse().setResponseCode(401)
         app.pass()
         assertFalse("held", app.sync.isDue(emptyList(), 30, app.now + 30 * 60_000L))
+    }
+
+    private suspend fun CliProxyTestApp.isDue() = sync.isDue(repository.accountUsageOnce(), 30, now)
+
+    @Test fun `an account whose first reading was cancelled is due`() = run { app ->
+        app.server.add()
+        app.server.held = ProviderEndpoints.Claude.USAGE_URL
+        val connecting = launch(start = CoroutineStart.UNDISPATCHED) { app.connect() }
+        app.server.arrived.receive()
+        connecting.cancelAndJoin()
+        assertNull(app.repository.accountUsageOnce().single().snapshot)
+        assertTrue("never read", app.isDue())
+
+        app.server.listAnswer = MockResponse().setResponseCode(500)
+        app.pass()
+        assertFalse("the server stopped the last pass", app.isDue())
+        app.now += 30 * 60_000L
+        assertTrue("an interval later", app.isDue())
+    }
+
+    @Test fun `a refresh of one account does not make the others look read`() = run { app ->
+        app.server.add("a")
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.connect()
+        app.now += 31 * 60_000L
+        app.sync.syncAccount(app.repository.accounts().first().localId)
+        assertTrue("the other one is old", app.isDue())
+        app.pass()
+        assertFalse("both were read", app.isDue())
+    }
+
+    @Test fun `an account no pass can read causes one pass per interval`() = run { app ->
+        app.server.add()
+        app.connect()
+        app.server.files = listOf(app.server.entry("c", email = null))
+        app.now += 31 * 60_000L
+        app.pass()
+        assertEquals("kept", 1, app.repository.accounts().size)
+        assertFalse(app.isDue())
+        app.now += 30 * 60_000L
+        assertTrue(app.isDue())
+    }
+
+    @Test fun `a server that keeps failing causes one pass per interval`() = run { app ->
+        app.server.add()
+        app.connect()
+        app.server.listAnswer = MockResponse().setResponseCode(500)
+        app.now += 30 * 60_000L
+        repeat(2) {
+            assertTrue(app.isDue())
+            app.pass()
+            assertFalse("just tried", app.isDue())
+            app.now += 29 * 60_000L
+            assertFalse("within the interval", app.isDue())
+            app.now += 60_000L
+        }
     }
 
     @Test fun `the key is in no file log or state`() = run { app ->

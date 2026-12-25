@@ -30,6 +30,30 @@ enum NotificationScheduler {
         }
     }
 
+    /// Shows what the container has decided, and takes back what is shown about hidden accounts.
+    static func deliver(from container: UsageLimitsContainer) async throws {
+        try await container.deliverNotifications(
+            texts: LocalizedNotificationTexts(),
+            post: { await post($0) },
+            withdraw: { await withdraw(accountIDs: $0) })
+    }
+
+    /// Removes the delivered notifications of these accounts. One without them stays as it is.
+    private static func withdraw(accountIDs: Set<String>) async {
+        let centre = UNUserNotificationCenter.current()
+        // Not the async form: its result is not `Sendable`. The handler runs on a queue of the
+        // system, so it must not take over the isolation of this type.
+        let identifiers = await withCheckedContinuation { (continuation: CheckedContinuation<[String], Never>) in
+            centre.getDeliveredNotifications { @Sendable notifications in
+                continuation.resume(returning: notifications.map(\.request).filter { request in
+                    guard let id = request.content.userInfo["accountId"] as? String else { return false }
+                    return accountIDs.contains(id)
+                }.map(\.identifier))
+            }
+        }
+        if !identifiers.isEmpty { centre.removeDeliveredNotifications(withIdentifiers: identifiers) }
+    }
+
     /// Posts one notification per event.
     ///
     /// The caller has already claimed these, so posting is unconditional — no deduplication
@@ -44,7 +68,7 @@ enum NotificationScheduler {
     ///
     /// Returns the events the system refused, `notificationsNotAllowed` while notifications are
     /// off among them, so the container can offer a refused standing finding again.
-    static func post(_ events: [NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event] {
+    private static func post(_ events: [NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event] {
         let centre = UNUserNotificationCenter.current()
         var refused: [NotificationEvaluator.Event] = []
         for event in events {

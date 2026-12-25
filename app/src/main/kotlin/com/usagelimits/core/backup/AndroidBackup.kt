@@ -130,21 +130,20 @@ internal class AndroidBackup(
                         ids[creditRef(index)] = creditPinId(id)
                     }
                     val now = System.currentTimeMillis()
+                    val (hidden, visible) = existing.values.filter { it.isCliProxy }.partition { it.isCliProxyHidden }
+                    val hiddenIds = hidden.mapTo(HashSet()) { it.localId }
+                    val syncedIds = visible.mapTo(HashSet()) { it.localId }
                     var skipped = 0
+                    val widgets = database.widgetConfigDao()
                     for (widget in document.widgets) {
                         val id = placements[widget.kind]?.getOrNull(widget.slot)
-                        if (id == null) skipped++ else database.widgetConfigDao().upsert(widget.restore(id, ids, now))
+                        if (id == null) skipped++
+                        else widgets.upsert(widget.restore(id, ids, now, widgets.get(id), syncedIds + hiddenIds))
                     }
                     val current = settings.settings.first()
                     previous = current
                     // DataStore's single atomic edit is last: a failed edit rolls back all Room writes.
-                    val (hidden, synced) = existing.values.filter { it.isCliProxy }.partition { it.isCliProxyHidden }
-                    settings.restore(
-                        document.settings.restore(
-                            ids, current,
-                            synced = synced.mapTo(HashSet()) { it.localId }, hidden = hidden.mapTo(HashSet()) { it.localId },
-                        ),
-                    )
+                    settings.restore(document.settings.restore(ids, current, synced = syncedIds, hidden = hiddenIds))
                     RestoreResult(added, skipped)
                 }
             } catch (error: Exception) {

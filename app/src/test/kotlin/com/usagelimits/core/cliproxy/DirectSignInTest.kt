@@ -7,6 +7,7 @@ import com.usagelimits.core.backup.BackupCipher
 import com.usagelimits.core.backup.BackupDocument
 import com.usagelimits.core.backup.BackupSettingsData
 import com.usagelimits.core.backup.BackupUsage
+import com.usagelimits.core.backup.BackupWidget
 import com.usagelimits.core.backup.usageRef
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.WidgetConfigEntity
@@ -16,6 +17,7 @@ import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.shortDigest
+import com.usagelimits.widget.WidgetTextTone
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -154,6 +156,43 @@ class DirectSignInTest {
         app.settings.setAccountNotifications(synced.localId, false)
         app.settings.updateAlertPolicy { it.copy(accountOverrides = mapOf(synced.localId to true)) }
         assertArrayEquals(without, exported())
+    }
+
+    @Test fun `a restored custom widget keeps the synced accounts of the placed one`() = run { app ->
+        app.server.add("a")
+        app.server.add("b", account = "uuid-two", organization = "org-two")
+        app.connect()
+        app.server.files = listOf(app.server.entry("a"))
+        app.pass()
+        val (hidden, visible) = app.repository.allAccounts().partition { it.isCliProxyHidden }
+        val h = hidden.single().localId
+        val s = visible.single().localId
+        val own = app.signIn("uuid-three", "org-three", "bob@example.test").localId
+        suspend fun place(id: Int, scope: WidgetScope) = app.db.widgetConfigDao().upsert(
+            WidgetConfigEntity(id, scope.name, s, null, 0, customAccountIdsJson = "[\"$s\",\"$own\",\"$h\"]"),
+        )
+        place(1, WidgetScope.CUSTOM)
+        place(2, WidgetScope.ACCOUNT)
+        place(3, WidgetScope.CUSTOM)
+        fun saved(slot: Int, scope: WidgetScope, custom: List<String>) = BackupWidget(
+            "MiniRingsWidget", slot, scope, null, null, custom, null, 0xff000000.toInt(), 100, WidgetTextTone.AUTO,
+        )
+        val document = BackupDocument(
+            1, listOf(BackupUsage("claude", "uuid-three", null, null)), emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap()),
+            listOf(
+                saved(0, WidgetScope.CUSTOM, listOf(usageRef(0))),
+                saved(1, WidgetScope.CUSTOM, listOf(usageRef(0))),
+                saved(2, WidgetScope.ALL_ACCOUNTS, emptyList()),
+            ),
+        )
+
+        backup(app).applyDocument(document, mapOf("MiniRingsWidget" to listOf(1, 2, 3)))
+
+        suspend fun custom(id: Int) = app.db.widgetConfigDao().get(id)!!.customAccountIdsJson
+        assertEquals("[\"$own\",\"$s\",\"$h\"]", custom(1))
+        assertEquals("the placed one was not custom", "[\"$own\"]", custom(2))
+        assertEquals("the restored one is not custom", "[]", custom(3))
     }
 
     @Test fun `a restore keeps synced and hidden rows and points to the one it matches`() = run { app ->
