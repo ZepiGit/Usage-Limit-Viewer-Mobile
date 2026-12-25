@@ -1,5 +1,6 @@
 package com.usagelimits.widget
 
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.model.title
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.database.inOverviewOrder
@@ -89,6 +90,8 @@ data class WidgetAccount(
     val partialUpdate: Boolean = false,
     /** False until a reading has succeeded, so a failure cannot speak of last known data. */
     val measured: Boolean = true,
+    /** Whether a new sign-in has to happen on the CLIProxyAPI server instead of in the app. */
+    val signInOnServer: Boolean = false,
 ) {
     /**
      * Whether the cached reading itself is to be trusted: STALE or ERROR while it is not, null
@@ -352,6 +355,7 @@ object WidgetDataBuilder {
             restrictions = snapshot?.restrictedWindows.orEmpty().map { it.label },
             partialUpdate = snapshot?.status == com.usagelimits.core.model.SnapshotStatus.PARTIAL,
             measured = measurementAt != null,
+            signInOnServer = account.isCliProxy,
         )
     }
 

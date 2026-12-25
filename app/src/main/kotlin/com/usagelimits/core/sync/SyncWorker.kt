@@ -20,6 +20,7 @@ import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.settings.AppSettings
@@ -94,13 +95,13 @@ class SyncWorker(
         if (inputData.getBoolean(KEY_ONLY_IF_AGED, false)) {
             val accounts = container.repository.accountUsageOnce()
             val interval = container.settingsStore.settings.first().syncIntervalMinutes
-            val usageDue = cacheNeedsSync(accounts, interval, now) { accountId ->
+            val usageDue = cacheNeedsSync(accounts.filterNot { it.account.isCliProxy }, interval, now) { accountId ->
                 container.repository.backgroundNotBefore(accountId)
             }
             val creditDue = !usageDue && creditCacheNeedsSync(container.creditRepository.entriesOnce(), interval, now) { accountId ->
                 container.creditRepository.backgroundNotBefore(accountId)
             }
-            if (!usageDue && !creditDue) return emptyList()
+            if (!usageDue && !creditDue && !container.cliProxySync.isDue(accounts, interval, now)) return emptyList()
         }
 
         val manual = inputData.getBoolean(KEY_MANUAL, false)
@@ -109,8 +110,9 @@ class SyncWorker(
 
         return publishingEvenIfCancelled(
             sync = {
-                // Credit accounts ride the same pass. Each is isolated, so a bad key costs one line.
-                (container.syncEngine.syncAll(automatic = !manual) + container.creditSyncEngine.syncAll(automatic = !manual))
+                // Credit accounts and the CLIProxyAPI server ride the same pass. Each is isolated, so
+                // a bad key costs one line.
+                container.fullSync.all(automatic = !manual)
                     .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
             },
             publish = { container.publication.cacheMoved() },

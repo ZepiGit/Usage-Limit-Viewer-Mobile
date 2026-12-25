@@ -1,5 +1,6 @@
 package com.usagelimits.feature.overview
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -80,10 +81,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CliProxyMessage
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.PercentDisplay
+import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.SnapshotStatus
@@ -626,7 +630,7 @@ private fun OverviewAccountRow(
                 WindowGrid(lines, columns)
             }
             if (expired) {
-                Text(stringResource(R.string.overview_sign_in_expired),
+                Text(stringResource(usage.account.signInLostRes),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.NegativeText)
             }
             if (windows.isNotEmpty() && message != null) {
@@ -662,7 +666,7 @@ private fun OverviewAccountRow(
 private fun AccountMark(usage: AccountUsage, expired: Boolean, size: Dp) {
     val mark = if (expired) Severity.ERROR else usage.snapshot?.quotaSeverity ?: Severity.UNKNOWN
     if (mark == Severity.HEALTHY || mark == Severity.UNKNOWN) return
-    val label = if (expired) stringResource(R.string.status_reconnect) else stringResource(SeverityPalette.labelRes(mark))
+    val label = if (expired) stringResource(usage.account.reconnectLabelRes) else stringResource(SeverityPalette.labelRes(mark))
     val color = SeverityPalette.accent(mark)
     Box(
         Modifier.size(size).semantics { contentDescription = label }
@@ -939,6 +943,16 @@ internal fun resetStamp(window: UsageWindow?, validity: ReadingValidity, nowMs: 
         else window?.resetAt?.let { Countdown.absoluteResetStamp(it, nowMs, zone, locale, texts) }
 }
 
+/** The short mark of an account whose sign-in is lost; a synced one is repaired on the server. */
+@get:StringRes
+internal val ProviderAccount.reconnectLabelRes: Int
+    get() = if (isCliProxy) R.string.status_sign_in_needed else R.string.status_reconnect
+
+/** The line beside the figures such an account keeps. */
+@get:StringRes
+internal val ProviderAccount.signInLostRes: Int
+    get() = if (isCliProxy) R.string.overview_sign_in_needed else R.string.overview_sign_in_expired
+
 @Composable
 internal fun usageErrorMessage(usage: AccountUsage, stored: String, nowMs: Long): String =
     if (stored == RATE_LIMITED_PAUSE_MESSAGE &&
@@ -952,6 +966,9 @@ internal fun storedStatusMessage(usage: AccountUsage, nowMs: Long, hasWindows: B
     if (snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED &&
         stored == NotificationEvaluator.SIGN_IN_EXPIRED_MESSAGE) return null
     val text = usageErrorMessage(usage, stored, nowMs)
+    // The line about the needed sign-in already says that the figures are the last known ones.
+    if (snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED &&
+        stored == CliProxyMessage.SIGN_IN_REQUIRED.sentence) return text
     return when (snapshot.status) {
         SnapshotStatus.PARTIAL -> stringResource(R.string.error_partial_update, text)
         SnapshotStatus.FAILED -> if (hasWindows) stringResource(R.string.error_showing_last_known, text) else text

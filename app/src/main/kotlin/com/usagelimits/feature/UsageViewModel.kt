@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.usagelimits.core.cliproxy.CliProxySync
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.database.inOverviewOrder
 import com.usagelimits.R
@@ -27,6 +29,7 @@ import com.usagelimits.core.settings.OverviewCreditLayout
 import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.core.settings.OverviewShowFirst
 import com.usagelimits.core.settings.SyncDiagnostics
+import com.usagelimits.core.sync.SyncOutcome
 import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.core.sync.userMessage
 import com.usagelimits.ui.text.storedMessageText
@@ -199,9 +202,10 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val outcomes = container.syncEngine.syncAll() + container.creditSyncEngine.syncAll()
+                val (server, outcomes) = container.fullSync.all().partition { it.accountId == CliProxySync.SERVER_ID }
                 val failures = outcomes.count { !it.success }
                 transientMessage.value = when {
+                    failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
                     outcomes.isEmpty() -> null
                     failures == 0 -> null
                     failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
@@ -221,6 +225,11 @@ class UsageViewModel internal constructor(
         }
     }
 
+    /** A failure of the CLIProxyAPI server itself, which no account shows. */
+    private fun serverFailure(outcome: SyncOutcome): String =
+        outcome.message?.let { storedMessageText(appContext.resources, it) }
+            ?: appContext.getString(R.string.message_refresh_failed)
+
     fun refreshAccount(accountId: String) {
         if (state.value.accountStorageUnreadable) {
             retryAccountStorage()
@@ -231,7 +240,8 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                container.syncEngine.syncAccount(accountId)
+                val outcome = container.fullSync.account(accountId)
+                if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
                 container.publication.cacheMoved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -258,6 +268,8 @@ class UsageViewModel internal constructor(
             _resetCreditInFlight.value = accountId
             try {
                 val account = container.repository.account(accountId) ?: return@launch
+                // It has no sign-in in the app to spend a credit with.
+                if (account.isCliProxy) return@launch
                 val provider = container.providerRegistry.forId(account.provider) ?: return@launch
                 if (!provider.supportsResetCredits) return@launch
 
@@ -329,6 +341,13 @@ class UsageViewModel internal constructor(
             withContext(NonCancellable) {
                 try {
                     val account = container.repository.account(accountId) ?: return@withContext
+                    if (account.isCliProxy) {
+                        // Without a credential there is nothing else to delete. False means that it
+                        // was signed in directly meanwhile, so it stays.
+                        check(container.cliProxySync.removeAccount(accountId))
+                        releaseRemovedAccount(accountId)
+                        return@withContext
+                    }
                     // Under the same lock a refresh holds, which this did not take before. A
                     // refresh checks that the reference still exists and then writes the rotated
                     // pair back; a delete landing between those two steps was undone by the write,
@@ -339,8 +358,13 @@ class UsageViewModel internal constructor(
                         // Credentials go first: if this crashed between the two, an orphaned
                         // account row is recoverable, an orphaned credential is not visible to
                         // the user at all.
-                        container.credentialStore.delete(account.credentialReference)
-                        container.repository.deleteAccount(accountId)
+                        // Together, so that no CLIProxyAPI pass or sign-in sees the row without its
+                        // credential and takes it over.
+                        container.cliProxyRows.exclusively {
+                            check(container.repository.account(accountId)?.isCliProxy != true)
+                            container.credentialStore.delete(account.credentialReference)
+                            container.repository.deleteAccount(accountId)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

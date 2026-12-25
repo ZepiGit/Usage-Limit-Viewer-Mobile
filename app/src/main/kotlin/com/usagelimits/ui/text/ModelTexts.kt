@@ -3,6 +3,7 @@ package com.usagelimits.ui.text
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.CreditUnavailableProvider
 import com.usagelimits.core.model.ProviderId
@@ -193,7 +194,26 @@ private val STORED_MESSAGES = listOf(
     StoredMessage(Regex(Regex.escape("This key lacks the account:read scope.")), R.string.credit_error_missing_scope),
     StoredMessage(Regex("No key was entered\\."), R.string.credit_error_no_key),
     StoredMessage(Regex("The key could not be read from the device\\."), R.string.stored_credit_unreadable),
-)
+) + CliProxyMessage.entries.map { StoredMessage(Regex(Regex.escape(it.sentence)), cliProxyMessageRes(it)) }
+
+/** What a CLIProxyAPI sentence reads like on screen; [CliProxyMessage.sentence] in English. */
+@StringRes
+internal fun cliProxyMessageRes(message: CliProxyMessage): Int = when (message) {
+    CliProxyMessage.KEY_REJECTED -> R.string.stored_cliproxy_key_rejected
+    CliProxyMessage.BANNED -> R.string.stored_cliproxy_banned
+    CliProxyMessage.REMOTE_DISABLED -> R.string.stored_cliproxy_remote_disabled
+    CliProxyMessage.BLOCKED -> R.string.stored_cliproxy_blocked
+    CliProxyMessage.NOT_FOUND -> R.string.stored_cliproxy_not_found
+    CliProxyMessage.REDIRECTED -> R.string.stored_cliproxy_redirected
+    CliProxyMessage.SERVER_ERROR -> R.string.stored_cliproxy_server_error
+    CliProxyMessage.UNREACHABLE -> R.string.stored_cliproxy_unreachable
+    CliProxyMessage.INVALID_RESPONSE -> R.string.stored_cliproxy_invalid_response
+    CliProxyMessage.CREDENTIAL_UNAVAILABLE -> R.string.stored_cliproxy_credential_unavailable
+    CliProxyMessage.RELAY_FAILED -> R.string.stored_cliproxy_relay_failed
+    CliProxyMessage.PROVIDER_REFUSED -> R.string.stored_cliproxy_provider_refused
+    CliProxyMessage.SIGN_IN_REQUIRED -> R.string.stored_cliproxy_sign_in_required
+    CliProxyMessage.INCOMPLETE -> R.string.stored_cliproxy_incomplete
+}
 
 /**
  * A failure message as the screen shows it: translated when it is one of the app's own sentences

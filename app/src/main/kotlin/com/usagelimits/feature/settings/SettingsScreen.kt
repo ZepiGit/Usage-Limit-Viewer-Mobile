@@ -106,6 +106,7 @@ fun SettingsScreen(
     nowMs: Long = System.currentTimeMillis(),
     onAlertPolicyChange: ((AlertPolicy) -> AlertPolicy) -> Unit = {},
     onShowCreditPinsOnLockScreenChange: (Boolean) -> Unit = {},
+    onCliProxy: (() -> Unit)? = null,
 ) {
     var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
     var overviewExpanded by rememberSaveable { mutableStateOf(true) }
@@ -224,6 +225,7 @@ fun SettingsScreen(
                 )
             }
         }
+        if (onCliProxy != null) item(key = "cliproxy") { SettingsLink(R.string.cliproxy_title, onCliProxy) }
         item(key = "diagnostics-heading") {
             SettingsDisclosure(R.string.settings_section_diagnostics, diagnosticsExpanded) { diagnosticsExpanded = !diagnosticsExpanded }
         }
@@ -381,6 +383,17 @@ internal fun SettingsDisclosure(@StringRes title: Int, expanded: Boolean, onClic
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
             Icon(AppIcons.ChevronRight, null, Modifier.size(20.dp).rotate(if (expanded) -90f else 90f), tint = UsageColors.Muted)
+        }
+    }
+}
+
+/** Opens a settings page of its own. */
+@Composable
+private fun SettingsLink(@StringRes title: Int, onClick: () -> Unit) {
+    UsageCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
+            Icon(AppIcons.ChevronRight, null, Modifier.size(20.dp), tint = UsageColors.Muted)
         }
     }
 }

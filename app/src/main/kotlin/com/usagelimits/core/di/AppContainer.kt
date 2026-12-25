@@ -4,6 +4,14 @@ import android.content.Context
 import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.KeystoreCredentialStore
 import com.usagelimits.core.backup.AndroidBackup
+import com.usagelimits.core.cliproxy.CliProxyClient
+import com.usagelimits.core.cliproxy.CliProxyClientFactory
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.cliproxy.CliProxyService
+import com.usagelimits.core.cliproxy.CliProxyStore
+import com.usagelimits.core.cliproxy.CliProxySync
+import com.usagelimits.core.cliproxy.DirectSignIn
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.RoomTransactionRunner
@@ -13,6 +21,7 @@ import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.core.credits.CreditAccountService
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.sync.CreditSyncEngine
+import com.usagelimits.core.sync.FullSync
 import com.usagelimits.core.sync.SyncEngine
 import com.usagelimits.core.sync.NotificationPublisher
 import com.usagelimits.core.sync.OutOfAppPublication
@@ -86,6 +95,37 @@ open class AppContainer(context: Context) {
         CreditAccountService(creditRepository, credentialStore, creditRegistry)
     }
 
+    internal open val cliProxyStore: CliProxyStore by lazy { CliProxyStore(appContext) }
+
+    internal val cliProxyRows by lazy { CliProxyRows(repository, credentialStore) }
+
+    internal open val cliProxySync: CliProxySync by lazy { newCliProxySync() }
+
+    /** [newClient] is replaced by tests only. */
+    internal fun newCliProxySync(
+        nowMs: () -> Long = System::currentTimeMillis,
+        newClient: CliProxyClientFactory = { address, key, maySend, report ->
+            CliProxyClient(address, key, maySend, report)
+        },
+    ) = CliProxySync(
+        cliProxyStore, credentialStore, repository, cliProxyRows, transactions, syncEngine,
+        forgetAccounts = settingsStore::forgetAccounts,
+        publish = { publication.cacheMoved() },
+        nowMs = nowMs,
+        newClient = newClient,
+    )
+
+    internal open val cliProxy: CliProxyService by lazy { cliProxySync }
+
+    internal val fullSync by lazy { FullSync(repository, syncEngine, creditSyncEngine, cliProxySync) }
+
+    internal val directSignIn by lazy {
+        DirectSignIn(
+            repository, credentialStore, cliProxyRows, transactions, widgetConfigDao,
+            replaceAccounts = settingsStore::replaceAccounts,
+        )
+    }
+
     val notificationPublisher by lazy {
         NotificationPublisher(appContext, settingsStore, notificationDao, transactions = transactions)
     }
@@ -106,6 +146,9 @@ open class AppContainer(context: Context) {
                     creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
                 }
             },
+            hiddenPinIds = {
+                repository.allAccounts().filter { it.isCliProxyHidden }.mapTo(mutableSetOf()) { it.localId }
+            },
             writeLockScreenVisibility = settingsStore::setShowCreditPinsOnLockScreen,
             forgetAccount = settingsStore::forgetAccount,
             // The property, not a captured value, so a container that replaces it is used.
@@ -114,7 +157,7 @@ open class AppContainer(context: Context) {
     }
 
     internal val backup by lazy {
-        AndroidBackup(appContext, database, settingsStore, publication, repository, creditRepository)
+        AndroidBackup(appContext, database, settingsStore, publication, repository, creditRepository, cliProxyRows)
     }
 
     open val publication: Publication by lazy {

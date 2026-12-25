@@ -1,5 +1,7 @@
 package com.usagelimits.core.database
 
+import com.usagelimits.core.cliproxy.isCliProxy
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
@@ -83,6 +85,9 @@ object DirectTransactionRunner : TransactionRunner {
  *
  * Converts between Room entities and domain models, keeping JSON serialisation of the
  * normalised window list an implementation detail. Callers never see an entity.
+ *
+ * Accounts that a CLIProxyAPI server hides are left out of every read, except [allAccounts] and
+ * [observeAllAccounts].
  */
 class UsageRepository(
     private val accountDao: AccountDao,
@@ -133,7 +138,7 @@ class UsageRepository(
     private fun accountUsage(accounts: List<AccountEntity>, snapshots: List<UsageSnapshotEntity>): List<AccountUsage> {
         val byAccount = snapshots.associateBy { it.accountId }
         return accounts.mapNotNull { entity ->
-            val account = entity.toDomain() ?: return@mapNotNull null
+            val account = entity.toDomain()?.takeUnless { it.isCliProxyHidden } ?: return@mapNotNull null
             val reading = byAccount[entity.localId]
             AccountUsage(account, reading?.toDomain(account.provider), reading?.backgroundNotBefore)
         }
@@ -160,12 +165,20 @@ class UsageRepository(
 
     fun retryAccountRead() { readRetries.update { it + 1 } }
 
-    suspend fun accounts(): List<ProviderAccount> = accountDao.getAll().mapNotNull { it.toDomain() }
+    suspend fun accounts(): List<ProviderAccount> = allAccounts().filterNot { it.isCliProxyHidden }
 
-    suspend fun account(localId: String): ProviderAccount? = accountDao.getById(localId)?.toDomain()
+    /** Hidden accounts too: only for matching accounts, pins and restoring a backup. */
+    suspend fun allAccounts(): List<ProviderAccount> = accountDao.getAll().mapNotNull { it.toDomain() }
+
+    /** [allAccounts], observed. */
+    fun observeAllAccounts(): Flow<List<ProviderAccount>> =
+        accountDao.observeAll().map { rows -> rows.mapNotNull { it.toDomain() } }
+
+    suspend fun account(localId: String): ProviderAccount? =
+        accountDao.getById(localId)?.toDomain()?.takeUnless { it.isCliProxyHidden }
 
     suspend fun snapshot(accountId: String): UsageSnapshot? =
-        snapshotDao.getForAccount(accountId)?.toDomain(account(accountId)?.provider)
+        snapshotDao.getForAccount(accountId)?.toDomain(accountDao.getById(accountId)?.toDomain()?.provider)
 
     internal suspend fun backgroundNotBefore(accountId: String): Long? =
         snapshotDao.backgroundNotBefore(accountId)
@@ -231,6 +244,30 @@ class UsageRepository(
         checkNotNull(entity.toDomain())
     }
 
+    /** Writes the row of [account] as it is. Its place in the list and pending confirmation stay. */
+    internal suspend fun saveAccount(account: ProviderAccount) = transactions.inTransaction {
+        val existing = accountDao.getById(account.localId)
+        accountDao.upsert(
+            AccountEntity(
+                localId = account.localId,
+                provider = account.provider.id,
+                externalAccountId = account.externalAccountId,
+                email = account.email,
+                displayName = account.displayName,
+                plan = account.plan,
+                credentialReference = account.credentialReference,
+                createdAt = account.createdAt,
+                // A sync can move this after the caller read the account.
+                lastSuccessfulSync = existing?.lastSuccessfulSync ?: account.lastSuccessfulSync,
+                attributesJson = json.encodeToString(
+                    StoredAttributes.serializer(), StoredAttributes(account.attributes),
+                ),
+                sortOrder = existing?.sortOrder ?: accountDao.nextSortOrder(),
+                pendingResetConfirmationAt = existing?.pendingResetConfirmationAt,
+            ),
+        )
+    }
+
     /**
      * Writes the order the user dragged the accounts into.
      *
@@ -265,13 +302,20 @@ class UsageRepository(
      * flight raises SQLITE_CONSTRAINT_FOREIGNKEY — which Room rethrows, which escapes the
      * sync pass, cancels the sibling accounts' writes and reaches the uncaught handler.
      * An account that no longer exists has no usage worth recording.
+     *
+     * [direct] says that the account's own sign-in was used. Such a reading is dropped when the
+     * account has become a synced one meanwhile.
      */
-    suspend fun saveSnapshot(snapshot: UsageSnapshot, backgroundNotBefore: Long? = null) = transactions.inTransaction {
+    suspend fun saveSnapshot(
+        snapshot: UsageSnapshot,
+        backgroundNotBefore: Long? = null,
+        direct: Boolean = false,
+    ) = transactions.inTransaction {
         // The guard and the write are one step. Apart, the account could be deleted in the gap
         // between them and the insert would raise the very constraint violation the guard
         // exists to prevent — the failure the paragraph above describes, still reachable.
         val account = accountDao.getById(snapshot.accountId)
-        if (account != null) {
+        if (account != null && !(direct && account.isSynced())) {
             if (account.provider == ProviderId.CLAUDE.id && account.pendingResetConfirmationAt == null &&
                 snapshot.confirmedResetWindowIds(snapshotDao.getForAccount(snapshot.accountId)?.toDomain(ProviderId.CLAUDE)).isNotEmpty()
             ) {
@@ -316,10 +360,15 @@ class UsageRepository(
 
     /** Claims and clears together, ordered against every snapshot commit and account removal. */
     suspend fun claimPendingResetConfirmations(): Set<String> = transactions.inTransaction {
-        val pending = accountDao.getAll().filter { it.pendingResetConfirmationAt != null }
+        // One of a hidden account waits until the account is back.
+        val pending = accountDao.getAll().filter {
+            it.pendingResetConfirmationAt != null && it.toDomain()?.isCliProxyHidden != true
+        }
         for (account in pending) accountDao.upsert(account.copy(pendingResetConfirmationAt = null))
         pending.mapTo(linkedSetOf()) { it.localId }
     }
+
+    private fun AccountEntity.isSynced(): Boolean = toDomain()?.isCliProxy == true
 
     /**
      * Records a failed sync while preserving the previous numbers.
@@ -340,13 +389,16 @@ class UsageRepository(
          * reconnect an earlier failure asked for no longer holds. Same rule as iOS.
          */
         accessDenied: Boolean = false,
+        /** As for [saveSnapshot]. */
+        direct: Boolean = false,
     ) =
         transactions.inTransaction {
             // Reading the previous row and replacing it must be one step. Between them a
             // concurrent successful sync can land, and this would then overwrite fresh
             // numbers with a FAILED row carrying the values it read before they arrived —
             // the card flipping from just-refreshed back to blank.
-            if (accountDao.getById(accountId) != null) {
+            val account = accountDao.getById(accountId)
+            if (account != null && !(direct && account.isSynced())) {
                 val previous = snapshotDao.getForAccount(accountId)
                 snapshotDao.upsert(
                     UsageSnapshotEntity(

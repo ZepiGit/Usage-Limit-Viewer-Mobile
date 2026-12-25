@@ -137,7 +137,7 @@ object ClaudeUsageParser {
      * table would render a new one as no plan at all. An unrecognised tier still yields
      * something readable, which beats a blank subtitle.
      */
-    private fun planFromTier(tier: String?): String? = planLabel(
+    internal fun planFromTier(tier: String?): String? = planLabel(
         // The vendor prefixes are Anthropic's alone, so they are stripped here rather than in
         // the shared formatter.
         tier?.trim()?.lowercase()?.removePrefix("default_")?.removePrefix("claude_"),

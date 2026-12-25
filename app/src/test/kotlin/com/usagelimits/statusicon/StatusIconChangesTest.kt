@@ -70,6 +70,7 @@ class StatusIconChangesTest {
         ),
     )
     private var settings = AppSettings()
+    private var hidden = emptySet<String>()
 
     /** Completed when a held publication reaches its gate; the next one is held while [holdNext]. */
     private var held = CompletableDeferred<Unit>()
@@ -108,6 +109,7 @@ class StatusIconChangesTest {
             availablePinIds = {
                 accounts.map { it.account.localId }.toSet() + credits.map { creditPinId(it.id) }
             },
+            hiddenPinIds = { hidden },
             writeLockScreenVisibility = { settings = settings.copy(showCreditPinsOnLockScreen = it) },
             forgetAccount = { settings = settings.copy(pinnedAccountIds = settings.pinnedAccountIds - it) },
             publish = {
@@ -159,6 +161,21 @@ class StatusIconChangesTest {
         assertFalse(changes.setPinned("credit:A", true))
         assertTrue(changes.setPinned("C", true))
         assertEquals(setOf("A", "B", "C"), showing())
+    }
+
+    @Test fun `the pin of a hidden account stays stored without counting`() = runTest {
+        val changes = changes()
+        changes.setEnabled(true)
+        for (id in listOf("A", "B", "C")) assertTrue(changes.setPinned(id, true))
+        accounts = accounts.filter { it.account.localId != "A" }
+        hidden = setOf("A")
+
+        assertTrue(changes.setPinned("D", true))
+        assertEquals(listOf("A", "B", "C", "D"), settings.pinnedAccountIds)
+        assertEquals(setOf("B", "C", "D"), showing())
+        assertTrue(changes.setPinned("B", false))
+        assertEquals(listOf("A", "C", "D"), settings.pinnedAccountIds)
+        assertFalse("a hidden account cannot be pinned", changes.setPinned("A", true))
     }
 
     @Test fun `both credit records hide the balance until lock screen opt in and hide it again on opt out`() = runTest {

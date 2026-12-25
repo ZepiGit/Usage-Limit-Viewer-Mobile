@@ -1,6 +1,6 @@
 package com.usagelimits.statusicon
 
-import com.usagelimits.core.model.MAX_PINNED_ACCOUNTS
+import com.usagelimits.core.cliproxy.pinsToStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -32,6 +32,8 @@ class StatusIconChanges(
     private val availablePinIds: suspend () -> Set<String>,
     private val writeLockScreenVisibility: suspend (Boolean) -> Unit,
     private val forgetAccount: suspend (String) -> Unit,
+    /** Accounts a CLIProxyAPI server hides. Their pins stay stored and do not count. */
+    private val hiddenPinIds: suspend () -> Set<String> = { emptySet() },
     /** The publication that follows each stored change: a presentation change. */
     private val publish: suspend () -> Unit,
 ) {
@@ -46,15 +48,9 @@ class StatusIconChanges(
      * gone or three are pinned already; nothing is stored or published then.
      */
     suspend fun setPinned(accountId: String, pinned: Boolean): Boolean = sequence.withLock {
-        val present = availablePinIds()
-        val stored = readPinned().filter { it in present }.distinct()
-        val next = when {
-            !pinned -> stored - accountId
-            accountId in stored -> stored
-            accountId !in present || stored.size >= MAX_PINNED_ACCOUNTS -> return@withLock false
-            else -> stored + accountId
-        }
-        writePinned(next)
+        val next = pinsToStore(readPinned(), availablePinIds(), hiddenPinIds(), accountId.takeIf { pinned })
+            ?: return@withLock false
+        writePinned(if (pinned) next else next.filterNot { it == accountId })
         publish()
         true
     }

@@ -58,7 +58,7 @@ internal data class BackupWidget(
         provider = provider?.id,
         updatedAt = now,
         transparent = opacity == 0,
-        customAccountIdsJson = Json.encodeToString(custom.map(ids::getValue)),
+        customAccountIdsJson = Json.encodeToString(custom.map(ids::getValue).distinct()),
         layoutMetricsJson = metrics?.let { WidgetMetrics(it[0], it[1], it[2], it[3]).toJson() } ?: "{}",
         backgroundArgb = backgroundArgb,
         backgroundOpacity = opacity,

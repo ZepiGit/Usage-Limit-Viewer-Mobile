@@ -1,0 +1,238 @@
+package com.usagelimits.core.cliproxy
+
+import android.app.Application
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.auth.CredentialStore
+import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.credits.MemoryCredentialStore
+import com.usagelimits.core.database.RoomTransactionRunner
+import com.usagelimits.core.database.UsageLimitsDatabase
+import com.usagelimits.core.database.UsageRepository
+import com.usagelimits.core.model.ProviderAccount
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.UsageWindow
+import com.usagelimits.core.model.WindowCategory
+import com.usagelimits.core.network.ProviderEndpoints
+import com.usagelimits.core.settings.SettingsStore
+import com.usagelimits.core.sync.SyncEngine
+import com.usagelimits.providers.LoginChallenge
+import com.usagelimits.providers.ProviderProfile
+import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.providers.UsageProvider
+import com.usagelimits.providers.UsageResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+/** The storage, sync and sign-in of the app against a scripted CLIProxyAPI server. */
+internal class CliProxyTestApp(val folder: File) : Closeable {
+    val context: Application = ApplicationProvider.getApplicationContext()
+    private val job = SupervisorJob()
+
+    @Volatile
+    var now = 1_800_000_000_000L
+
+    val db = Room.inMemoryDatabaseBuilder(context, UsageLimitsDatabase::class.java).build()
+    val transactions = RoomTransactionRunner(db)
+    val repository = UsageRepository(
+        db.accountDao(), db.usageSnapshotDao(), transactions = transactions, nowMs = { now },
+    )
+    val settings = SettingsStore(preferences("settings"))
+    val store = CliProxyStore(preferences("server"))
+    val credentials = TestCredentials()
+    val direct = DirectClaude()
+    val engine = SyncEngine(repository, credentials, ProviderRegistry(mapOf(ProviderId.CLAUDE to direct)), { now })
+    val rows = CliProxyRows(repository, credentials)
+    val signIn = DirectSignIn(
+        repository, credentials, rows, transactions, db.widgetConfigDao(), settings::replaceAccounts, { now },
+    )
+    val server = ScriptedServer()
+    private val proxy = CliProxyTestServer().also { it.server.dispatcher = server }
+    val published = AtomicInteger()
+    val sync = newSync()
+
+    /** What the app builds at its start. A second one is the app after a restart. */
+    fun newSync() = CliProxySync(
+        store, credentials, repository, rows, transactions, engine,
+        forgetAccounts = settings::forgetAccounts,
+        publish = { published.incrementAndGet() },
+        nowMs = { now },
+        newClient = { address, key, maySend, report -> proxy.client(key, maySend, report, address.base) },
+    )
+
+    private fun preferences(name: String) =
+        PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) {
+            File(folder, "$name.preferences_pb")
+        }
+
+    suspend fun connect(key: String = CliProxyTestServer.KEY, address: String = ADDRESS) = sync.connect(address, key)
+
+    /** A minute later, so that a new reading is a new point of the history. */
+    suspend fun pass() = sync.also { now += 60_000 }.sync(automatic = false)
+
+    suspend fun state() = sync.state.first()
+
+    suspend fun signIn(
+        account: String = "uuid-one", organization: String? = "org-one", email: String = "ada@example.test",
+    ): ProviderAccount = signIn.store(
+        ProviderId.CLAUDE,
+        ProviderProfile(account, email, null, "Pro", organization?.let { mapOf("workspace" to it) }.orEmpty()),
+        OAuthCredentials("direct-token", null, null, null),
+    )
+
+    override fun close() {
+        server.releaseAll()
+        proxy.close()
+        runBlocking { job.cancelAndJoin() }
+        db.close()
+    }
+
+    companion object {
+        const val ADDRESS = "https://proxy.example.test"
+    }
+}
+
+internal class TestCredentials(private val memory: MemoryCredentialStore = MemoryCredentialStore()) :
+    CredentialStore by memory {
+    val items get() = memory.items
+    val loaded = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    var failure: Exception? = null
+
+    override suspend fun load(reference: String): OAuthCredentials? {
+        loaded += reference
+        return memory.load(reference)
+    }
+
+    override suspend fun save(reference: String, credentials: OAuthCredentials) {
+        failure?.let { throw it }
+        memory.save(reference, credentials)
+    }
+
+    override suspend fun delete(reference: String) {
+        failure?.let { throw it }
+        memory.delete(reference)
+    }
+}
+
+/** The provider client of the accounts that are signed in in the app. */
+internal class DirectClaude : UsageProvider {
+    @Volatile
+    var profile = ProviderProfile("uuid-one", "ada@example.test", null, "Pro")
+
+    override val providerId = ProviderId.CLAUDE
+    override suspend fun beginLogin(): LoginChallenge = error("No sign-in here")
+    override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?): OAuthCredentials =
+        error("No sign-in here")
+    override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials = error("Nothing expires here")
+    override suspend fun fetchProfile(credentials: OAuthCredentials) = profile
+    override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials) = UsageResult(
+        listOf(UsageWindow("direct", "Direct", WindowCategory.WEEKLY, 10.0, 604_800, null, exhausted = false)),
+    )
+}
+
+/** Answers the list from [files] and every call from [identities] and [usedPercent]. */
+internal class ScriptedServer : Dispatcher() {
+    @Volatile
+    var files: List<JsonObject> = emptyList()
+
+    /** Replaces the list answer. */
+    @Volatile
+    var listAnswer: MockResponse? = null
+
+    /** Account and organization by auth index; without an entry the identity request fails. */
+    val identities = ConcurrentHashMap<String, Pair<String, String>>()
+
+    @Volatile
+    var usedPercent = 42
+
+    val lists = AtomicInteger()
+
+    /** Auth index and url of every call. */
+    val calls = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /** Set to hold every request to this url, or the list for [LIST]. */
+    @Volatile
+    var held: String? = null
+    val arrived = Channel<Unit>(Channel.UNLIMITED)
+    private val released = CompletableDeferred<Unit>()
+
+    fun releaseAll() = released.complete(Unit)
+
+    private fun holdIf(name: String) {
+        if (name != held) return
+        arrived.trySend(Unit)
+        runBlocking { released.await() }
+    }
+
+    override fun dispatch(request: RecordedRequest): MockResponse {
+        if (request.path.orEmpty().endsWith("/credentials")) {
+            lists.incrementAndGet()
+            val answer = listAnswer
+            val body = buildJsonObject { put("files", JsonArray(files)) }.toString()
+            holdIf(LIST)
+            return answer?.clone() ?: MockResponse().setBody(body)
+        }
+        val payload = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        val index = payload.getValue("auth_index").jsonPrimitive.content
+        val url = payload.getValue("url").jsonPrimitive.content
+        calls += index to url
+        holdIf(url)
+        if (url == ProviderEndpoints.Claude.USAGE_URL) {
+            return delivered(200, """{"five_hour":{"utilization":$usedPercent}}""")
+        }
+        val (account, organization) = identities[index] ?: return delivered(500, "")
+        return delivered(200, """{"account":{"uuid":"$account"},"organization":{"uuid":"$organization"}}""")
+    }
+
+    private fun delivered(status: Int, body: String) = MockResponse().setBody(
+        buildJsonObject {
+            put("status_code", status)
+            putJsonObject("header") {}
+            put("body", body)
+        }.toString(),
+    )
+
+    /** Lists one more Claude credential, whose identity request answers with these ids. */
+    fun add(id: String = "a", account: String = "uuid-one", organization: String = "org-one", needsSignIn: Boolean = false) {
+        identities["index-$id"] = account to organization
+        files = files + entry(id, needsSignIn = needsSignIn)
+    }
+
+    fun entry(id: String, disabled: Boolean = false, needsSignIn: Boolean = false) = buildJsonObject {
+        put("id", id)
+        put("auth_index", "index-$id")
+        put("type", "claude")
+        put("email", "ada@example.test")
+        put("disabled", disabled)
+        put("requires_sign_in", needsSignIn)
+    }
+
+    companion object {
+        const val LIST = "list"
+    }
+}

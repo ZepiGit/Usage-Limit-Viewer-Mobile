@@ -1,5 +1,6 @@
 package com.usagelimits.core.notifications
 
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.Severity
@@ -532,7 +533,9 @@ object NotificationEvaluator {
         if (!settings.notifyOnAuthExpired) return emptyList()
         val expired = snapshot?.connectionStatus == com.usagelimits.core.model.ConnectionStatus.RECONNECT_REQUIRED ||
             meansSignInExpired(snapshot?.errorMessage)
-        return if (expired) listOf(texts.needsReconnect(usage.account.label)) else emptyList()
+        if (!expired) return emptyList()
+        val name = usage.account.label
+        return listOf(if (usage.account.isCliProxy) texts.needsServerSignIn(name) else texts.needsReconnect(name))
     }
 
     /**

@@ -2,6 +2,9 @@ package com.usagelimits.core.sync
 
 import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.cliproxy.CliProxyHaltException
+import com.usagelimits.core.cliproxy.CliProxyMessage
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.notifications.NotificationEvaluator
@@ -9,7 +12,9 @@ import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.network.RATE_LIMITED_REQUEST_MESSAGE
+import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.providers.UsageResult
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -61,9 +66,12 @@ class SyncEngine(
     private suspend fun accountLock(accountId: String): Mutex =
         mutexGuard.withLock { accountLocks.getOrPut(accountId) { Mutex() } }
 
-    /** Syncs accounts concurrently; an automatic pass omits accounts in cooldown. */
+    /**
+     * Syncs the accounts with a sign-in of their own concurrently; an automatic pass omits accounts
+     * in cooldown. Those of a CLIProxyAPI server are read by its own pass.
+     */
     suspend fun syncAll(automatic: Boolean = false): List<SyncOutcome> = coroutineScope {
-        repository.accounts()
+        repository.accounts().filterNot { it.isCliProxy }
             .map { account -> async {
                 accountLock(account.localId).withLock {
                     if (RateLimitCooldown.shouldSkip(automatic, nowMs) { repository.backgroundNotBefore(account.localId) }) {
@@ -84,7 +92,60 @@ class SyncEngine(
     suspend fun syncAccount(account: ProviderAccount): SyncOutcome =
         accountLock(account.localId).withLock { syncLocked(account) }
 
+    /**
+     * Reads a synced account with [fetch] and stores it by the same rules, under the same lock and
+     * cooldown. Every write goes through [store], which drops it when the account or the server
+     * changed meanwhile. Null when the cooldown skips the account.
+     *
+     * @throws CliProxyHaltException when nothing more may be asked; nothing is stored then
+     */
+    internal suspend fun syncRelayed(
+        account: ProviderAccount,
+        automatic: Boolean,
+        store: suspend (suspend () -> Unit) -> Unit,
+        fetch: suspend () -> UsageResult,
+    ): SyncOutcome? = accountLock(account.localId).withLock {
+        if (RateLimitCooldown.shouldSkip(automatic, nowMs) { repository.backgroundNotBefore(account.localId) }) {
+            return@withLock null
+        }
+        attempt(account, direct = false, store) { onRefused ->
+            val result = try {
+                fetch()
+            } catch (e: ProviderException.Forbidden) {
+                onRefused()
+                throw e
+            }
+            if (CliProxyMessage.entries.none { it.sentence == result.errorMessage }) return@attempt result
+            // A view the server could not deliver says nothing about the sign-in.
+            val known = repository.snapshot(account.localId)?.connectionStatus
+            result.copy(connectionStatus = known ?: result.connectionStatus)
+        }
+    }
+
+    /** Stores that a synced account needs a new sign-in on its server. No request is sent for it. */
+    internal suspend fun recordSignInRequired(
+        account: ProviderAccount,
+        message: String,
+        store: suspend (suspend () -> Unit) -> Unit,
+    ): SyncOutcome = accountLock(account.localId).withLock {
+        recordFailure(account.localId, message, requiresReauthentication = true, direct = false, store = store)
+        SyncOutcome(account.localId, success = false, message = message)
+    }
+
+    /** The profile of an account, read with its own sign-in and renewed like a usage read. */
+    internal suspend fun readProfile(account: ProviderAccount): ProviderProfile {
+        val credentials = validCredentials(account)
+        val provider = registry.forId(account.provider)
+            ?: throw ProviderException.Unexpected("No provider for ${account.provider.id}")
+        return try {
+            provider.fetchProfile(credentials)
+        } catch (e: ProviderException.Unauthorized) {
+            provider.fetchProfile(validCredentials(account, rejectedAccessToken = credentials.accessToken))
+        }
+    }
+
     private suspend fun syncLocked(account: ProviderAccount): SyncOutcome {
+        if (account.isCliProxy) return SyncOutcome(account.localId, success = false, message = NO_OWN_SIGN_IN)
         // Emulator fixtures never contact a provider. R8 removes this branch from release APKs.
         if (com.usagelimits.BuildConfig.DEBUG && account.attributes["screenshotFixture"] == "true") {
             val attemptedAt = nowMs()
@@ -94,22 +155,19 @@ class SyncEngine(
             }
             return SyncOutcome(account.localId, success = true)
         }
-        // Set only when a usage read itself is refused. A renewal can be refused with 403 too, and
-        // that says nothing about the sign-in being accepted, so it must not clear a reconnect.
-        var usageRefused = false
-        return try {
+        return attempt(account, direct = true, store = { it() }) { onRefused ->
             val provider = registry.forId(account.provider)
                 ?: throw ProviderException.Unexpected("No provider for ${account.provider.id}")
 
             suspend fun fetch(credentials: OAuthCredentials) = try {
                 provider.fetchUsage(account, credentials)
             } catch (e: ProviderException.Forbidden) {
-                usageRefused = true
+                onRefused()
                 throw e
             }
 
             val credentials = validCredentials(account)
-            val result = try {
+            try {
                 fetch(credentials)
             } catch (e: ProviderException.Unauthorized) {
                 // The reactive half of the refresh policy, and what makes the proactive half
@@ -121,30 +179,52 @@ class SyncEngine(
                 val renewed = validCredentials(account, rejectedAccessToken = credentials.accessToken)
                 fetch(renewed)
             }
+        }
+    }
 
+    /** Runs one [read] and stores what came of it. */
+    private suspend fun attempt(
+        account: ProviderAccount,
+        /** Read with the account's own sign-in, not through a CLIProxyAPI server. */
+        direct: Boolean,
+        store: suspend (suspend () -> Unit) -> Unit,
+        /** Calls its argument when the usage read itself is refused. */
+        read: suspend (onRefused: () -> Unit) -> UsageResult,
+    ): SyncOutcome {
+        // Set only when a usage read itself is refused. A renewal can be refused with 403 too, and
+        // that says nothing about the sign-in being accepted, so it must not clear a reconnect.
+        var usageRefused = false
+        return try {
+            val result = read { usageRefused = true }
             val fetchedAt = nowMs()
             val rateLimit = result.rateLimit
             val message = if (rateLimit != null) {
                 RATE_LIMITED_PAUSE_MESSAGE
             } else result.errorMessage
-            repository.saveSnapshot(
-                UsageSnapshot(
-                    accountId = account.localId,
-                    fetchedAt = fetchedAt,
-                    status = result.status,
-                    errorMessage = message,
-                    connectionStatus = result.connectionStatus,
-                    windows = result.windows,
-                    resetCredits = result.resetCredits,
-                    resetCreditCount = result.resetCreditCount,
-                    applicableResetCreditCount = result.applicableResetCreditCount,
-                ),
-                backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(fetchedAt, it.retryAfterMs) },
-            )
+            store {
+                repository.saveSnapshot(
+                    UsageSnapshot(
+                        accountId = account.localId,
+                        fetchedAt = fetchedAt,
+                        status = result.status,
+                        errorMessage = message,
+                        connectionStatus = result.connectionStatus,
+                        windows = result.windows,
+                        resetCredits = result.resetCredits,
+                        resetCreditCount = result.resetCreditCount,
+                        applicableResetCreditCount = result.applicableResetCreditCount,
+                    ),
+                    backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(fetchedAt, it.retryAfterMs) },
+                    direct = direct,
+                )
+            }
             SyncOutcome(account.localId, success = result.status != SnapshotStatus.FAILED, message = message)
         } catch (e: CancellationException) {
             // Rethrow cancellation before the Exception handler: stopping work is not an account
             // failure and must preserve structured concurrency.
+            throw e
+        } catch (e: CliProxyHaltException) {
+            // About the server, not this account.
             throw e
         } catch (e: ProviderException) {
             // A cancelled call reaches here too, wearing the wrong clothes: OkHttp answers
@@ -156,14 +236,14 @@ class SyncEngine(
             val message = if (rateLimit != null) RATE_LIMITED_PAUSE_MESSAGE else e.userMessage()
             recordFailure(
                 account.localId, message, e is ProviderException.Unauthorized, rateLimit,
-                accessDenied = usageRefused,
+                accessDenied = usageRefused, direct = direct, store = store,
             )
             SyncOutcome(account.localId, success = false, message = message)
         } catch (e: Exception) {
             // A provider bug must not take the whole sync pass down with it.
             currentCoroutineContext().ensureActive()
             val message = "Unexpected error while refreshing"
-            recordFailure(account.localId, message)
+            recordFailure(account.localId, message, direct = direct, store = store)
             SyncOutcome(account.localId, success = false, message = message)
         }
     }
@@ -181,14 +261,19 @@ class SyncEngine(
         requiresReauthentication: Boolean = false,
         rateLimit: ProviderException.RateLimited? = null,
         accessDenied: Boolean = false,
+        direct: Boolean,
+        store: suspend (suspend () -> Unit) -> Unit,
     ) {
         try {
             val now = nowMs()
-            repository.saveFailure(
-                accountId, message, now, requiresReauthentication,
-                backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(now, it.retryAfterMs) },
-                accessDenied = accessDenied,
-            )
+            store {
+                repository.saveFailure(
+                    accountId, message, now, requiresReauthentication,
+                    backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(now, it.retryAfterMs) },
+                    accessDenied = accessDenied,
+                    direct = direct,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -221,11 +306,13 @@ class SyncEngine(
      * a concurrently saved different token gets one attempt before another rotation.
      * Presenting an already-spent refresh token makes the provider revoke the whole grant,
      * so the rejected token itself is passed rather than a force flag.
+     * An account synced from a CLIProxyAPI server is refused before anything is loaded.
      */
     suspend fun validCredentials(
         account: ProviderAccount,
         rejectedAccessToken: String? = null,
     ): OAuthCredentials {
+        if (account.isCliProxy) throw ProviderException.Unexpected(NO_OWN_SIGN_IN)
         val reference = account.credentialReference
         val current = credentialStore.load(reference)
             ?: throw ProviderException.Unauthorized("No stored credentials for this account")
@@ -291,6 +378,10 @@ class SyncEngine(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val NO_OWN_SIGN_IN = "This account has no sign-in in the app"
     }
 }
 

@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.cliproxy.CliProxySignIn
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.UsageRepository
@@ -21,7 +24,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
-/** Called on the IO dispatcher. No operation has access to a credential store. */
+/**
+ * Called on the IO dispatcher. No operation can read a credential; [rows] only knows which accounts
+ * have one.
+ */
 internal class AndroidBackup(
     private val context: Context,
     private val database: UsageLimitsDatabase,
@@ -29,11 +35,13 @@ internal class AndroidBackup(
     private val publication: Publication,
     private val usage: UsageRepository,
     private val credits: CreditRepository,
+    private val rows: CliProxyRows,
 ) {
     suspend fun export(password: String): ByteArray {
         val slots = widgetSlots(context)
         val document = database.withTransaction {
-            val accounts = usage.accounts()
+            // Connecting the server again brings its accounts back.
+            val accounts = usage.accounts().filterNot { it.isCliProxy }
             val references = accounts.indices.associate { accounts[it].localId to usageRef(it) }
             val widgets = BackupWidget.capture(database.widgetConfigDao().getAll(), slots, references)
             BackupDocument.capture(accounts, credits.accounts(), settings.settings.first(), widgets)
@@ -81,15 +89,19 @@ internal class AndroidBackup(
 
     internal suspend fun applyDocument(document: BackupDocument, placements: Map<String, List<Int>>): RestoreResult {
         document.validate()
-        return withContext(NonCancellable) {
+        return rows.exclusively {
             var previous: AppSettings? = null
             try {
                 database.withTransaction {
                     val ids = mutableMapOf<String, String>()
                     var added = 0
-                    val existing = usage.accounts().associateBy { it.provider to it.externalAccountId }
+                    // Hidden accounts too, so that none is added a second time.
+                    val stored = rows.read()
+                    val existing = stored.associate { it.account.localId to it.account }
+                    val matchable = stored.map { it.row }
                     document.usage.forEachIndexed { index, row ->
-                        val match = existing[row.providerId to row.externalId]
+                        val match = CliProxySignIn.restoreTarget(row.providerId, row.externalId, row.label, matchable)
+                            ?.let(existing::getValue)
                         val account = if (match != null) {
                             require(match.backupRegion()?.id == row.region)
                             match

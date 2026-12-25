@@ -1,0 +1,185 @@
+package com.usagelimits.core.cliproxy
+
+import android.app.Application
+import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.backup.AndroidBackup
+import com.usagelimits.core.backup.BackupCipher
+import com.usagelimits.core.backup.BackupDocument
+import com.usagelimits.core.backup.BackupSettingsData
+import com.usagelimits.core.backup.BackupUsage
+import com.usagelimits.core.backup.usageRef
+import com.usagelimits.core.database.CreditRepository
+import com.usagelimits.core.database.WidgetConfigEntity
+import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.WidgetScope
+import com.usagelimits.core.settings.AppSettings
+import com.usagelimits.core.sync.Publication
+import com.usagelimits.providers.ProviderProfile
+import com.usagelimits.providers.shortDigest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Signing in directly and restoring a backup beside the accounts of a CLIProxyAPI server. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [36])
+class DirectSignInTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun run(test: suspend (CliProxyTestApp) -> Unit) = runBlocking {
+        CliProxyTestApp(folder.root).use { app -> withTimeout(60_000) { test(app) } }
+    }
+
+    private suspend fun CliProxyTestApp.hideAll() {
+        server.files = emptyList()
+        pass()
+        assertEquals(emptyList<Any>(), repository.accounts())
+    }
+
+    @Test fun `a synced account becomes direct with its row history and pin`() = takesOver(hidden = false)
+
+    @Test fun `a hidden account becomes direct and visible`() = takesOver(hidden = true)
+
+    private fun takesOver(hidden: Boolean) = run { app ->
+        app.server.add()
+        app.connect()
+        val synced = app.repository.accounts().single()
+        app.settings.setPinnedAccounts(listOf(synced.localId))
+        val history = app.repository.history(synced.localId)
+        if (hidden) app.hideAll()
+
+        app.signIn()
+
+        val direct = app.repository.accounts().single()
+        assertEquals(synced.localId, direct.localId)
+        assertEquals("uuid-one", direct.externalAccountId)
+        assertEquals(mapOf("workspace" to "org-one"), direct.attributes)
+        assertNotEquals("cliproxy:none", direct.credentialReference)
+        assertEquals("direct-token", app.credentials.items.getValue(direct.credentialReference).accessToken)
+        assertTrue(history.isNotEmpty())
+        assertEquals(history, app.repository.history(direct.localId))
+        assertEquals(listOf(direct.localId), app.settings.settings.first().pinnedAccountIds)
+
+        app.server.files = listOf(app.server.entry("a"))
+        app.pass()
+        assertEquals(listOf(direct.localId), app.repository.allAccounts().map { it.localId })
+    }
+
+    @Test fun `a failed credential write leaves every row as it was`() = run { app ->
+        app.server.add()
+        app.connect()
+        app.hideAll()
+        val before = app.db.accountDao().getAll()
+        val stored = app.credentials.items.toMap()
+        app.credentials.failure = IllegalStateException("no storage")
+        assertNotNull(runCatching { app.signIn() }.exceptionOrNull())
+        assertNotNull(runCatching { app.signIn("uuid-two", "org-two", "bob@example.test") }.exceptionOrNull())
+        assertEquals(before, app.db.accountDao().getAll())
+        assertEquals(stored, app.credentials.items)
+    }
+
+    @Test fun `an unsigned row that is the same account hands over its id pins and widgets`() = run { app ->
+        val email = "ada@example.test"
+        suspend fun codex(external: String, label: String?) = app.repository.upsertFromLogin(
+            ProviderId.CODEX, external, null, label, null, emptyMap(),
+        )
+        // The other member of the workspace holds the plain id, so the sign-in needs the longer one.
+        codex("workspace-one", "b***@example.test")
+        val unsigned = codex("workspace-one/${shortDigest(email)}", null)
+        val synced = app.repository.upsertFromLogin(ProviderId.CODEX, "cliproxy:one", email, null, null, emptyMap())
+        app.repository.saveAccount(
+            synced.copy(
+                credentialReference = "cliproxy:none",
+                attributes = mapOf("source" to "cliproxy", "workspace" to "workspace-one", "cliproxyCredentials" to "[]"),
+            ),
+        )
+        app.settings.setPinnedAccounts(listOf(unsigned.localId))
+        app.db.widgetConfigDao().upsert(
+            WidgetConfigEntity(7, WidgetScope.ACCOUNT.name, unsigned.localId, null, 0,
+                customAccountIdsJson = """["${unsigned.localId}","${synced.localId}"]"""),
+        )
+
+        val account = app.signIn.store(
+            ProviderId.CODEX,
+            ProviderProfile("workspace-one", email, null, "Plus", mapOf("chatgpt_account_id" to "workspace-one")),
+            OAuthCredentials("direct-token", null, null, null),
+        )
+
+        assertEquals(synced.localId, account.localId)
+        assertEquals(unsigned.externalAccountId, account.externalAccountId)
+        assertEquals(2, app.repository.allAccounts().size)
+        assertEquals(listOf(synced.localId), app.settings.settings.first().pinnedAccountIds)
+        val widget = app.db.widgetConfigDao().get(7)!!
+        assertEquals(synced.localId, widget.accountId)
+        assertEquals("""["${synced.localId}"]""", widget.customAccountIdsJson)
+    }
+
+    private fun backup(app: CliProxyTestApp) = AndroidBackup(
+        app.context, app.db, app.settings,
+        object : Publication {
+            override suspend fun cacheMoved() = Unit
+            override suspend fun presentationChanged() = Unit
+            override suspend fun notificationsAllowedAgain() = Unit
+        },
+        app.repository, CreditRepository(app.db.creditDao(), transactions = app.transactions), app.rows,
+    )
+
+    @Test fun `a backup leaves out synced accounts and is otherwise the same`() = run { app ->
+        val own = app.signIn("uuid-two", "org-two", "bob@example.test")
+        app.settings.setPinnedAccounts(listOf(own.localId))
+        val password = "synthetic password"
+        suspend fun exported() = BackupCipher.decrypt(
+            BackupCipher.read(backup(app).export(password).inputStream()), password,
+        )
+        val without = exported()
+        assertArrayEquals(
+            BackupDocument.capture(listOf(own), emptyList(), app.settings.settings.first(), emptyList()).encode(), without,
+        )
+
+        app.server.add()
+        app.connect()
+        val synced = app.repository.accounts().single { it.isCliProxy }
+        app.settings.setPinnedAccounts(listOf(own.localId, synced.localId))
+        app.settings.setAccountNotifications(synced.localId, false)
+        app.settings.updateAlertPolicy { it.copy(accountOverrides = mapOf(synced.localId to true)) }
+        assertArrayEquals(without, exported())
+    }
+
+    @Test fun `a restore keeps synced and hidden rows and points to the one it matches`() = run { app ->
+        app.server.add("a")
+        app.server.add("b", account = "uuid-two", organization = "org-two")
+        app.connect()
+        app.server.files = listOf(app.server.entry("a"))
+        app.pass()
+        val before = app.db.accountDao().getAll()
+        val hidden = app.repository.allAccounts().single { it.isCliProxyHidden }
+        val document = BackupDocument(
+            1,
+            listOf(BackupUsage("claude", "uuid-two", null, null), BackupUsage("claude", "uuid-three", null, null)),
+            emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap()).copy(pins = listOf(usageRef(0))),
+            emptyList(),
+        )
+
+        assertEquals(1, backup(app).applyDocument(document, emptyMap()).newAccounts)
+
+        assertEquals(before, app.db.accountDao().getAll().take(2))
+        assertEquals(listOf(hidden.localId), app.settings.settings.first().pinnedAccountIds)
+        // The new row has no sign-in, so a sync takes it over.
+        val unsigned = app.repository.accounts().single { it.externalAccountId == "uuid-three" }
+        app.server.add("c", account = "uuid-three", organization = "org-three")
+        app.pass()
+        assertTrue(app.repository.account(unsigned.localId)!!.isCliProxy)
+    }
+}

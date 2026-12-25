@@ -72,10 +72,12 @@ import com.usagelimits.ui.components.SegmentedRow
 import com.usagelimits.ui.components.Spinner
 import com.usagelimits.ui.components.TextAction
 import com.usagelimits.ui.components.ToggleRow
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.ui.components.UsageCard
 import com.usagelimits.ui.percentSideWordRes
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageLimitsTheme
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -109,6 +111,11 @@ class WidgetConfigActivity : ComponentActivity() {
                 var initial by remember { mutableStateOf<WidgetConfigEntity?>(null) }
                 var loaded by remember { mutableStateOf(false) }
                 val accounts by container.repository.observeAccountUsage().collectAsState(emptyList())
+                val hidden by remember {
+                    container.repository.observeAllAccounts().map { all ->
+                        all.filter { it.isCliProxyHidden }.mapTo(mutableSetOf()) { it.localId }
+                    }
+                }.collectAsState(emptySet<String>())
                 var saving by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(widgetId) {
@@ -116,7 +123,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     catch (_: Exception) { error = getString(R.string.widget_config_load_failed) }
                 }
                 if (loaded) WidgetConfigScreen(accounts, initial, kind, saving, error, settings.percentDisplay,
-                    settings.syncIntervalMinutes,
+                    settings.syncIntervalMinutes, hiddenAccountIds = hidden,
                     onCancel = { finish() }, onSave = { scope, accountId, providerId, style, custom ->
                         if (!saving) {
                             saving = true
@@ -147,6 +154,13 @@ class WidgetConfigActivity : ComponentActivity() {
     }
 }
 
+/** The [chosen] ids and, at their old places, the [hidden] ones among the [saved] ids. */
+internal fun withHiddenIds(chosen: List<String>, saved: List<String>, hidden: Set<String>): List<String> {
+    val ids = chosen.toMutableList()
+    saved.forEachIndexed { index, id -> if (id in hidden && id !in ids) ids.add(index.coerceAtMost(ids.size), id) }
+    return ids
+}
+
 @Composable
 internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetConfigEntity?, kind: String,
     saving: Boolean, error: String?,
@@ -156,6 +170,8 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     syncIntervalMinutes: Int,
     // The instant the preview ages readings against; a parameter so a test can fix it.
     nowMs: Long = System.currentTimeMillis(),
+    // Accounts a CLIProxyAPI server hides: not offered, but a widget that names one keeps it.
+    hiddenAccountIds: Set<String> = emptySet(),
     onCancel: () -> Unit,
     onSave: (WidgetScope, String?, String?, WidgetStyle, List<String>) -> Unit) {
     var scopeName by rememberSaveable { mutableStateOf(WidgetScope.fromName(initial?.scope).name) }
@@ -190,10 +206,11 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     val preview = WidgetDataBuilder.build(accounts, nowMs, scope, accountId, providerId,
         Severity.staleAfterMs(syncIntervalMinutes),
         customAccountIds = currentOrder.filter { it in selected }, providerIcons = LocalProviderIcons.current)
+    val customIds = withHiddenIds(currentOrder.filter { it in selected }, savedIds, hiddenAccountIds)
     val valid = when (scope) {
-        WidgetScope.ACCOUNT -> accounts.any { it.account.localId == accountId }
+        WidgetScope.ACCOUNT -> accounts.any { it.account.localId == accountId } || accountId in hiddenAccountIds
         WidgetScope.PROVIDER -> ProviderId.fromId(providerId) != null
-        WidgetScope.CUSTOM -> preview.accounts.isNotEmpty()
+        WidgetScope.CUSTOM -> customIds.isNotEmpty()
         else -> true
     }
     fun move(id: String, direction: Int) {
@@ -205,7 +222,7 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     Scaffold(containerColor = UsageColors.Ground, bottomBar = {
         Row(Modifier.fillMaxWidth().background(UsageColors.Surface).navigationBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             TextAction(stringResource(R.string.action_cancel), onCancel, color = UsageColors.Muted, enabled = !saving)
-            InkButton(stringResource(if (saving) R.string.widget_config_saving else R.string.widget_config_save), { onSave(scope, accountId, providerId, style, currentOrder.filter { it in selected }) },
+            InkButton(stringResource(if (saving) R.string.widget_config_saving else R.string.widget_config_save), { onSave(scope, accountId, providerId, style, customIds) },
                 Modifier.weight(1f), enabled = valid && !saving)
         }
     }) { inset ->

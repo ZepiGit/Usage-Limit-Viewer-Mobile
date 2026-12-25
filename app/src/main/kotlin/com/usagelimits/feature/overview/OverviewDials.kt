@@ -169,7 +169,7 @@ internal fun OverviewDialTile(
     val label = window?.let { windowLabel(it) }
 
     val validityLabel = when {
-        expired -> stringResource(R.string.status_reconnect)
+        expired -> stringResource(account.reconnectLabelRes)
         window == null && snapshot?.status != SnapshotStatus.FAILED -> null
         validity == ReadingValidity.STALE -> stringResource(SeverityPalette.labelRes(Severity.STALE))
         validity == ReadingValidity.ERROR -> stringResource(SeverityPalette.labelRes(Severity.ERROR))
@@ -195,7 +195,7 @@ internal fun OverviewDialTile(
         stringResource(R.string.overview_no_usage_data).takeIf { window == null },
         stringResource(SeverityPalette.labelRes(Severity.UNKNOWN)).takeIf { window != null && !presentation.hasFigure },
         validityLabel,
-        stringResource(R.string.overview_sign_in_expired).takeIf { expired },
+        stringResource(account.signInLostRes).takeIf { expired },
         spokenSeverity,
         message,
         sync,
