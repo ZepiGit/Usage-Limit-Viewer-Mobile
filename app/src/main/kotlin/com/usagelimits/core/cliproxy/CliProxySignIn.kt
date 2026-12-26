@@ -161,16 +161,24 @@ internal object CliProxySignIn {
         }
         // (c)
         stored.singleOrNull { it.externalId == externalId && takesPlainRow(signIn, subjectOf(it)) }?.let { return it }
-        // (d)
+        // (d) A profile can lack its account id once and name it another time.
+        if (signIn.identity.provider != ProviderId.CODEX) {
+            val underAddress = stored.filter { isAddress(externalId) || isAddress(it.externalId) }
+            matchSubjects(listOf(signIn), underAddress.map(::subjectOf), listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL))
+                .single()?.let { return underAddress[it] }
+        }
+        // (e)
         return matchSubjects(listOf(signIn), synced.map(::subjectOf), CliProxyTier.MATCH).single()?.let(synced::get)
     }
 
     /** A sign-in that names no account id must still find the row whose id was learned elsewhere. */
     private fun keySubject(signIn: CliProxySubject, row: CliProxyRow): CliProxySubject {
-        val underAddress = row.kind == CliProxyRowKind.DIRECT && '@' in row.externalId.substringBefore('/')
+        val underAddress = row.kind == CliProxyRowKind.DIRECT && isAddress(row.externalId)
         if (!underAddress || signIn.identity.stableId != null) return subjectOf(row)
         return subjectOf(row.copy(identity = row.identity.copy(stableId = null)))
     }
+
+    private fun isAddress(externalId: String): Boolean = '@' in externalId.substringBefore('/')
 
     private fun takesPlainRow(signIn: CliProxySubject, row: CliProxySubject): Boolean {
         // Without an address nothing says which member of the workspace signed in.

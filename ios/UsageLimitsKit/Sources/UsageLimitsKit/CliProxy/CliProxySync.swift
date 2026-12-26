@@ -550,14 +550,14 @@ actor CliProxySync: CliProxyService {
     }
 
     /// Asks Anthropic, with the account's own sign-in, which organization a direct Claude account
-    /// belongs to when the server lists several. After a failure the next pass asks again.
+    /// belongs to when the server names one for it. After a failure the next pass asks again.
     private func readMissingOrganizations(
         _ accounts: [CliProxyServerAccount], generation: String, mustReconcile: Bool
     ) async throws {
         let stored = try await self.accounts().filter { $0.provider == .claude }
-        let ambiguous = CliProxyAccounts.ambiguousClaudeRows(
+        let unread = CliProxyAccounts.claudeRowsToRead(
             accounts: accounts, rows: await CliProxyAccounts.rows(stored, credentials: credentials))
-        for account in stored where ambiguous.contains(account.id) {
+        for account in stored where unread.contains(account.id) {
             do {
                 let usable = try await engine.usableCredentials(
                     reference: account.credentialReference, provider: account.provider.rawValue)

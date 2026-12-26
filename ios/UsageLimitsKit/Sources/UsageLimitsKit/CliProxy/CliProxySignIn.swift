@@ -168,6 +168,16 @@ enum CliProxySignIn {
             return !signIn.conflicts(with: subject)
         }) { return row }
 
+        // The provider does not always name the id, and then the address is the external id. So one
+        // account can have been stored under the other of the two.
+        if signIn.identity.provider != .codex {
+            let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
+            if let match = CliProxySubject.match(
+                [signIn], renamed.map(CliProxySubject.init(row:)), tiers: [.stableID, .email])[0] {
+                return renamed[match]
+            }
+        }
+
         let synced = rows.filter { $0.kind == .synced }
         let partner = CliProxySubject.match(
             [signIn], synced.map(CliProxySubject.init(row:)), tiers: CliProxyTier.match)[0]
@@ -178,11 +188,14 @@ enum CliProxySignIn {
     /// id from a synced one beside it, which a sign-in without an id cannot name.
     private static func key(of row: CliProxyRow, for signIn: CliProxySubject) -> CliProxyKey? {
         let subject = CliProxySubject(row: row)
-        guard signIn.stableID == nil, row.kind == .direct,
-              CliProxyExternalID(row.externalID).plain.unicodeScalars.contains("@") else { return subject.key }
+        guard signIn.stableID == nil, row.kind == .direct, isAddress(row.externalID) else { return subject.key }
         return CliProxyKey(CliProxyIdentity(
             provider: subject.identity.provider, email: subject.identity.email, stableID: nil,
             workspace: subject.identity.workspace))
+    }
+
+    private static func isAddress(_ externalID: String) -> Bool {
+        CliProxyExternalID(externalID).plain.unicodeScalars.contains("@")
     }
 
     private static func only(_ rows: [CliProxyRow]) -> CliProxyRow? {

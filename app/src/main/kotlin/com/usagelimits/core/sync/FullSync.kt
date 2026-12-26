@@ -25,7 +25,19 @@ internal class FullSync(
         others + server.await()
     }
 
-    suspend fun account(accountId: String): SyncOutcome =
-        if (repository.account(accountId)?.isCliProxy == true) cliProxy.syncAccount(accountId)
-        else usage.syncAccount(accountId)
+    /**
+     * A refresh of one account, which reconciles the server's accounts like every manual one. The
+     * server runs alongside as in [all]. Its failure is returned only when the account was read.
+     */
+    suspend fun account(accountId: String, publish: suspend () -> Unit): SyncOutcome {
+        if (repository.account(accountId)?.isCliProxy == true) return cliProxy.syncAccount(accountId)
+        if (!cliProxy.hasServer()) return usage.syncAccount(accountId)
+        return coroutineScope {
+            val server = async { cliProxy.syncList() }
+            val outcome = usage.syncAccount(accountId)
+            if (!server.isCompleted) publish()
+            val failure = server.await()
+            if (outcome.success && failure != null) failure else outcome
+        }
+    }
 }

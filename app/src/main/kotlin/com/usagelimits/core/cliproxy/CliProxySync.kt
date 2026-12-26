@@ -299,10 +299,16 @@ internal class CliProxySync(
 
     /** The server's part of a refresh. Empty without a server; the caller publishes. */
     suspend fun sync(automatic: Boolean): List<SyncOutcome> =
-        refresh(if (automatic) CliProxyTrigger.AUTOMATIC else CliProxyTrigger.MANUAL, only = null)
+        refresh(if (automatic) CliProxyTrigger.AUTOMATIC else CliProxyTrigger.MANUAL, usageOf = null)
+
+    /**
+     * Brings the accounts in step with the server's list and stores which need a sign-in, but reads
+     * no usage. Null unless the server itself failed.
+     */
+    suspend fun syncList(): SyncOutcome? = refresh(CliProxyTrigger.MANUAL, usageOf = emptySet()).firstOrNull()
 
     suspend fun syncAccount(localId: String): SyncOutcome {
-        val outcomes = refresh(CliProxyTrigger.MANUAL, only = localId)
+        val outcomes = refresh(CliProxyTrigger.MANUAL, usageOf = setOf(localId))
         return outcomes.firstOrNull { it.accountId == localId } ?: outcomes.firstOrNull()
             ?: SyncOutcome(localId, success = false)
     }
@@ -331,12 +337,13 @@ internal class CliProxySync(
     /** Whether a refresh asks a server, so that it can take long. */
     suspend fun hasServer(): Boolean = configured() != null
 
-    private suspend fun refresh(trigger: CliProxyTrigger, only: String?): List<SyncOutcome> = try {
+    /** Reads the usage of [usageOf] only, null for all accounts. */
+    private suspend fun refresh(trigger: CliProxyTrigger, usageOf: Set<String>?): List<SyncOutcome> = try {
         if (configured() == null) {
             forgetOrphanedKey()
             emptyList()
         } else {
-            alone { newPass(trigger)?.execute(only = only) }.orEmpty()
+            alone { newPass(trigger)?.execute(usageOf = usageOf) }.orEmpty()
         }
     } catch (e: CancellationException) {
         throw e
@@ -448,7 +455,7 @@ internal class CliProxySync(
             },
         )
 
-        suspend fun execute(listed: CliProxyList? = null, only: String? = null): List<SyncOutcome> {
+        suspend fun execute(listed: CliProxyList? = null, usageOf: Set<String>? = null): List<SyncOutcome> {
             val list = listed ?: try {
                 client.listAccounts()
             } catch (e: CliProxyRefusedException) {
@@ -500,12 +507,14 @@ internal class CliProxySync(
 
             val outcomes = withContext(requests ?: EmptyCoroutineContext) {
                 // A needed sign-in is known from the list and costs no request, so it is stored for all.
-                targets.filter { only == null || it.localId == only || it.needsSignIn }.map { async { read(it) } }.awaitAll()
-            }.filterNotNull().filter { only == null || it.accountId == only }
+                targets.filter { usageOf == null || it.localId in usageOf || it.needsSignIn }
+                    .map { async { read(it) } }.awaitAll()
+            }.filterNotNull().filter { usageOf == null || it.accountId in usageOf }
             return when {
                 halted -> outcomes + failed()
                 // Without this, nothing would say why the one account was not read.
-                only != null && list.outcome == CliProxyOutcome.INCOMPLETE && targets.none { it.localId == only } -> failed()
+                list.outcome == CliProxyOutcome.INCOMPLETE &&
+                    usageOf.orEmpty().any { id -> targets.none { it.localId == id } } -> failed()
                 else -> outcomes
             }
         }
@@ -571,14 +580,14 @@ internal class CliProxySync(
             return Resolved(entry.id, remembered, answer.plan)
         }
 
-        /** The organizations of the direct Claude rows that cannot be told apart without them. */
+        /** The organizations of the direct Claude rows that could be confused with a listed one. */
         private suspend fun organizations(accounts: List<CliProxyServerAccount>): Map<String, String> {
             val stored = rows.read()
-            val ambiguous = CliProxyAccounts.ambiguousClaudeRows(accounts, stored.map { it.row })
+            val asked = CliProxyAccounts.rowsWithoutOrganization(accounts, stored.map { it.row })
                 .associate { it.localId to it.identity.stableId }
             val organizations = mutableMapOf<String, String>()
             asking {
-                for (account in stored.map { it.account }.filter { it.localId in ambiguous }) {
+                for (account in stored.map { it.account }.filter { it.localId in asked }) {
                     val profile = try {
                         syncEngine.readProfile(account)
                     } catch (e: CancellationException) {
@@ -586,7 +595,7 @@ internal class CliProxySync(
                     } catch (_: Exception) {
                         continue
                     }
-                    val known = setOf(account.externalAccountId.substringBefore('/'), ambiguous[account.localId])
+                    val known = setOf(account.externalAccountId.substringBefore('/'), asked[account.localId])
                     if (profile.externalAccountId !in known) continue
                     profile.attributes[CliProxyAttributes.WORKSPACE]?.let { organizations[account.localId] = it }
                 }

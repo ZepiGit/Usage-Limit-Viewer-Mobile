@@ -1038,4 +1038,104 @@ class CliProxySyncTest {
             app.state().accounts.associate { it.status to it.suffix },
         )
     }
+
+    /** An older direct account of org-one, which has no stored organization. */
+    private suspend fun CliProxyTestApp.olderDirect(): String {
+        direct.profile = ProviderProfile("uuid-one", "ada@example.test", null, "Pro", mapOf("workspace" to "org-one"))
+        return signIn(organization = null).localId
+    }
+
+    @Test fun `an older direct account does not take its other organization`() = run { app ->
+        val own = app.olderDirect()
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        val (synced, direct) = app.repository.allAccounts().partition { it.isCliProxy }
+        assertEquals("org-two", synced.single().attributes["workspace"])
+        assertEquals(own, direct.single().localId)
+        assertEquals("org-one", direct.single().attributes["workspace"])
+        app.pass()
+        assertEquals("the organization is read once", 1, app.direct.profileReads.get())
+        assertEquals(2, app.repository.accounts().size)
+    }
+
+    @Test fun `an older direct account stays the only entry of its own organization`() = run { app ->
+        val own = app.olderDirect()
+        app.server.add("a", organization = "org-one")
+        app.connect()
+        val account = app.repository.allAccounts().single()
+        assertEquals(own, account.localId)
+        assertEquals("org-one", account.attributes["workspace"])
+        assertEquals(listOf(Status.DIRECT), app.statuses())
+    }
+
+    @Test fun `an older direct account whose organization cannot be read stays one entry`() = run { app ->
+        val own = app.olderDirect()
+        app.direct.profileFailure = ProviderException.Offline()
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        assertEquals("it was asked for", 1, app.direct.profileReads.get())
+        assertEquals(own, app.repository.allAccounts().single().localId)
+        assertEquals(listOf(Status.DIRECT), app.statuses())
+    }
+
+    @Test fun `a refresh of one direct account brings the accounts of the server without reading them`() = run { app ->
+        val own = app.signIn()
+        app.connect()
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.server.add("c", account = "uuid-three", organization = "org-three", needsSignIn = true, email = "cleo@example.test")
+        val outcome = app.fullSync().account(own.localId) { }
+        assertEquals(own.localId, outcome.accountId)
+        assertTrue(outcome.success)
+        val synced = app.repository.accounts().filter { it.isCliProxy }.associateBy { it.email }
+        assertEquals(setOf("bob@example.test", "cleo@example.test"), synced.keys)
+        assertEquals("no usage is read", 0, app.usageReads())
+        assertNull(app.repository.snapshot(synced.getValue("bob@example.test").localId))
+        assertEquals(
+            ConnectionStatus.RECONNECT_REQUIRED,
+            app.repository.snapshot(synced.getValue("cleo@example.test").localId)!!.connectionStatus,
+        )
+    }
+
+    @Test fun `a refresh of one direct account does not wait for a server that hangs`() = run { app ->
+        val own = app.signIn()
+        app.connect()
+        app.server.held = ScriptedServer.LIST
+        val published = CompletableDeferred<Boolean>()
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) {
+            app.fullSync().account(own.localId) { published.complete(app.repository.snapshot(own.localId) != null) }
+        }
+        app.server.arrived.receive()
+        assertTrue("published with the reading", published.await())
+        assertFalse(refresh.isCompleted)
+        app.server.releaseAll()
+        assertEquals(own.localId, refresh.await().accountId)
+    }
+
+    @Test fun `a refresh of one direct account sends a rejected key once and tells it only after a good reading`() = run { app ->
+        val own = app.signIn()
+        app.connect()
+        val before = app.server.lists.get()
+        app.server.listAnswer = MockResponse().setResponseCode(401)
+        repeat(2) {
+            val outcome = app.fullSync().account(own.localId) { }
+            assertEquals(CliProxySync.SERVER_ID, outcome.accountId)
+            assertEquals(CliProxyMessage.KEY_REJECTED.sentence, outcome.message)
+        }
+        assertEquals("list requests", before + 1, app.server.lists.get())
+        assertEquals("the account was read", 1, app.repository.snapshot(own.localId)!!.windows.size)
+
+        app.direct.expired = true
+        assertEquals("its own failure counts first", own.localId, app.fullSync().account(own.localId) { }.accountId)
+    }
+
+    @Test fun `without a server a refresh of one account waits for nothing and publishes nothing itself`() = run { app ->
+        val own = app.signIn()
+        val publications = AtomicInteger()
+        // Any work for the server would wait for this lock.
+        app.rows.exclusively {
+            assertTrue(app.fullSync().account(own.localId) { publications.incrementAndGet() }.success)
+        }
+        assertEquals(0, publications.get())
+        assertEquals(0, app.server.lists.get())
+    }
 }

@@ -275,15 +275,20 @@ internal object CliProxyAccounts {
 
     /**
      * The direct Claude rows whose organization has to be read with their own sign-in before
-     * [reconcile], because the server lists their account in more than one organization.
-     * If that read fails, [reconcile] gives such a row the groups nothing else matches.
+     * [reconcile]. One listed organization is enough, because it can be another one than the row's,
+     * and [reconcile] would give it to the row by the equal account id.
      */
-    fun ambiguousClaudeRows(accounts: List<CliProxyServerAccount>, rows: List<CliProxyRow>): List<CliProxyRow> =
-        ambiguousIn(groupsOf(accounts), rows)
+    fun rowsWithoutOrganization(accounts: List<CliProxyServerAccount>, rows: List<CliProxyRow>): List<CliProxyRow> {
+        val listed = groupsOf(accounts).map { it.subject.identity }
+            .filter { it.provider == ProviderId.CLAUDE && it.workspace != null }
+            .mapNotNullTo(HashSet()) { it.stableId }
+        return rows.filter { idWithoutOrganization(it) in listed }
+    }
 
     /**
-     * GROUP, RECONCILE and UNRESOLVED. [accounts] carry the identities of [identityOf]. A row that
-     * [ambiguousClaudeRows] still names, because its read failed, takes no part in the matching.
+     * GROUP, RECONCILE and UNRESOLVED. [accounts] carry the identities of [identityOf]. A direct
+     * Claude row that still has no organization takes no part in the matching if the server lists
+     * its account in several.
      */
     fun reconcile(
         accounts: List<CliProxyServerAccount>,
@@ -351,10 +356,21 @@ internal object CliProxyAccounts {
 
         // UNRESOLVED. Any of these could be an account the app has, so doubt adds and hides nothing.
         val unresolved = groupsByKey(accounts.filter { it.enabled && it.unresolved }).sortedWith(byFirstCredential)
+        val hiddenIds = rows.filter { it.hidden }.mapTo(HashSet()) { it.localId }
+        // Before any of the files below is given away, so that their order does not matter.
+        val unfound = synced.filter { it.id !in shown && it.id !in hiddenIds }
         val found = unresolved.map { group ->
             val subject = group.subject
-            directSubjects.singleOrNull(subject::mayBe)?.let { return@map group.plan(CliProxyGroupResult.DIRECT, it) }
-            records.singleOrNull(subject::mayBe)?.let {
+            val directRow = directSubjects.singleOrNull(subject::mayBe)
+            val record = records.singleOrNull(subject::mayBe)
+            // Given to one of these, the file would leave a synced row that may own it to be hidden.
+            if ((directRow != null || record != null) &&
+                unfound.any { subject.mayBe(it) || subject.mayBeUnnamed(it) }
+            ) {
+                return@map null
+            }
+            directRow?.let { return@map group.plan(CliProxyGroupResult.DIRECT, it) }
+            record?.let {
                 recordGroups[it.id] = recordGroups[it.id].orEmpty() + group
                 return@map group.plan(CliProxyGroupResult.REMOVED, it)
             }
@@ -413,10 +429,13 @@ internal object CliProxyAccounts {
         )
     }
 
+    /** The account id of a direct Claude row whose organization is unknown, else null. */
+    private fun idWithoutOrganization(row: CliProxyRow): String? = row.identity.stableId.takeIf {
+        row.kind == CliProxyRowKind.DIRECT && row.identity.provider == ProviderId.CLAUDE && row.identity.workspace == null
+    }
+
     private fun ambiguousIn(groups: List<Group>, rows: List<CliProxyRow>): List<CliProxyRow> = rows.filter { row ->
-        if (row.kind != CliProxyRowKind.DIRECT || row.identity.provider != ProviderId.CLAUDE) return@filter false
-        if (row.identity.workspace != null) return@filter false
-        val stableId = subjectOf(row).identity.stableId ?: return@filter false
+        val stableId = idWithoutOrganization(row) ?: return@filter false
         groups.count {
             it.subject.identity.provider == ProviderId.CLAUDE && it.subject.identity.stableId == stableId
         } > 1

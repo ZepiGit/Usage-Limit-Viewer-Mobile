@@ -241,7 +241,7 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val outcome = container.fullSync.account(accountId)
+                val outcome = container.fullSync.account(accountId) { container.publication.cacheMoved() }
                 if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
                 container.publication.cacheMoved()
             } catch (cancelled: CancellationException) {

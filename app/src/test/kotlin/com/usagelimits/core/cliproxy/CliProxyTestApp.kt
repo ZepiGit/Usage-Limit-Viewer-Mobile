@@ -232,6 +232,11 @@ internal class DirectClaude : UsageProvider {
     @Volatile
     var profile = ProviderProfile("uuid-one", "ada@example.test", null, "Pro")
 
+    /** Reading the profile fails. */
+    @Volatile
+    var profileFailure: Exception? = null
+    val profileReads = AtomicInteger()
+
     /** The provider answers every request of the sign-in with 401. */
     @Volatile
     var expired = false
@@ -242,7 +247,11 @@ internal class DirectClaude : UsageProvider {
         error("No sign-in here")
     override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials =
         if (expired) throw ProviderException.Unauthorized() else error("Nothing expires here")
-    override suspend fun fetchProfile(credentials: OAuthCredentials) = profile
+    override suspend fun fetchProfile(credentials: OAuthCredentials): ProviderProfile {
+        profileReads.incrementAndGet()
+        profileFailure?.let { throw it }
+        return profile
+    }
     override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult {
         if (expired) throw ProviderException.Unauthorized()
         return UsageResult(

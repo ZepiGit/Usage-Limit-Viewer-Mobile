@@ -464,4 +464,21 @@ class DirectSignInTest {
         assertEquals("no layout without its account", null, app.db.widgetConfigDao().get(1))
         assertEquals("[\"${claude.localId}\"]", app.db.widgetConfigDao().get(2)!!.customAccountIdsJson)
     }
+
+    @Test fun `an account id that appears or is missing makes no second entry`() = run { app ->
+        val ada = app.signIn(account = "ada@example.test", organization = null)
+        assertEquals("the id appears", ada.localId, app.signIn().localId)
+        val stored = app.repository.account(ada.localId)!!
+        assertEquals("ada@example.test", stored.externalAccountId)
+        assertEquals(mapOf("stableId" to "uuid-one", "workspace" to "org-one"), stored.attributes)
+
+        val bob = app.signIn("uuid-two", "org-two", "bob@example.test")
+        val again = app.signIn(account = "bob@example.test", organization = null, email = "bob@example.test")
+        assertEquals("the id is missing", bob.localId, again.localId)
+        assertEquals("uuid-two", again.externalAccountId)
+        assertEquals(2, app.repository.allAccounts().size)
+
+        app.signIn("uuid-three", "org-three")
+        assertEquals("another id is another account", 3, app.repository.allAccounts().size)
+    }
 }

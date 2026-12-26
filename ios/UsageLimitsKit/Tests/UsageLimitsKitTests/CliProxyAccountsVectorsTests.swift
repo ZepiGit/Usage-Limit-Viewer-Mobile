@@ -72,6 +72,15 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
         }
     }
 
+    func testEveryOrganizationReadCase() throws {
+        for vector in try Self.load().organizationReads {
+            for (server, rows) in [(vector.server, vector.rows), (vector.server.reversed(), vector.rows.reversed())] {
+                let read = CliProxyAccounts.claudeRowsToRead(accounts: server, rows: rows)
+                XCTAssertEqual(read.sorted(by: CliProxyText.precedes), vector.read, vector.name)
+            }
+        }
+    }
+
     func testEverySignInCase() throws {
         for vector in try Self.load().signIn {
             let placement = CliProxySignIn.place(vector.identity, externalID: vector.externalID, rows: vector.rows)
@@ -165,18 +174,6 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
         XCTAssertEqual(plan.groups.map(\.matchedID), ["u"])
     }
 
-    func testOnlyADirectClaudeRowListedInTwoOrganizationsNeedsTheProfileRead() {
-        let first = account("a", .claude, stableID: "uuid-one", workspace: "org-one")
-        let second = account("b", .claude, stableID: "uuid-one", workspace: "org-two")
-        let legacy = claudeRow("d", .direct)
-        XCTAssertEqual(CliProxyAccounts.ambiguousClaudeRows(accounts: [first, second], rows: [legacy]), ["d"])
-        XCTAssertEqual(CliProxyAccounts.ambiguousClaudeRows(accounts: [first], rows: [legacy]), [])
-        XCTAssertEqual(
-            CliProxyAccounts.ambiguousClaudeRows(
-                accounts: [first, second], rows: [claudeRow("d", .direct, workspace: "org-one"), claudeRow("r", .synced)]),
-            [])
-    }
-
     func testAMatchedRowKeepsWhatTheServerDoesNotKnow() {
         let row = CliProxyRow(
             id: "r", kind: .synced, externalID: "cliproxy:r", label: nil,
@@ -226,19 +223,12 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
             id: id, identity: CliProxyIdentity(provider: provider, email: email, stableID: stableID, workspace: workspace),
             enabled: true, needsSignIn: false)
     }
-
-    private func claudeRow(_ id: String, _ kind: CliProxyRowKind, workspace: String? = nil) -> CliProxyRow {
-        CliProxyRow(
-            id: id, kind: kind, externalID: kind == .synced ? "cliproxy:\(id)" : "uuid-one", label: nil,
-            identity: CliProxyIdentity(provider: .claude, email: nil, stableID: "uuid-one", workspace: workspace),
-            credentialIDs: [], hidden: false)
-    }
 }
 
 // MARK: - The file
 
 private struct VectorFile: Decodable {
-    static let sections = ["identities", "reconcile", "signIn", "restore", "restoreAll", "pins", "names"]
+    static let sections = ["identities", "reconcile", "signIn", "restore", "restoreAll", "pins", "names", "organizationReads"]
     private static let texts = [
         "description", "identityRule", "keyRule", "conflictRule", "matchRule", "rowRule", "unsignedRule",
         "identitiesRule", "legacyClaudeRule", "groupRule", "reconcileRule", "unresolvedRule", "hidingRule", "removedRule",
@@ -252,6 +242,7 @@ private struct VectorFile: Decodable {
     let restoreAll: [RestoreAllVector]
     let pins: [PinVector]
     let names: [NameVector]
+    let organizationReads: [OrganizationReadVector]
 
     init(from decoder: Decoder) throws {
         try requireExactKeys(decoder, Set(Self.texts + Self.sections))
@@ -264,9 +255,11 @@ private struct VectorFile: Decodable {
         restoreAll = try c.decode([RestoreAllVector].self, forKey: Keys("restoreAll"))
         pins = try c.decode([PinVector].self, forKey: Keys("pins"))
         names = try c.decode([NameVector].self, forKey: Keys("names"))
+        organizationReads = try c.decode([OrganizationReadVector].self, forKey: Keys("organizationReads"))
         for names in [
             identities.map(\.name), reconcile.map(\.name), signIn.map(\.name), restore.map(\.name),
             restoreAll.map(\.name), pins.map(\.name), names.map(\.name),
+            organizationReads.map(\.name),
         ] where names.isEmpty || Set(names).count != names.count {
             throw VectorFileError(description: "every section must be nonempty and uniquely named")
         }
@@ -488,7 +481,7 @@ private struct ReconcileVector: Decodable {
             .map(\.removal)
     }
 
-    private struct Server: Decodable {
+    struct Server: Decodable {
         let account: CliProxyServerAccount
 
         init(from decoder: Decoder) throws {
@@ -518,6 +511,22 @@ private struct ReconcileVector: Decodable {
                 identity: try decodeIdentity(c),
                 credentialIDs: try c.decode([String].self, forKey: Keys("credentialIds")))
         }
+    }
+}
+
+private struct OrganizationReadVector: Decodable {
+    let name: String
+    let server: [CliProxyServerAccount]
+    let rows: [CliProxyRow]
+    let read: [String]
+
+    init(from decoder: Decoder) throws {
+        try requireExactKeys(decoder, ["name", "server", "rows", "read"])
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: Keys("name"))
+        server = try c.decode([ReconcileVector.Server].self, forKey: Keys("server")).map(\.account)
+        rows = try c.decode([Row].self, forKey: Keys("rows")).map(\.row)
+        read = try c.decode([String].self, forKey: Keys("read"))
     }
 }
 

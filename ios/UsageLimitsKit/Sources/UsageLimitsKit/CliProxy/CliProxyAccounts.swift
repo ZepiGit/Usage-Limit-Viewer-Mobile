@@ -243,19 +243,20 @@ enum CliProxyAccounts {
     // MARK: - Reconcile
 
     /// The direct Claude rows whose organization has to be read with their own sign-in before
-    /// `reconcile`, because the server lists their account in more than one organization.
-    static func ambiguousClaudeRows(accounts: [CliProxyServerAccount], rows: [CliProxyRow]) -> [String] {
-        ambiguousClaudeRows(groups: grouped(accounts), rows: rows)
+    /// `reconcile`, because the server names one for their account. Even a single one can be
+    /// another than the row's own.
+    static func claudeRowsToRead(accounts: [CliProxyServerAccount], rows: [CliProxyRow]) -> [String] {
+        claudeRows(rows, groups: grouped(accounts)) { groups in groups.contains { $0.subject.workspace != nil } }
     }
 
     /// GROUP, RECONCILE and UNRESOLVED. `accounts` carry the identities of `identity(of:remembered:)`. A row
-    /// that `ambiguousClaudeRows` still names here, because its read failed, takes no part in the
-    /// matching; what nothing else matches of its account is not added either.
+    /// without an organization, because its read failed, takes no part in the matching when the
+    /// server lists its account in several; what nothing else matches of its account is not added either.
     static func reconcile(
         accounts: [CliProxyServerAccount], complete: Bool, rows: [CliProxyRow], removals: [CliProxyRemoval]
     ) -> CliProxyPlan {
         let groups = grouped(accounts)
-        let ambiguous = Set(ambiguousClaudeRows(groups: groups, rows: rows).map(CliProxyText.init))
+        let ambiguous = Set(claudeRows(rows, groups: groups) { $0.count > 1 }.map(CliProxyText.init))
         var plans = [CliProxyGroupPlan?](repeating: nil, count: groups.count)
 
         /// Matches the groups that are still open and returns the pairs.
@@ -315,7 +316,15 @@ enum CliProxyAccounts {
             .sorted { CliProxyText.precedes($0.members[0].id, $1.members[0].id) }
         let resolvedSubjects = groups.map(\.subject)
         var unresolvedPlans: [CliProxyGroupPlan] = []
-        var unsettled: [CliProxyGroup] = []
+        /// With the synced entries that kept the group from being given away.
+        var unsettled: [(group: CliProxyGroup, owners: [CliProxySubject])] = []
+        // As they are before any of these groups is settled, so that the order of the files does
+        // not matter.
+        let hiddenBefore = Set(rows.filter(\.hidden).map { CliProxyText($0.id) })
+        let unmatchedSynced = synced.filter {
+            let id = CliProxyText($0.id)
+            return !matchedRows.contains(id) && !hiddenBefore.contains(id)
+        }
         for group in unresolved {
             let subject = group.subject
             func only(_ candidates: [CliProxySubject], in tiers: [CliProxyTier]) -> CliProxySubject? {
@@ -328,17 +337,26 @@ enum CliProxyAccounts {
                 !matchedRows.contains(CliProxyText($0.id))
                     && (($0.email == nil && $0.stableID == nil) || subject.fits($0, in: .email))
             }
-            if let row = only(direct, in: CliProxyTier.match) {
+            let ownDirect = only(direct, in: CliProxyTier.match)
+            let ownRecord = only(records, in: CliProxyTier.match)
+            // Given away, the file would be missing for the entry it belongs to, which a complete
+            // list then hides.
+            let owners = ownDirect == nil && ownRecord == nil ? [] : unmatchedSynced.filter {
+                !subject.conflicts(with: $0) && (subject.email == nil || subject.isRelative($0))
+            }
+            if !owners.isEmpty {
+                unsettled.append((group, owners))
+            } else if let row = ownDirect {
                 matchedRows.insert(CliProxyText(row.id))
                 unresolvedPlans.append(group.plan(.direct, matching: row))
-            } else if let record = only(records, in: CliProxyTier.match) {
+            } else if let record = ownRecord {
                 matchedRemovals.append((group: group, candidate: record))
                 unresolvedPlans.append(group.plan(.removed, matching: record))
             } else if let row = only(openSynced, in: [.credential]) {
                 matchedRows.insert(CliProxyText(row.id))
                 unresolvedPlans.append(group.plan(.synced, matching: row))
             } else {
-                unsettled.append(group)
+                unsettled.append((group, []))
             }
         }
 
@@ -352,9 +370,9 @@ enum CliProxyAccounts {
         }.map(CliProxySubject.init(row:))
         let others: [CliProxySubject] = direct + undecided + records + resolvedSubjects
         var untouched: Set<CliProxyText> = []
-        for group in unsettled {
+        for (group, owners) in unsettled {
             let subject = group.subject
-            var relatives = everySynced.filter(subject.isRelative)
+            var relatives = owners + everySynced.filter(subject.isRelative)
             relatives += openUnsigned.filter { !subject.contradictsMask(of: $0) && !subject.conflicts(with: $0) }
             var isKept = others.contains(where: subject.isRelative)
             if subject.email == nil {
@@ -399,13 +417,16 @@ enum CliProxyAccounts {
             removals: kept.values.sorted { CliProxyText.precedes($0.id, $1.id) })
     }
 
-    private static func ambiguousClaudeRows(groups: [CliProxyGroup], rows: [CliProxyRow]) -> [String] {
+    /// The direct Claude rows without an organization, by the groups that have their account id.
+    private static func claudeRows(
+        _ rows: [CliProxyRow], groups: [CliProxyGroup], where isIncluded: ([CliProxyGroup]) -> Bool
+    ) -> [String] {
         rows.filter { row in
             guard row.kind == .direct, row.identity.provider == .claude, row.identity.workspace == nil,
                   let stableID = CliProxySubject(row: row).stableID else { return false }
-            return groups.filter {
+            return isIncluded(groups.filter {
                 $0.subject.identity.provider == .claude && $0.subject.stableID == stableID
-            }.count > 1
+            })
         }.map(\.id)
     }
 

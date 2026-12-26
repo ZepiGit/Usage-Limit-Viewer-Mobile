@@ -69,6 +69,7 @@ private actor World: HTTPTransport {
     var errorBody = ""
     /// Who a direct sign-in belongs to.
     var direct = ServerFile.one
+    var directProfileStatus = 200
     var listHold: Hold?
     var usageHold: Hold?
     var profileHold: Hold?
@@ -96,6 +97,7 @@ private actor World: HTTPTransport {
     func fail(profiles: Set<String>) { failedProfiles = profiles }
     func fail(usages: Set<String>, status: Int = 502) { (failedUsages, failedUsageStatus) = (usages, status) }
     func set(usageStatus: Int) { self.usageStatus = usageStatus }
+    func set(directProfileStatus: Int) { self.directProfileStatus = directProfileStatus }
     func set(directUsageStatus: Int) { self.directUsageStatus = directUsageStatus }
     func hold(
         list: Hold? = nil, usage: Hold? = nil, of usages: Set<String>? = nil, profile: Hold? = nil, direct: Hold? = nil
@@ -163,7 +165,7 @@ private actor World: HTTPTransport {
         directRequests.append((url, request.value(forHTTPHeaderField: "Authorization")))
         switch url {
         case ProviderEndpoints.Claude.tokenURL: return (200, #"{"access_token":"direct-access","expires_in":3600}"#)
-        case ProviderEndpoints.Claude.profileURL: return (200, try Self.profile(direct))
+        case ProviderEndpoints.Claude.profileURL: return (directProfileStatus, try Self.profile(direct))
         default: return (directUsageStatus, Self.usage)
         }
     }
@@ -1436,6 +1438,34 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(usage.first(where: \.account.isCliProxy)?.account.attributes["stableId"], "uuid-two")
     }
 
+    /// Break the address step in `CliProxySignIn.find`: the second sign-in makes a second entry.
+    func testAnIDThatAppearsOrIsMissingMakesNoSecondEntry() async throws {
+        let named = ServerFile.one
+        let unnamed = named.with { ($0.stableID, $0.organization) = ("", "") }
+        for (first, second) in [(unnamed, named), (named, unnamed)] {
+            let app = app()
+            await world.set(direct: first)
+            let before = try await signIn(app)
+            _ = try await app.refresh()
+            let history = try await app.repository.history(accountID: before.id)
+            XCTAssertFalse(history.isEmpty)
+            let pinKeys = try await app.pinKeys().visible
+
+            await world.set(direct: second)
+            let after = try await signIn(app)
+            let stored = await app.usage().map(\.account)
+            XCTAssertEqual(stored.map(\.id), [before.id])
+            XCTAssertEqual(stored.map(\.pinKey), pinKeys)
+            XCTAssertEqual(after.externalAccountID, before.externalAccountID)
+            XCTAssertEqual(after.attributes["workspace"], "org-one")
+            let isUnderAddress = before.externalAccountID == "ada@example.test"
+            XCTAssertEqual(after.attributes["stableId"], isUnderAddress ? "uuid-one" : nil)
+            let kept = try await app.repository.history(accountID: before.id)
+            XCTAssertEqual(kept, history)
+            try await app.remove(id: before.id)
+        }
+    }
+
     func testAFailedCredentialWriteLeavesTheRowAsItWas() async throws {
         let app = try await connected()
         let before = try register()
@@ -1494,6 +1524,29 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(asked.map(\.authorization), ["Bearer direct-access"])
     }
 
+    /// Ask only for two organizations in `claudeRowsToRead`: the account signed in here takes the
+    /// other organization, which never appears.
+    func testAnOlderDirectAccountLeavesItsOtherOrganizationToTheServer() async throws {
+        let cases: [(organization: String, status: Int, workspaces: [String?])] = [
+            ("org-two", 200, ["org-one", "org-two"]), ("org-one", 200, ["org-one"]), ("org-two", 403, [nil]),
+        ]
+        for (organization, status, workspaces) in cases {
+            let name = "\(organization), \(status)"
+            let app = app()
+            try await addDirect(app)
+            await world.set(directProfileStatus: status)
+            await world.set(files: [ServerFile.one.with { $0.organization = organization }])
+            let result = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
+            XCTAssertEqual(result, .answered(.complete), name)
+            let accounts = await app.usage().map(\.account)
+            let ordered = accounts.filter { !$0.isCliProxy } + accounts.filter(\.isCliProxy)
+            XCTAssertEqual(ordered.map { $0.attributes["workspace"] }, workspaces, name)
+            XCTAssertEqual(ordered.first?.id, "claude:uuid-one", name)
+            try await app.cliProxy.removeServer()
+            try await app.remove(id: "claude:uuid-one")
+        }
+    }
+
     func testASyncedAccountCannotSpendAResetCredit() async throws {
         let app = app()
         try await app.repository.upsert(ProviderAccount(
@@ -1533,6 +1586,31 @@ final class CliProxySyncTests: XCTestCase {
         let usage = try await app.refresh()
         XCTAssertEqual(usage.map(\.account.id), known)
         XCTAssertEqual(usage.first?.account.email, "new@example.test")
+    }
+
+    /// Break `owners` in `reconcile`: the file counts as the account signed in here, and the synced
+    /// one is hidden.
+    func testAnUnidentifiedFileHidesNoAccountBesideADirectOneWithItsAddress() async throws {
+        let app = app()
+        let direct = try await signIn(app)
+        let other = ServerFile.one.with { ($0.id, $0.stableID, $0.organization) = ("two.json", "uuid-two", "org-two") }
+        await world.set(files: [other])
+        _ = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
+        let known = await ids(app)
+        XCTAssertEqual(known.count, 2)
+
+        await world.set(files: [other.with { $0.id = "new.json" }])
+        await world.fail(profiles: ["new.json"])
+        let calls = await world.calls.count
+        let waiting = try await app.refresh()
+        XCTAssertEqual(Set(waiting.map(\.account.id)), Set(known))
+        let asked = await world.calls.dropFirst(calls)
+        XCTAssertEqual(Array(asked), ["new.json " + ProviderEndpoints.Claude.profileURL])
+
+        await world.fail(profiles: [])
+        let found = try await app.refresh()
+        XCTAssertEqual(Set(found.map(\.account.id)), Set(known))
+        XCTAssertEqual(found.filter { !$0.account.isCliProxy }.map(\.account.id), [direct.id])
     }
 
     /// Break the `openRows` relatives in `reconcile`: a nameless account is added and this one hidden.

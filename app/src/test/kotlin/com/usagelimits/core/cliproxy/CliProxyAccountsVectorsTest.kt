@@ -42,6 +42,7 @@ class CliProxyAccountsVectorsTest {
         val restoreAll: List<RestoreAllCase>,
         val pins: List<PinsCase>,
         val names: List<NamesCase>,
+        val organizationReads: List<OrganizationReadCase>,
     )
 
     @Serializable
@@ -177,6 +178,14 @@ class CliProxyAccountsVectorsTest {
         val hidden: List<String>,
         val removedAfter: List<String>,
         val removedRecordsAfter: List<Removed>? = null,
+    )
+
+    @Serializable
+    private data class OrganizationReadCase(
+        val name: String,
+        val server: List<Server>,
+        val rows: List<Row>,
+        val read: List<String>,
     )
 
     @Serializable
@@ -316,6 +325,14 @@ class CliProxyAccountsVectorsTest {
                 plan.copy(removals = plan.removals.reversed()),
                 CliProxyAccounts.reconcile(server.reversed(), case.complete, rows.reversed(), removals.reversed()),
             )
+        }
+    }
+
+    @Test
+    fun `whose organization is read with the direct sign-in`() {
+        for (case in vectors.organizationReads.notEmpty("organizationReads")) {
+            val read = CliProxyAccounts.rowsWithoutOrganization(case.server.map { it.toAccount() }, case.rows.map { it.toRow() })
+            assertEquals(case.name, case.read, read.map { it.localId }.sorted())
         }
     }
 
