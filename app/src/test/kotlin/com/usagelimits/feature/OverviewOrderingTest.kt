@@ -203,6 +203,31 @@ class OverviewOrderingTest {
         checkOrder(1, 2)
     }
 
+    private fun arrangeKeys(first: String, second: String) {
+        fun key(id: String, label: String) = usage(id).copy(
+            account = account(id).copy(provider = ProviderId.ZAI, email = null, displayName = label),
+        )
+        state = UsageUiState(listOf(key("alpha", first), key("bravo", second)))
+        showOverview()
+        compose.onNodeWithText("Reorder").performClick()
+    }
+
+    @Test fun `arranging API keys keeps distinct List labels on the rows and handles`() {
+        arrangeKeys("Personal", "Work")
+        for (label in listOf("Personal", "Work")) {
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.onNodeWithContentDescription("Move Z.ai GLM $label").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `arranging API keys with the same label uses dial numbers on the rows and handles`() {
+        arrangeKeys("Work", "Work")
+        for (number in 1..2) {
+            compose.onNodeWithText("Account $number").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Move Z.ai GLM Account $number").assertIsDisplayed()
+        }
+    }
+
     @Test fun `arranging a provider-only account shows and speaks its name once`() {
         val synced = usage("synced").copy(account = account("synced").copy(
             provider = ProviderId.CLAUDE, email = null, displayName = "Claude", attributes = mapOf("source" to "cliproxy"),

@@ -227,6 +227,9 @@ fun OverviewScreen(
     val identities = if (dials || session != null) remember(state.accounts) {
         dialIdentities(state.accounts.map { it.account })
     } else emptyMap()
+    val arrangementLabels = if (session != null) remember(state.accounts) {
+        uniqueArrangementLabels(state.accounts)
+    } else emptyMap()
     val lines = if (showList) listWindowLines(projection.entries, state.settings.percentDisplay, presentationTime, zone, state.staleAfterMs) else emptyMap()
 
     BoxWithConstraints(modifier.fillMaxSize().background(UsageColors.Ground)) {
@@ -268,7 +271,7 @@ fun OverviewScreen(
                 }
             }
             if (session != null && reorderState != null) {
-                arrangeAccounts(session, identities, reorderState, listMotion)
+                arrangeAccounts(session, identities, arrangementLabels, reorderState, listMotion)
                 return@LazyColumn
             }
 
@@ -754,7 +757,7 @@ private fun OverviewAccountRow(
         val indent = columns.indent
         Column(Modifier.padding(start = indent), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!compact) {
-                Text(usage.account.maskedEmail ?: usage.account.label,
+                Text(usage.account.overviewListLabel,
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
             }
             val message = storedStatusMessage(usage, nowMs, hasWindows = windows.isNotEmpty())
@@ -1105,6 +1108,9 @@ private fun resetStamp(
     return if (validity == ReadingValidity.RESET_DUE) texts.resetDue()
         else window?.resetAt?.let { Countdown.absoluteResetStamp(it, nowMs, zone, locale, texts) }
 }
+
+internal val ProviderAccount.overviewListLabel: String
+    get() = maskedEmail ?: label
 
 /** The short mark of an account whose sign-in is lost; a synced one is repaired on the server. */
 @get:StringRes

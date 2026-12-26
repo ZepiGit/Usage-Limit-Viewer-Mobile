@@ -89,9 +89,20 @@ internal class OverviewArrangement(initial: List<AccountUsage>, private val save
     }
 }
 
+/** A distinct List label is more useful than a number for an account without an address. */
+internal fun uniqueArrangementLabels(accounts: List<AccountUsage>): Map<String, String> = buildMap {
+    for ((provider, siblings) in accounts.groupBy { it.account.provider }) {
+        for ((label, matches) in siblings.groupBy { it.account.overviewListLabel }) {
+            val account = matches.singleOrNull()?.account ?: continue
+            if (!label.trim().equals(provider.displayName, ignoreCase = true)) put(account.localId, label)
+        }
+    }
+}
+
 internal fun LazyListScope.arrangeAccounts(
     arrangement: OverviewArrangement,
     identities: Map<String, DialIdentity>,
+    labels: Map<String, String>,
     reorderState: ReorderableLazyListState,
     motion: UsageMotion,
 ) {
@@ -107,8 +118,7 @@ internal fun LazyListScope.arrangeAccounts(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val provider = account.provider.displayName
-                val identity = identities[id]?.label()
-                    ?: (account.maskedEmail ?: account.label).takeUnless { it.trim().equals(provider, ignoreCase = true) }
+                val identity = labels[id] ?: identities[id]?.label()
                 Column(Modifier.weight(1f)) {
                     Text(provider, style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
                     if (identity != null) Text(identity, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
