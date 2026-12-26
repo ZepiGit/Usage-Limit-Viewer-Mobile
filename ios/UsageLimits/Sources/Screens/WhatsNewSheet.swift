@@ -12,18 +12,21 @@ struct WhatsNewSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(String(localized: "What’s new in \(update.version)"))
+                    english("What’s new in \(update.version)")
                         .usageFont(.title)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("whats-new-title")
-                    bullet(Text(String(localized: "Did a little skadoodlido on the design")))
+                    bullet("CLIProxyAPI sync: connect your server once and all supported accounts appear automatically.")
+                    bullet("On Overview, tap Sync CLIProxyAPI below Add account.")
+                    bullet("To put your accounts in your own order, tap Reorder on Overview.")
+                    bullet("Overview scrolls more smoothly.")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
                 .foregroundStyle(appearance.colors.ink)
             }
             .accessibilityIdentifier("whats-new-scroll")
-            Button("Close") { dismiss() }
+            Button(action: { dismiss() }) { english("Got it") }
                 .buttonStyle(InkButtonStyle(fullWidth: true))
                 .accessibilityIdentifier("whats-new-close")
                 .padding(.horizontal, 24)
@@ -41,10 +44,16 @@ struct WhatsNewSheet: View {
         }
     }
 
-    private func bullet(_ text: Text) -> some View {
+    private func english(_ text: String) -> Text {
+        var content = AttributedString(text)
+        content.languageIdentifier = "en"
+        return Text(content)
+    }
+
+    private func bullet(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(verbatim: "•").accessibilityHidden(true)
-            text.fixedSize(horizontal: false, vertical: true)
+            english(text).fixedSize(horizontal: false, vertical: true)
         }
         .usageFont(.body)
     }

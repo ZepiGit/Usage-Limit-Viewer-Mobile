@@ -5058,23 +5058,6 @@
         }
       }
     },
-    "What’s new in %@" : {
-      "comment" : "The placeholder is the installed app version.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "Neu in %@" }
-        }
-      }
-    },
-    "Did a little skadoodlido on the design" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : { "state" : "translated", "value" : "Ein kleines Skadoodlido am Design gemacht" }
-        }
-      }
-    },
     "Backup & privacy" : {
       "extractionState" : "manual",
       "localizations" : {

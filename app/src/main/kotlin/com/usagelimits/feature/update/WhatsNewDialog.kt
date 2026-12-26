@@ -16,7 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.usagelimits.R
@@ -32,13 +36,15 @@ internal fun WhatsNewPrompt(
     onDismiss: () -> Unit,
 ) {
     if (!visible || updateState !is UpdateState.Hidden) return
+    val title = stringResource(R.string.whats_new_title, installedVersion)
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { paneTitle = title },
         properties = DialogProperties(dismissOnClickOutside = false),
         containerColor = UsageColors.Raised,
         title = {
             Text(
-                stringResource(R.string.whats_new_title, installedVersion),
+                english(title),
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = UsageColors.Ink,
@@ -49,16 +55,23 @@ internal fun WhatsNewPrompt(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                WhatsNewBullet(R.string.whats_new_design)
+                WhatsNewBullet(R.string.whats_new_sync)
+                WhatsNewBullet(R.string.whats_new_connect)
+                WhatsNewBullet(R.string.whats_new_reorder)
+                WhatsNewBullet(R.string.whats_new_scroll)
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.whats_new_dismiss), color = UsageColors.Ink)
+                Text(english(stringResource(R.string.whats_new_dismiss)), color = UsageColors.Ink)
             }
         },
     )
 }
+
+// A span carries the language through Compose semantics to TalkBack.
+private val English = SpanStyle(localeList = LocaleList("en"))
+private fun english(text: String) = AnnotatedString(text, English)
 
 @Composable
 private fun WhatsNewBullet(text: Int) {
@@ -68,7 +81,7 @@ private fun WhatsNewBullet(text: Int) {
     ) {
         Text("•", Modifier.clearAndSetSemantics {}, color = UsageColors.Ink)
         Text(
-            stringResource(text),
+            english(stringResource(text)),
             Modifier.weight(1f).padding(top = 1.dp),
             color = UsageColors.Muted,
         )

@@ -328,6 +328,7 @@ public extension FileManager {
 
 public struct Text: View {
     public init(_ content: String) {}
+    public init(_ attributedContent: AttributedString) {}
     public init(verbatim: String) {}
     public init(_ date: Date, style: Any) {}
     public var body: some View { ShimLeaf() }

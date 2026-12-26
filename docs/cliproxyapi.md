@@ -10,7 +10,7 @@ You need:
 - an address the phone reaches over HTTPS with a valid certificate, and
 - the management key, with remote management turned on in CLIProxyAPI.
 
-Open **Settings → CLIProxyAPI**, enter the address and the key, and connect. You can paste the address from the browser, for example `https://proxy.example.com/management.html#/`. A plain `http://` address is refused, also on a home network.
+On Overview, tap **Sync CLIProxyAPI** below **Add account**, or open **Settings → CLIProxyAPI**. Enter the address and the key, and connect. You can paste the address from the browser, for example `https://proxy.example.com/management.html#/`. A plain `http://` address is refused, also on a home network.
 
 The key gives full control of the server. Read [what the app does with it](security.md#cliproxyapi-server) first.
 

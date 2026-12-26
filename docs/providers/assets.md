@@ -12,6 +12,10 @@ In Settings → Provider icons, choose a mark for each service. The selection ap
 
 Credit providers each have one fixed mark: OpenRouter, DeepSeek, Moonshot, xAI, fal.ai, Novita, Vercel, DeepInfra, Ollama and TokenRouter. Packaged artwork uses transparent PNGs. Android app artwork takes the palette's ink where the mark needs a one-color tint; color artwork retains its colors. Placed widgets use their own ink rules, not the app palette. Vector sources remain available alongside the exported platform assets. TokenRouter's mark, a TR monogram in `assets/providers/tokenrouter.svg`, was drawn for this app and has no third-party source.
 
+## CLIProxyAPI logo
+
+The README’s [CLIProxyAPI logo](../images/readme/cliproxyapi-logo.png) is `logo.jpg` from [CLIProxyAPI Management Center](https://github.com/router-for-me/Cli-Proxy-API-Management-Center/blob/98adea3111c90721ad458d7c9b547376e2829b9e/logo.jpg) at commit `98adea3`, cropped to a square, scaled down and given rounded, transparent corners; the artwork is not redrawn or recolored. It is licensed under [MIT](https://github.com/router-for-me/Cli-Proxy-API-Management-Center/blob/98adea3111c90721ad458d7c9b547376e2829b9e/LICENSE), copyright (c) 2026 Router-For.ME. The PNG retains the notice in its `Copyright` and `License` metadata. Keep it with redistributed artwork. The logo is the mark of its project; Usage Limits is not affiliated with it. The app does not bundle it.
+
 ## Android Claude Code figure
 
 The **Claude Code · Color** (`claudecode-color`) and **Claude Code · Monochrome** (`claudecode`) choices use native figure art derived from LobeHub's Claude Code mark. The LobeHub MIT attribution above still applies. Mood follows each account's raw headline percentage left, with declared exhaustion taking precedence; Used does not change it. See the [mood and Hooray guide](../DETAILS.md#claude-code-figure) for the moods, [Motion](../architecture.md#motion) for the animation switch and reduced-motion behavior, and [Storage and sync](../architecture.md#storage-and-sync) for the one-shot reset rules.
