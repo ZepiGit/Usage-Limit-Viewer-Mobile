@@ -385,24 +385,20 @@ public actor AccountRepository {
         return claimed
     }
 
-    /// Writes the order the user dragged the accounts into.
-    ///
-    /// The whole list is renumbered rather than two entries swapped, because a partial write
-    /// leaves an order that is neither the old one nor the new one — and the list is short
-    /// enough that renumbering it costs nothing.
-    ///
-    /// Ids this caller does not know about are left alone: an account added on another screen
-    /// while the overview was open keeps whatever place it had rather than being renumbered to
-    /// the front. Same rule as the Android repository.
-    public func reorder(ids: [String]) throws {
+    /// Renumber the whole register, leaving a hidden account in its slot even when it was
+    /// visible at the start of the drag. Return the previous order in case saving the flag fails.
+    @discardableResult
+    public func reorder(ids: [String]) throws -> [String] {
         try requireLoaded()
+        let before = ordered().map(\.account.id)
+        let visible = ids.filter { records[$0]?.account.isCliProxyHidden == false }
+        let order = OverviewOrder.manual(visible).applying(to: before, id: \.self)
         var updated = records
-        for (index, id) in ids.enumerated() {
-            guard var stored = updated[id] else { continue }
-            stored.sortOrder = index
-            updated[id] = stored
+        for (index, id) in order.enumerated() {
+            updated[id]?.sortOrder = index
         }
         try persist(updated)
+        return before
     }
 
     // MARK: - Persistence

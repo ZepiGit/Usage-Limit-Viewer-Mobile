@@ -17,6 +17,8 @@ final class UsageStore: ObservableObject {
     /// Prepaid balances, kept apart from the usage accounts: no windows, no resets.
     @Published private(set) var credits: [CreditEntry] = []
     private var settingsWrite: Task<Void, Never>?
+    @Published private var pendingOrder: OverviewOrder?
+    private var orderGeneration = 0
     #if DEBUG
     /// Lets UI tests terminate only after the normal settings save has finished.
     @Published private(set) var uiTestSavedSettings: AppSettings?
@@ -319,13 +321,51 @@ final class UsageStore: ObservableObject {
     }
     #endif
 
-    /// The in-memory snapshot in register order. Overview projects its rank separately.
+    /// Project the last drop over live readings until the register has caught up.
     var glance: GlanceSnapshot {
         GlanceModel.build(
-            accounts, now: now, scope: .allAccounts, staleAfter: settings.staleAfter, providerIcons: settings.providerIcons,
+            pendingOrder?.applying(to: accounts, id: \.account.id) ?? accounts, now: now, scope: .allAccounts,
+            staleAfter: settings.staleAfter, providerIcons: settings.providerIcons,
             percentDisplay: settings.percentDisplay,
+            accountsManuallyOrdered: pendingOrder?.isManual ?? settings.accountsManuallyOrdered,
             statusIconsEnabled: settings.statusIconsEnabled,
             pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: accounts.map(\.account)))
+    }
+
+    /// Join the settings queue synchronously, before another drop or a whole-settings save.
+    func saveOverviewOrder(_ order: OverviewOrder) {
+        guard let container else {
+            // Demo accounts live only in memory.
+            accounts = order.applying(to: accounts, id: \.account.id)
+            settings.accountsManuallyOrdered = order.isManual
+            return
+        }
+        pendingOrder = order
+        orderGeneration += 1
+        let generation = orderGeneration
+        let previous = settingsWrite
+        settingsWrite = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            do {
+                try await container.saveOverviewOrder(order)
+            } catch {
+                if self.orderGeneration == generation {
+                    self.lastError = String(localized: "Could not save account order. Try again.")
+                }
+            }
+            let manual = await container.settings().accountsManuallyOrdered
+            if manual != self.settings.accountsManuallyOrdered {
+                var updated = self.settings
+                updated.accountsManuallyOrdered = manual
+                self.applyLoaded(updated)
+            }
+            guard self.orderGeneration == generation else { return }
+            let stored = await container.usage()
+            guard self.orderGeneration == generation else { return }
+            self.accounts = stored
+            self.pendingOrder = nil
+        }
     }
 
     func notificationsEnabled(accountID: String) -> Bool {

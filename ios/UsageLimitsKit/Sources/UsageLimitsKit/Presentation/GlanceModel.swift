@@ -300,6 +300,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     /// is the only thing it knows about the app. Deliberately not defaulted in the initialiser,
     /// so a new construction site cannot silently drop the user's choice back to `left`.
     public let percentDisplay: PercentDisplay
+    public let accountsManuallyOrdered: Bool
     public let statusIconsEnabled: Bool
     public let pinnedAccountIDs: [String]
     public let lockScreenCreditID: String?
@@ -317,6 +318,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         staleAfter: TimeInterval = Severity.staleAfter,
         credits: [GlanceCredit] = [],
         percentDisplay: PercentDisplay,
+        accountsManuallyOrdered: Bool = false,
         statusIconsEnabled: Bool,
         pinnedAccountIDs: [String],
         lockScreenCreditID: String? = nil,
@@ -324,6 +326,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     ) {
         self.lockScreenCreditUnavailable = lockScreenCreditUnavailable
         self.lockScreenCreditID = lockScreenCreditUnavailable ? nil : lockScreenCreditID
+        self.accountsManuallyOrdered = accountsManuallyOrdered
         self.statusIconsEnabled = statusIconsEnabled
         self.pinnedAccountIDs = pinnedAccountIDs
         self.percentDisplay = percentDisplay
@@ -344,7 +347,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         case summaryLineShort = "headlineShort"
         case summaryLineLong = "headlineLong"
         case staleAfter, credits, percentDisplay, statusIconsEnabled, pinnedAccountIDs, lockScreenCreditID
-        case lockScreenCreditUnavailable
+        case accountsManuallyOrdered, lockScreenCreditUnavailable
     }
 
     /// Lenient on `staleAfter` and `percentDisplay`, which older files do not have. The
@@ -364,6 +367,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         staleAfter = try c.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
             ?? Severity.staleAfter
         credits = try c.decodeIfPresent([GlanceCredit].self, forKey: .credits) ?? []
+        accountsManuallyOrdered = try c.decodeIfPresent(Bool.self, forKey: .accountsManuallyOrdered) ?? false
         statusIconsEnabled = try c.decodeIfPresent(Bool.self, forKey: .statusIconsEnabled) ?? false
         pinnedAccountIDs = try c.decodeIfPresent([String].self, forKey: .pinnedAccountIDs) ?? []
         lockScreenCreditUnavailable = try c.decodeIfPresent(Bool.self, forKey: .lockScreenCreditUnavailable) ?? false
@@ -376,6 +380,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     /// Overview and All accounts rank the same accounts without changing the register order.
     /// Older App Group snapshots keep their entire cache order until the app republishes.
     public func overviewOrderedAccounts(at date: Date) -> [GlanceAccount] {
+        if accountsManuallyOrdered { return accounts }
         var ranked: [(index: Int, reconnect: Bool, remaining: Double, createdAt: Date)] = []
         ranked.reserveCapacity(accounts.count)
         for (index, account) in accounts.enumerated() {
@@ -400,6 +405,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
             nextResetAt: nextResetAt, overallSeverity: overallSeverity,
             summaryLineShort: summaryLineShort, summaryLineLong: summaryLineLong,
             staleAfter: staleAfter, credits: credits, percentDisplay: percentDisplay,
+            accountsManuallyOrdered: accountsManuallyOrdered,
             statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
             lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
@@ -484,6 +490,7 @@ public enum GlanceModel {
         customAccountIDs: [String] = [],
         providerIcons: [String: String] = [:],
         percentDisplay: PercentDisplay = .left,
+        accountsManuallyOrdered: Bool = false,
         statusIconsEnabled: Bool = false,
         pinnedAccountIDs: [String] = [],
         lockScreenCreditID: String? = nil,
@@ -509,6 +516,7 @@ public enum GlanceModel {
                 accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
                 overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
                 staleAfter: staleAfter, percentDisplay: percentDisplay,
+                accountsManuallyOrdered: accountsManuallyOrdered,
                 statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
                 lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
         }
@@ -556,6 +564,7 @@ public enum GlanceModel {
             summaryLineLong: lead?.rows.first { $0.category != .fiveHour },
             staleAfter: staleAfter,
             percentDisplay: percentDisplay,
+            accountsManuallyOrdered: accountsManuallyOrdered,
             statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
             lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }

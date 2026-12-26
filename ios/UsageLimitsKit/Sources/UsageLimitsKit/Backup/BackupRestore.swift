@@ -206,6 +206,15 @@ struct BackupRestore {
             if current.notifications.mutedAccountIDs.contains(account.id) { settings.notifications.mutedAccountIDs.insert(account.id) }
             settings.notifications.alertPolicy.accountOverrides[account.id] = current.notifications.alertPolicy.accountOverrides[account.id]
         }
+        // V1 carries the order of the exported rows only. A server account absent from the
+        // archive must not jump to the end just because the backup enables manual order.
+        if settings.accountsManuallyOrdered {
+            let restored = accounts.filter { !remaining.contains($0.id) && !$0.isCliProxyHidden }.map(\.id)
+            let existing = Set(local.map(\.id))
+            let register = local + accounts.filter { !existing.contains($0.id) }
+            accounts = OverviewOrder.manual(restored).applying(to: register, id: \.id)
+            if restored.count < 2 { settings.accountsManuallyOrdered = current.accountsManuallyOrdered }
+        }
         // The backup knows nothing about these, so their pins stay as far as the limit allows.
         var visiblePins = accounts.filter { !$0.isCliProxyHidden && settings.pinnedAccountKeys.contains($0.pinKey) }.count
         for account in local where account.isCliProxy && remaining.contains(account.id)

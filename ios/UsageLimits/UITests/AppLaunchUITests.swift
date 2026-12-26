@@ -755,6 +755,83 @@ final class AppLaunchUITests: XCTestCase {
         }
     }
 
+    func testReorderStartsUnfilteredAndKeepsTheDropUntilAutomaticOrderIsChosen() {
+        let app = launch(["-marketing-demo", "-overview-expired-demo", "-reduce-motion"])
+        defer { app.terminate() }
+        let reorder = app.buttons["overview-reorder"]
+        let done = app.buttons["overview-reorder-done"]
+        let automatic = app.buttons["overview-automatic-order"]
+        let attention = app.buttons["overview-filter-needsAttention"]
+        XCTAssertTrue(attention.waitForExistence(timeout: 10))
+        attention.tap()
+        reorder.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertFalse(attention.exists)
+        XCTAssertFalse(automatic.exists)
+        let codex = app.buttons["Reorder OpenAI Codex Plus"]
+        let claude = app.buttons["Reorder Claude Pro"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 10))
+        XCTAssertTrue(claude.waitForExistence(timeout: 10))
+        XCTAssertLessThan(codex.frame.minY, claude.frame.minY)
+        app.descendants(matching: .any)["overview-account-demo-claude"].firstMatch.tap()
+        XCTAssertTrue(done.exists)
+        XCTAssertFalse(app.navigationBars["Account details"].exists)
+        let start = claude.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = codex.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        start.press(forDuration: 0.3, thenDragTo: end)
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10))
+        done.tap()
+        let first = app.buttons["overview-account-demo-claude"]
+        let second = app.buttons["overview-account-demo-codex"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertEqual(app.buttons["overview-filter-all"].value as? String, "Selected")
+        reorder.tap()
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10))
+        automatic.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        XCTAssertLessThan(second.frame.minY, first.frame.minY)
+    }
+
+    func testDialsUseTheSameEditorAndLeavingOverviewEndsIt() {
+        let app = launch(["-marketing-demo", "-overview-expired-demo", "-reduce-motion"])
+        defer { app.terminate() }
+        tabButton("Settings", in: app).tap()
+        selectSegment("Dials", in: "settings-overview-layout", app: app, towardStart: false)
+        tabButton("Overview", in: app).tap()
+        let dial = app.buttons["overview-dial-demo-codex"]
+        XCTAssertTrue(dial.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollTo(app.buttons["overview-sync-cliproxy"], in: app, towardStart: false))
+        app.buttons["overview-reorder"].tap()
+        XCTAssertTrue(app.buttons["Reorder OpenAI Codex Plus"].waitForExistence(timeout: 10))
+        XCTAssertFalse(dial.exists)
+        tabButton("Settings", in: app).tap()
+        tabButton("Overview", in: app).tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["overview-reorder-done"].exists)
+    }
+
+    func testOverviewSyncOpensCliProxyAndBackReturnsToOverview() {
+        for arguments in [["-fixture-cliproxy"], ["-marketing-demo", "-overview-empty-demo", "-fixture-cliproxy"]] {
+            let app = launch(arguments)
+            defer { app.terminate() }
+            let add = app.buttons["overview-add-account"]
+            let sync = app.buttons["overview-sync-cliproxy"]
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["overview-reorder"].exists)
+            XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+            XCTAssertEqual(sync.label, "Sync CLIProxyAPI")
+            XCTAssertGreaterThanOrEqual(sync.frame.minY, add.frame.maxY)
+            sync.tap()
+            let page = app.navigationBars["CLIProxyAPI"]
+            XCTAssertTrue(page.waitForExistence(timeout: 10))
+            XCTAssertTrue(scrollTo(app.textFields["cliproxy-address"], in: app))
+            page.buttons.firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Overview"].waitForExistence(timeout: 10))
+            XCTAssertTrue(sync.waitForExistence(timeout: 10))
+        }
+    }
+
     func testOverviewFiltersShowMatchingAccounts() {
         let app = launch(["-marketing-demo", "-overview-expired-demo"])
         let codex = app.buttons["overview-account-demo-codex"]

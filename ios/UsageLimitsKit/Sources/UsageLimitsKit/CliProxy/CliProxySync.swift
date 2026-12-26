@@ -837,6 +837,6 @@ final class CliProxyOwner: @unchecked Sendable {
 
     func publish() async {
         guard let container else { return }
-        await container.publishCurrent(await container.repository.usage())
+        await container.publishCurrent()
     }
 }

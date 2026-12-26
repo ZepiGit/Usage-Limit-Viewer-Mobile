@@ -8,6 +8,7 @@ struct OverviewScreen: View {
     @Environment(\.claudeAnimationVisible) private var claudeAnimationVisible
     @ReducesMotion private var reduceMotion
     @State private var filter = OverviewFilter.all
+    @State private var arrangement: [String]?
     @State private var listMotionArmed = false
     @State private var isAdding = false
     @State private var isAddingCredit = false
@@ -18,83 +19,117 @@ struct OverviewScreen: View {
 
     var body: some View {
         let glance = store.glance
-        let layout = store.settings.overviewLayout
-        let usageByID = Dictionary(store.accounts.lazy.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later })
-        let projection = glance.overview(filter: layout == .list ? filter : .all, at: store.now, in: store.timeZone)
+        let canArrange = store.hasLoaded && glance.accounts.count >= 2
         return NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    header(projection.header, attentionCount: projection.attentionCount)
-                    OverviewBlocks(showCredits: store.hasLoaded && store.settings.overviewShowCredits,
-                                   showFirst: store.settings.overviewShowFirst) {
-                        if !store.hasLoaded {
-                            loading
-                        } else if store.registerUnreadable {
-                            UnreadableAccountRegister(identifier: "overview-register-unreadable")
-                            #if DEBUG
-                            if store.hasUnreadableRegisterFixture && !store.isRefreshing {
-                                Button { Task { await store.recoverUnreadableRegisterFixture() } } label: {
-                                    Text(verbatim: "Repair test register and load")
-                                }
-                                .accessibilityIdentifier("overview-recover-register-fixture")
-                            }
-                            #endif
-                        } else if glance.accounts.isEmpty {
-                            empty
-                        } else if layout == .list {
-                            filters(attentionCount: projection.attentionCount)
-                            accountList(projection.accounts, staleAfter: glance.staleAfter, usageByID: usageByID)
-                            if !projection.accounts.isEmpty {
-                                Text("The emphasised line is the account’s headline.")
-                                    .usageFont(.small)
-                                    .foregroundStyle(colors.faint)
-                            }
-                            addAccount.buttonStyle(OutlineButtonStyle(fullWidth: true))
-                        } else {
-                            OverviewDials(entries: projection.accounts, now: store.now, staleAfter: glance.staleAfter,
-                                mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
-                                usageByID: usageByID, openAccount: openAccount, addAccount: { isAdding = true })
-                            Text("Each dial shows the account’s headline. Tap one for every window and its resets.")
-                                .usageFont(.small)
-                                .foregroundStyle(colors.faint)
-                        }
-                    } credits: {
-                        OverviewCredits(entries: store.credits, now: store.now, staleAfter: glance.staleAfter,
-                            layout: store.settings.overviewCreditLayout, expanded: creditsExpanded,
-                            setExpanded: setCreditsExpanded, add: { isAddingCredit = true })
+            Group {
+                if let arrangement, canArrange {
+                    OverviewOrderList(glance: glance, startingOrder: arrangement) {
+                        self.arrangement = nil
                     }
+                } else {
+                    overview(glance)
+                        .refreshable { await store.refresh() }
                 }
-                .listMotion(value: projection.accounts.map(\.id), armed: listMotionArmed && isSelected)
-                .padding(16)
-                .readableWidth()
             }
-            .accessibilityIdentifier("overview-scroll")
-            .hoorayViewport("overview")
-            .claudeCameoViewport(visible: isSelected && !isAdding && !isAddingCredit)
-            .environment(\.claudeAnimationVisible, claudeAnimationVisible && !isAdding && !isAddingCredit)
-            .background(colors.ground)
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: OverviewCreditRoute.self) { _ in CreditsScreen() }
             .marketingDemoLabel()
-            .refreshable { await store.refresh() }
+            .toolbar {
+                if canArrange {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        if arrangement != nil {
+                            Button("Done") { arrangement = nil }
+                                .accessibilityIdentifier("overview-reorder-done")
+                        } else {
+                            Button("Reorder") {
+                                filter = .all
+                                arrangement = glance.overviewOrderedAccounts(at: store.now).map(\.id)
+                            }
+                            .accessibilityIdentifier("overview-reorder")
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $isAdding) { AddAccountSheet() }
             .sheet(isPresented: $isAddingCredit) { AddCreditSheet() }
             .armingListMotion($listMotionArmed, loaded: store.hasLoaded)
+            .onChange(of: canArrange) { if !$0 { arrangement = nil } }
             .onChange(of: isSelected) { selected in
                 if !selected {
+                    arrangement = nil
                     filter = .all
                     creditsExpanded = false
                 }
             }
-            .onDisappear { creditsExpanded = false }
             .onChange(of: store.credits.isEmpty) { empty in
                 if empty { creditsExpanded = false }
             }
-            .onChange(of: layout) { chosen in
+            .onChange(of: store.settings.overviewLayout) { chosen in
                 if chosen == .dials { filter = .all }
             }
         }
+        .onDisappear { arrangement = nil }
+    }
+
+    private func overview(_ glance: GlanceSnapshot) -> some View {
+        let layout = store.settings.overviewLayout
+        let usageByID = Dictionary(store.accounts.lazy.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later })
+        let projection = glance.overview(filter: layout == .list ? filter : .all, at: store.now, in: store.timeZone)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                header(projection.header, attentionCount: projection.attentionCount)
+                OverviewBlocks(showCredits: store.hasLoaded && store.settings.overviewShowCredits,
+                               showFirst: store.settings.overviewShowFirst) {
+                    if !store.hasLoaded {
+                        loading
+                    } else if store.registerUnreadable {
+                        UnreadableAccountRegister(identifier: "overview-register-unreadable")
+                        #if DEBUG
+                        if store.hasUnreadableRegisterFixture && !store.isRefreshing {
+                            Button { Task { await store.recoverUnreadableRegisterFixture() } } label: {
+                                Text(verbatim: "Repair test register and load")
+                            }
+                            .accessibilityIdentifier("overview-recover-register-fixture")
+                        }
+                        #endif
+                    } else if glance.accounts.isEmpty {
+                        empty
+                    } else if layout == .list {
+                        filters(attentionCount: projection.attentionCount)
+                        accountList(projection.accounts, staleAfter: glance.staleAfter, usageByID: usageByID)
+                        if !projection.accounts.isEmpty {
+                            Text("The emphasised line is the account’s headline.")
+                                .usageFont(.small)
+                                .foregroundStyle(colors.faint)
+                        }
+                        addAccount.buttonStyle(OutlineButtonStyle(fullWidth: true))
+                        syncCliProxy.buttonStyle(OutlineButtonStyle(fullWidth: true))
+                    } else {
+                        OverviewDials(entries: projection.accounts, now: store.now, staleAfter: glance.staleAfter,
+                            mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
+                            usageByID: usageByID, openAccount: openAccount, addAccount: { isAdding = true })
+                        syncCliProxy.buttonStyle(OutlineButtonStyle(fullWidth: true))
+                        Text("Each dial shows the account’s headline. Tap one for every window and its resets.")
+                            .usageFont(.small)
+                            .foregroundStyle(colors.faint)
+                    }
+                } credits: {
+                    OverviewCredits(entries: store.credits, now: store.now, staleAfter: glance.staleAfter,
+                        layout: store.settings.overviewCreditLayout, expanded: creditsExpanded,
+                        setExpanded: setCreditsExpanded, add: { isAddingCredit = true })
+                }
+            }
+            .listMotion(value: projection.accounts.map(\.id), armed: listMotionArmed && isSelected)
+            .padding(16)
+            .readableWidth()
+        }
+        .accessibilityIdentifier("overview-scroll")
+        .hoorayViewport("overview")
+        .claudeCameoViewport(visible: isSelected && !isAdding && !isAddingCredit)
+        .environment(\.claudeAnimationVisible, claudeAnimationVisible && !isAdding && !isAddingCredit)
+        .background(colors.ground)
+        .onDisappear { creditsExpanded = false }
     }
 
     private func header(_ header: OverviewHeader, attentionCount: Int) -> some View {
@@ -276,6 +311,7 @@ struct OverviewScreen: View {
                     .usageFont(.body).foregroundStyle(colors.muted)
             }
             addAccount.buttonStyle(InkButtonStyle(fullWidth: true))
+            syncCliProxy.buttonStyle(InkButtonStyle(fullWidth: true))
             if !store.settings.overviewShowCredits
                 || (store.settings.overviewCreditLayout == .compact && !store.credits.isEmpty && !creditsExpanded) {
                 Button { isAddingCredit = true } label: {
@@ -296,6 +332,15 @@ struct OverviewScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityIdentifier("overview-add-account")
+    }
+
+    private var syncCliProxy: some View {
+        NavigationLink { CliProxyScreen() } label: {
+            Label("Sync CLIProxyAPI", systemImage: "plus")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("overview-sync-cliproxy")
     }
 
     private func setCreditsExpanded(_ expanded: Bool) {

@@ -146,6 +146,7 @@ extension View {
     public func accessibilityLabel(_ value: Any) -> Self { self }
     public func accessibilityHint(_ value: Any) -> Self { self }
     public func accessibilityAction(named name: Any, _ handler: @escaping () -> Void) -> Self { self }
+    public func accessibilityActions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { self }
     public func onTapGesture(count: Int = 1, perform action: @escaping () -> Void) -> Self { self }
     public func accessibilityIdentifier(_ value: String) -> Self { self }
     public func buttonStyle(_ value: ButtonStyleShim) -> Self { self }

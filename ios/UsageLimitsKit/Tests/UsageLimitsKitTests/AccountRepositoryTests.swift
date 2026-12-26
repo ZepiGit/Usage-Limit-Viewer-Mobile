@@ -451,6 +451,26 @@ final class AccountRepositoryTests: XCTestCase {
         XCTAssertEqual(ids, ["b", "a"])
     }
 
+    func testDropKeepsHiddenSlotsAndReconcilesAChangedRegister() async throws {
+        let repository = AccountRepository(directory: directory)
+        let synced = account("b", created: 2).with(attributes: [CliProxyAttribute.source: "cliproxy"])
+        let hidden = account("d", created: 4).with(attributes: [CliProxyAttribute.source: "cliproxy"])
+        try await repository.merge([account("a", created: 1), synced, account("c", created: 3),
+            hidden.hiddenByCliProxy(), account("gone", created: 5), account("e", created: 6)])
+        let drop = ["e", "gone", "c", "a", "b"]
+        try await repository.merge([synced.hiddenByCliProxy(), account("new", created: 7)], removing: ["gone"])
+        let live = try await repository.checkedUsage()
+        XCTAssertEqual(OverviewOrder.manual(drop).applying(to: live, id: \.account.id).map(\.account.id),
+            ["e", "c", "a", "new"])
+        try await repository.reorder(ids: drop)
+        let reopened = AccountRepository(directory: directory)
+        let visible = try await reopened.checkedUsage().map(\.account.id)
+        XCTAssertEqual(visible, ["e", "c", "a", "new"])
+        try await reopened.merge([synced, hidden])
+        let returned = try await reopened.checkedUsage().map(\.account.id)
+        XCTAssertEqual(returned, ["e", "b", "c", "d", "a", "new"])
+    }
+
     /// Re-authenticating changes the tokens, not where the user put the card.
     func testReSavingAnAccountKeepsItsPlace() async throws {
         let repository = AccountRepository(directory: directory)

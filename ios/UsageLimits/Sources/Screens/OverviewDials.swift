@@ -81,6 +81,16 @@ struct OverviewDials: View {
     }
 }
 
+extension SameProviderIdentity {
+    var overviewLabel: String? {
+        switch self {
+        case .providerOnly: return nil
+        case .email(let email): return email
+        case .number(let number): return String(localized: "Account \(number)")
+        }
+    }
+}
+
 private struct OverviewDialTile: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -95,14 +105,6 @@ private struct OverviewDialTile: View {
     let identity: SameProviderIdentity
     let syncStatus: SyncStatus?
     let openAccount: ((String) -> Void)?
-
-    private var identityLabel: String? {
-        switch identity {
-        case .providerOnly: return nil
-        case .email(let email): return email
-        case .number(let number): return String(localized: "Account \(number)")
-        }
-    }
 
     private var account: GlanceAccount { entry.account }
     private var expired: Bool { account.connectionStatus == .reconnectRequired }
@@ -121,7 +123,7 @@ private struct OverviewDialTile: View {
         } ?? .absent(mode)
         let severity = account.displaySeverity(of: row, at: now, staleAfter: staleAfter)
         let value = spoken(presentation, row: row, validity: validity)
-        let identity = identityLabel
+        let identity = identity.overviewLabel
         let label = identity.map { String(localized: "\(name) · \($0)") } ?? name
         let tile = content(presentation, row: row, validity: validity, severity: severity, identity: identity)
         if let openAccount {

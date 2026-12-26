@@ -232,9 +232,10 @@ struct SettingsScreen: View {
     }
 
     private var providerIconsLink: some View {
+        let firstClaude = store.glance.overviewOrderedAccounts(at: store.now)
+            .first { $0.providerID == ProviderID.claude.rawValue }
         let mood: ClaudeCodeMood = if ClaudeProviderBadge.isClaudeCode(claudeIconChoice) {
-            store.glance.overviewOrderedAccounts(at: store.now)
-                .first { $0.providerID == ProviderID.claude.rawValue }?.claudeCodeMood(at: store.now) ?? .idle
+            firstClaude?.claudeCodeMood(at: store.now) ?? .idle
         } else {
             .idle
         }
@@ -242,8 +243,7 @@ struct SettingsScreen: View {
             HStack(spacing: 16) {
                 ClaudeProviderBadge(provider: .claude, mood: mood,
                     size: 28, staticSize: 30, figureSlotSize: 30,
-                    accountID: store.glance.overviewOrderedAccounts(at: store.now)
-                        .first { $0.providerID == ProviderID.claude.rawValue }?.id)
+                    accountID: firstClaude?.id)
                 #if DEBUG
                 .environment(\.claudeAnimationDiagnosticID, "provider:provider")
                 #endif

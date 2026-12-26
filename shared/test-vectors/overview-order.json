@@ -188,6 +188,39 @@
       "expected": { "automatic": ["c", "b", "a"], "stored": ["a", "b", "c"], "custom": [] }
     },
     {
+      "name": "manual order remains the stored order when readings change",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "first", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 80, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "second", "createdAt": 1700000002000, "connection": "reconnectRequired", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 1, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "third", "createdAt": 1700000003000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 20, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["second", "third", "first"], "stored": ["first", "second", "third"], "custom": [] }
+    },
+    {
+      "name": "new accounts append after the stored order while hidden accounts retain their place",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "visible-a", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 10, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "hidden-b", "createdAt": 1700000002000, "connection": "unknown", "reading": null },
+        { "id": "visible-c", "createdAt": 1700000003000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 20, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "new-d", "createdAt": 1800000000000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 30, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["visible-a", "visible-c", "new-d", "hidden-b"], "stored": ["visible-a", "hidden-b", "visible-c", "new-d"], "custom": [] }
+    },
+    {
+      "name": "automatic ranking changes do not rewrite the saved order",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "saved-a", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 90, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "saved-b", "createdAt": 1700000002000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 2, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["saved-b", "saved-a"], "stored": ["saved-a", "saved-b"], "custom": [] }
+    },
+    {
       "name": "Custom keeps its saved order against the rank, counts a repeated id once and drops a gone one",
       "now": 1800000000000,
       "accounts": [

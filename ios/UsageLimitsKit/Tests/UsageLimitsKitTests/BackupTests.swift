@@ -81,6 +81,24 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(try exported.encoded(), data)
     }
 
+    func testV1ManualOrderReordersOnlyAccountsCarriedByTheBackup() throws {
+        func row(_ id: String) -> ProviderAccount {
+            ProviderAccount(id: id, provider: .devin, externalAccountID: id, email: nil, displayName: id,
+                plan: nil, credentialReference: id, createdAt: time, lastSuccessfulSync: nil)
+        }
+        let a = row("a"), b = row("b"), server = row("server").with(attributes: [CliProxyAttribute.source: "cliproxy"])
+        let local = [a, server, b]
+        for exported in [[b, server, a], [server], [server, b]] {
+            let backup = try BackupArchive(accounts: exported, credits: [],
+                settings: AppSettings(accountsManuallyOrdered: true), layouts: [])
+            let decoded = try BackupArchive.decode(backup.encoded())
+            let plan = try BackupRestore(decoded, accounts: local, credits: [], settings: AppSettings(), layouts: [])
+            let carriesOrder = exported.count == 3
+            XCTAssertEqual(plan.accounts, carriesOrder ? [b, server, a] : local)
+            XCTAssertEqual(plan.settings.accountsManuallyOrdered, carriesOrder)
+        }
+    }
+
     func testInvalidLocalLabelsUseSafeNamesOnlyOnExport() throws {
         let usage = ProviderAccount(id: "local", provider: .codex, externalAccountID: "work", email: nil,
             displayName: "Invalid\nname", plan: nil, credentialReference: "local-ref", createdAt: time, lastSuccessfulSync: nil)

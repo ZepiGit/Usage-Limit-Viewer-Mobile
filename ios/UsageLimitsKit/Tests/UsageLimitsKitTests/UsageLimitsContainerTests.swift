@@ -159,6 +159,78 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertEqual(published.accounts.first?.rows.first?.remainingPercent, 60)
     }
 
+    func testLastDropWinsAndAutomaticDoesNotMoveTheFirstPin() async throws {
+        let (subject, credentials) = container([])
+        for id in ["a", "b", "c"] { try await subject.add(account(id)) }
+        try await subject.save(settings: AppSettings(statusIconsEnabled: true, pinnedAccountKeys: await subject.pinKeys(["a", "b", "c"])))
+        try await SerialScheduling.run {
+            let changes = subject.cliProxySync.changes
+            await changes.acquire()
+            let first = Task { try await subject.saveOverviewOrder(.manual(["b", "c", "a"])) }
+            await SerialScheduling.settle()
+            let last = Task { try await subject.saveOverviewOrder(.manual(["c", "b", "a"])) }
+            await SerialScheduling.settle()
+            let before = await subject.usage().map(\.account.id)
+            changes.release()
+            let results = await (first.result, last.result)
+            try results.0.get()
+            try results.1.get()
+            XCTAssertEqual(before, ["a", "b", "c"])
+        }
+        let reopened = UsageLimitsContainer(directory: directory, credentials: credentials)
+        let manual = await reopened.settings()
+        XCTAssertTrue(manual.accountsManuallyOrdered)
+        let published = GlanceSnapshotCodec.read(fromDirectory: directory)
+        XCTAssertEqual(published.selecting(scope: .allAccounts, now: now).accounts.map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(PinnedAccountsCapture.capture(snapshot: published, at: now).accounts.first?.id, "c")
+
+        try await reopened.saveOverviewOrder(.automatic)
+        let automatic = GlanceSnapshotCodec.read(fromDirectory: directory)
+        XCTAssertEqual(automatic.selecting(scope: .allAccounts, now: now).accounts.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(PinnedAccountsCapture.capture(snapshot: automatic, at: now).accounts.first?.id, "c")
+        let saved = await SettingsStore(directory: directory).settings()
+        let stored = await AccountRepository(directory: directory).accounts().map(\.id)
+        XCTAssertFalse(saved.accountsManuallyOrdered)
+        XCTAssertEqual(stored, ["c", "b", "a"])
+    }
+
+    func testFailedFlagWriteRollsBackTheRegisterAndLeavesWidgetUnchanged() async throws {
+        let (subject, _) = container([])
+        try await subject.add(account("a"))
+        try await subject.add(account("b"))
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("settings.json"),
+            withIntermediateDirectories: false)
+        do {
+            try await subject.saveOverviewOrder(.manual(["b", "a"]))
+            XCTFail("The settings path is a directory")
+        } catch { XCTAssertTrue(error is CocoaError, "\(error)") }
+        let settings = await subject.settings()
+        let live = await subject.usage().map(\.account.id)
+        let reopened = await AccountRepository(directory: directory).accounts().map(\.id)
+        XCTAssertFalse(settings.accountsManuallyOrdered)
+        XCTAssertEqual(live, ["a", "b"])
+        XCTAssertEqual(reopened, ["a", "b"])
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a", "b"])
+    }
+
+    func testFailedRegisterWriteCannotEnableManualOrder() async throws {
+        let (subject, _) = container([])
+        try await subject.add(account("a"))
+        try await subject.add(account("b"))
+        let file = directory.appendingPathComponent(AccountRepository.fileName)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        do {
+            try await subject.saveOverviewOrder(.manual(["b", "a"]))
+            XCTFail("The register path is a directory")
+        } catch { XCTAssertTrue(error is CocoaError, "\(error)") }
+        let settings = await subject.settings()
+        let live = await subject.usage().map(\.account.id)
+        XCTAssertFalse(settings.accountsManuallyOrdered)
+        XCTAssertEqual(live, ["a", "b"])
+        XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a", "b"])
+    }
+
     func testSavingTheUsedModeRepublishesItToTheWidget() async throws {
         // The widget never reads settings, so the file is the only way a changed choice reaches
         // the home screen — and it must arrive without waiting for the next sync.
@@ -288,7 +360,7 @@ final class UsageLimitsContainerTests: XCTestCase {
         XCTAssertFalse(String(decoding: try GlanceSnapshotCodec.encode(published), as: UTF8.self).contains(credit.pinKey))
 
         try register.write(to: registerFile)
-        await restarted.publishCurrent([])
+        await restarted.publishCurrent()
         let recovered = GlanceSnapshotCodec.read(fromDirectory: directory)
         XCTAssertEqual(recovered.lockScreenCreditID, credit.id)
         XCTAssertFalse(recovered.lockScreenCreditUnavailable)
@@ -347,7 +419,7 @@ final class UsageLimitsContainerTests: XCTestCase {
         try register.write(to: registerFile)
         try FileManager.default.removeItem(at: directory.appendingPathComponent(GlanceSnapshotCodec.fileName))
 
-        await duringFault.publishCurrent(readDuringFault)
+        await duringFault.publishCurrent()
 
         XCTAssertEqual(GlanceSnapshotCodec.read(fromDirectory: directory).accounts.map(\.id), ["a"])
     }

@@ -214,7 +214,7 @@ public actor UsageLimitsContainer {
                 case .own(let error):
                     ownFailure = error
                     guard isServerRunning else { continue }
-                    await publishCurrent(await repository.usage())
+                    await publishCurrent()
                     // Read again: an account signed in meanwhile would otherwise be missing on the
                     // screen until the server has answered.
                     await beforeServer?(await repository.usage())
@@ -225,7 +225,7 @@ public actor UsageLimitsContainer {
 
         // Cancellation still leaves the accounts that finished recorded; the widget must get
         // them too, or it stays a generation behind the app's own cache.
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
         if let error = ended.error { throw error }
         return RefreshReport(
             usage: await repository.usage(), serverFailure: origin == .user ? ended.server?.sentence : nil,
@@ -441,7 +441,7 @@ public actor UsageLimitsContainer {
 
         if let initialUsage {
             try await repository.upsert(account, initialUsage: initialUsage, at: now())
-            await publishCurrent(await repository.usage())
+            await publishCurrent()
         } else {
             try await add(account)
         }
@@ -505,7 +505,7 @@ public actor UsageLimitsContainer {
         }
         let merged = stored.filter { placement.deletedRowIDs.contains($0.id) }
         if !merged.isEmpty, let kept = existing { await moveChoices(from: merged, to: kept) }
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
         return account
     }
 
@@ -749,7 +749,7 @@ public actor UsageLimitsContainer {
             if existing == nil { try? await credentials.delete(reference: reference) }
             throw error
         }
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
         return placed
     }
 
@@ -760,7 +760,7 @@ public actor UsageLimitsContainer {
         guard let account = try await checkedCredits().first(where: { $0.id == id })?.account else { return }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? account.provider.displayName
         try await creditRepository.upsert(account.with(label: name, lowThreshold: lowThreshold.flatMap { $0 > 0 ? $0 : nil }))
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
     }
 
     /// Forgets a credit account. The key goes first: a failure leaves the row visible and
@@ -774,7 +774,7 @@ public actor UsageLimitsContainer {
         try await creditRepository.remove(id: id)
         try? await settingsStore.forgetCredit(id)
         try? await ledger.forget(accountID: "credit:\(id)")
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
     }
 
     /// The app also applies this to pending edits, so a later save cannot reinstate the pin or rule.
@@ -793,12 +793,31 @@ public actor UsageLimitsContainer {
         await settingsStore.settings()
     }
 
+    /// The register and the flag live in separate files. Write the order first, so that a
+    /// failure cannot enable manual order with a list the user never chose.
+    public func saveOverviewOrder(_ order: OverviewOrder) async throws {
+        await cliProxySync.changes.acquire()
+        defer { cliProxySync.changes.release() }
+        let previous: [String]?
+        switch order {
+        case .manual(let ids): previous = try await repository.reorder(ids: ids)
+        case .automatic: previous = nil
+        }
+        do {
+            try await settingsStore.setManualOrder(order.isManual)
+        } catch {
+            if let previous { try await repository.reorder(ids: previous) }
+            throw error
+        }
+        await publishCurrent()
+    }
+
     /// Stores the user's choices and reports what was actually stored, since the sync interval
     /// is floored at what the platform will honour.
     @discardableResult
     public func save(settings: AppSettings) async throws -> AppSettings {
         let stored = try await settingsStore.save(settings)
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
         return stored
     }
 
@@ -938,7 +957,7 @@ public actor UsageLimitsContainer {
     /// the same account (removed while the settings file could not be written) does not name it.
     public func add(_ account: ProviderAccount) async throws {
         try await repository.upsert(account)
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
     }
 
     /// Forgets an account and the credentials behind it.
@@ -962,7 +981,7 @@ public actor UsageLimitsContainer {
         // will not write must not leave the account half-removed.
         try? await ledger.forget(accountID: id)
 
-        await publishCurrent(await repository.usage())
+        await publishCurrent()
     }
 
     private func forgetRow(_ id: String) async throws -> ProviderAccount? {
@@ -1078,6 +1097,8 @@ public actor UsageLimitsContainer {
     /// The empty file whose presence means "this install has already been checked".
     static let installMarkerName = "install-marker"
 
+    private var publicationGeneration = 0
+
     /// Publishes with the threshold the user's own sync interval implies.
     ///
     /// Read here rather than defaulted, because a fixed hour is wrong at the three-hour interval
@@ -1085,22 +1106,14 @@ public actor UsageLimitsContainer {
     /// next arrived, so every account would read stale permanently and the tile would lead with
     /// whichever healthy account happened to sort first.
     ///
-    /// An empty list is published only once the checked read confirms the register is empty.
-    /// The plain read answers an unreadable register with an empty list too, and publishing
-    /// that would replace every tile with "No accounts yet" while the accounts still exist; the
-    /// last good snapshot stays until the register reads again. The checked read's own list is
-    /// what gets published, because the register can become readable between the two reads.
-    ///
-    /// Internal rather than private so a test can hand it the empty list an earlier failed read
-    /// produced, which is the only way to place the recovery between the two reads.
-    func publishCurrent(_ usage: [AccountUsage]) async {
-        var current = usage
-        if current.isEmpty {
-            guard let checked = try? await repository.checkedUsage() else { return }
-            current = checked
-        }
+    /// Take the checked read here. An unreadable register must not blank the widget, nor may
+    /// an older refresh publish its account order after a drop has already published a new one.
+    func publishCurrent() async {
+        publicationGeneration += 1
+        let generation = publicationGeneration
         let entries = try? await checkedCredits()
         let settings = await settingsStore.settings()
+        guard let current = try? await repository.checkedUsage(), generation == publicationGeneration else { return }
         let time = now()
         let credits: [GlanceCredit]
         if let entries {
@@ -1131,7 +1144,7 @@ public actor UsageLimitsContainer {
             GlanceModel.build(
                 usage, now: time, scope: .allAccounts, staleAfter: settings.staleAfter,
                 providerIcons: settings.providerIcons, percentDisplay: settings.percentDisplay,
-                statusIconsEnabled: settings.statusIconsEnabled,
+                accountsManuallyOrdered: settings.accountsManuallyOrdered, statusIconsEnabled: settings.statusIconsEnabled,
                 pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: usage.map(\.account)),
                 lockScreenCreditID: lockScreenCreditID,
                 lockScreenCreditUnavailable: settings.lockScreenCreditKey != nil && lockScreenCreditID == nil)
@@ -1152,6 +1165,13 @@ public actor UsageLimitsContainer {
 }
 
 private extension SettingsStore {
+    func setManualOrder(_ enabled: Bool) throws {
+        var value = settings()
+        guard value.accountsManuallyOrdered != enabled else { return }
+        value.accountsManuallyOrdered = enabled
+        try save(value)
+    }
+
     func forgetCredit(_ id: String) throws {
         let current = settings()
         let kept = UsageLimitsContainer.forgettingCredit(id, in: current)
