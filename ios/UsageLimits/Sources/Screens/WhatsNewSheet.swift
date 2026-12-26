@@ -16,7 +16,7 @@ struct WhatsNewSheet: View {
                         .usageFont(.title)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("whats-new-title")
-                    bullet("CLIProxyAPI sync: connect your server once and all supported accounts appear automatically.")
+                    bullet("CLIProxyAPI sync: connect your server once and all enabled, supported accounts appear automatically.")
                     bullet("On Overview, tap Sync CLIProxyAPI below Add account.")
                     bullet("To put your accounts in your own order, tap Reorder on Overview.")
                     bullet("Overview scrolls more smoothly.")

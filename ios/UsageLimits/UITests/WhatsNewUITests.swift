@@ -2,7 +2,7 @@ import XCTest
 
 final class WhatsNewUITests: XCTestCase {
     private let highlights = [
-        "CLIProxyAPI sync: connect your server once and all supported accounts appear automatically.",
+        "CLIProxyAPI sync: connect your server once and all enabled, supported accounts appear automatically.",
         "On Overview, tap Sync CLIProxyAPI below Add account.",
         "To put your accounts in your own order, tap Reorder on Overview.",
         "Overview scrolls more smoothly.",

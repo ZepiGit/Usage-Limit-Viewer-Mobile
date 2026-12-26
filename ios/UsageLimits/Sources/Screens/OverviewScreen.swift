@@ -1,6 +1,11 @@
 import SwiftUI
 import UsageLimitsKit
 
+enum OverviewRoute: Hashable {
+    case manageCredits
+    case cliProxy
+}
+
 struct OverviewScreen: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -34,7 +39,12 @@ struct OverviewScreen: View {
             }
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: OverviewCreditRoute.self) { _ in CreditsScreen() }
+            .navigationDestination(for: OverviewRoute.self) { route in
+                switch route {
+                case .manageCredits: CreditsScreen()
+                case .cliProxy: CliProxyScreen()
+                }
+            }
             .marketingDemoLabel()
             .toolbar {
                 if canArrange {
@@ -339,7 +349,7 @@ struct OverviewScreen: View {
     }
 
     private var syncCliProxy: some View {
-        NavigationLink { CliProxyScreen() } label: {
+        NavigationLink(value: OverviewRoute.cliProxy) {
             Label("Sync CLIProxyAPI", systemImage: "plus")
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

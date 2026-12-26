@@ -1284,6 +1284,20 @@ final class AppLaunchUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(key.value as? String, emptyKey, "the key must not stay in the field")
 
+        connectCliProxy(in: app)
+
+        let restore = app.buttons["cliproxy-restore-two"]
+        XCTAssertTrue(scrollTo(restore, in: app, towardStart: false))
+        restore.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: restore)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+
+        removeCliProxy(in: app)
+    }
+
+    private func connectCliProxy(in app: XCUIApplication) {
+        let key = app.secureTextFields["cliproxy-key"]
+        let connect = app.buttons["cliproxy-connect"]
         XCTAssertTrue(scrollTo(key, in: app))
         key.tap()
         key.typeText("fixture-key")
@@ -1293,13 +1307,9 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertTrue(server.waitForExistence(timeout: 10))
         XCTAssertEqual(server.label, "https://proxy.example.test")
         XCTAssertFalse(key.exists)
+    }
 
-        let restore = app.buttons["cliproxy-restore-two"]
-        XCTAssertTrue(scrollTo(restore, in: app, towardStart: false))
-        restore.tap()
-        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: restore)
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
-
+    private func removeCliProxy(in app: XCUIApplication) {
         let remove = app.buttons["cliproxy-remove"]
         XCTAssertTrue(scrollTo(remove, in: app, towardStart: false))
         remove.tap()
@@ -1307,8 +1317,51 @@ final class AppLaunchUITests: XCTestCase {
             format: "label == %@ AND identifier != %@", "Remove server", "cliproxy-remove")).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
+        XCTAssertTrue(app.textFields["cliproxy-address"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["cliproxy-server"].exists)
+    }
+
+    func testOverviewKeepsCliProxyOpenWhenAccountsArriveAndLeave() {
+        let app = launch(["-fixture-cliproxy", "-cliproxy-start-empty"])
+        defer { app.terminate() }
+        let empty = app.staticTexts["No accounts yet"]
+        let sync = app.buttons["overview-sync-cliproxy"]
+        let page = app.navigationBars["CLIProxyAPI"]
+        let overview = app.navigationBars["Overview"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+        sync.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        let address = app.textFields["cliproxy-address"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
-        XCTAssertFalse(server.exists)
+        XCTAssertTrue(scrollTo(address, in: app))
+        address.tap()
+        address.typeText("https://proxy.example.test")
+        connectCliProxy(in: app)
+
+        for email in ["a***@example.test", "b***@example.test"] {
+            let account = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", email)).firstMatch
+            XCTAssertTrue(scrollTo(account, in: app, towardStart: false), email)
+        }
+        XCTAssertTrue(page.exists)
+        let outcome = app.staticTexts["cliproxy-outcome"]
+        XCTAssertTrue(scrollTo(outcome, in: app, towardStart: true))
+        XCTAssertEqual(outcome.label, "Connected")
+        page.buttons.firstMatch.tap()
+        XCTAssertTrue(overview.waitForExistence(timeout: 10))
+        for provider in ["codex", "claude"] {
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "overview-account-\(provider):")).firstMatch
+            XCTAssertTrue(scrollTo(row, in: app), provider)
+        }
+
+        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+        sync.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        removeCliProxy(in: app)
+        XCTAssertTrue(page.exists)
+        page.buttons.firstMatch.tap()
+        XCTAssertTrue(overview.waitForExistence(timeout: 10))
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
     }
 
     func testSyncedAccountDetailPointsToCliProxyInsteadOfReconnecting() {
