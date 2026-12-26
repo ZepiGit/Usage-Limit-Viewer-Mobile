@@ -851,6 +851,8 @@ fun LedgerField(
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    /** For the text field itself; [modifier] is for the label and the field together. */
+    fieldModifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth()) {
@@ -865,7 +867,7 @@ fun LedgerField(
             cursorBrush = SolidColor(UsageColors.Ink),
             keyboardOptions = keyboardOptions,
             visualTransformation = visualTransformation,
-            modifier = Modifier
+            modifier = fieldModifier
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = label },

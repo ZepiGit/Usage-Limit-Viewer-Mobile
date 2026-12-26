@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.RoomTransactionRunner
 import com.usagelimits.core.database.UsageLimitsDatabase
@@ -62,7 +64,8 @@ class BackupRestoreTest {
             val runner = RoomTransactionRunner(db)
             val usage = UsageRepository(db.accountDao(), db.usageSnapshotDao(), transactions = runner)
             val credits = CreditRepository(db.creditDao(), transactions = runner)
-            val service = AndroidBackup(context, db, store, publication, usage, credits)
+            val service = AndroidBackup(context, db, store, publication, usage, credits,
+                CliProxyRows(usage, MemoryCredentialStore()))
             val connected = usage.upsertFromLogin(ProviderId.CODEX, "existing", "work@example.org", "Work", "pro",
                 mapOf("local" to "keep"))
             val old = CreditAccount("credit-moonshot-9854d87e646df67a", CreditProviderId.MOONSHOT, "Old", "keep-reference",

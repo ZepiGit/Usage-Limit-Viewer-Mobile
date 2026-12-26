@@ -90,6 +90,8 @@ private struct AccountSummaryCard: View {
         snapshot?.severity(at: now, staleAfter: store.settings.staleAfter) ?? .stale
     }
 
+    private var isCliProxy: Bool { usage.account.isCliProxy }
+
     private var notificationsEnabled: Bool {
         store.notificationsEnabled(accountID: usage.account.id)
     }
@@ -108,8 +110,13 @@ private struct AccountSummaryCard: View {
                subtitle != usage.account.label {
                 Text(verbatim: subtitle).usageFont(.small).foregroundStyle(colors.muted)
             }
+            if isCliProxy {
+                Text("via CLIProxyAPI").usageFont(.small).foregroundStyle(colors.muted)
+                    .accessibilityIdentifier("account-via-cliproxy")
+            }
             StatusMark(severity: agedSeverity,
-                label: snapshot?.connectionStatus == .reconnectRequired ? String(localized: "Reconnect") : nil)
+                label: snapshot?.connectionStatus != .reconnectRequired ? nil
+                    : isCliProxy ? String(localized: "Sign-in needed") : String(localized: "Reconnect"))
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,11 +136,12 @@ private struct AccountSummaryCard: View {
                 AddAccountSheet(initialProvider: usage.account.provider)
             }
             .confirmationDialog(
-                "Disconnect \(usage.account.label)?",
+                isCliProxy ? String(localized: "Remove \(usage.account.label)?")
+                    : String(localized: "Disconnect \(usage.account.label)?"),
                 isPresented: $isConfirmingRemove,
                 titleVisibility: .visible
             ) {
-                Button("Disconnect", role: .destructive) {
+                Button(isCliProxy ? String(localized: "Remove") : String(localized: "Disconnect"), role: .destructive) {
                     // A removal that failed leaves the detail open on the account, under the
                     // alert that says why, so it can be tried again.
                     Task {
@@ -143,7 +151,11 @@ private struct AccountSummaryCard: View {
                 .disabled(store.isRemoving)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This removes the account from Usage Limits and deletes the sign-in stored on this device. It does not revoke access at the provider — do that in your account settings there.")
+                if isCliProxy {
+                    Text("The account stays away until you restore it in Settings under CLIProxyAPI. Nothing changes on the server.")
+                } else {
+                    Text("This removes the account from Usage Limits and deletes the sign-in stored on this device. It does not revoke access at the provider — do that in your account settings there.")
+                }
             }
             usageDetails
             resetCredits
@@ -170,14 +182,15 @@ private struct AccountSummaryCard: View {
                     .accessibilityLabel("Notifications muted")
             }
             Menu {
-                if snapshot?.connectionStatus == .reconnectRequired {
+                if snapshot?.connectionStatus == .reconnectRequired, !isCliProxy {
                     Button("Reconnect account") { reconnecting = true }
                 }
                 Button(notificationsEnabled
                     ? String(localized: "Mute notifications") : String(localized: "Unmute notifications")) {
                     store.setNotifications(enabled: !notificationsEnabled, accountID: usage.account.id)
                 }
-                Button("Disconnect account", role: .destructive) {
+                Button(isCliProxy ? String(localized: "Remove account") : String(localized: "Disconnect account"),
+                       role: .destructive) {
                     isConfirmingRemove = true
                 }
                 .disabled(store.isRemoving)
@@ -194,7 +207,7 @@ private struct AccountSummaryCard: View {
 
     @ViewBuilder private var usageDetails: some View {
             if let message = snapshot?.statusMessage ?? (snapshot?.connectionStatus == .reconnectRequired
-                ? NotificationEvaluator.signInExpiredMessage : nil) {
+                ? (isCliProxy ? CliProxyMessage.signInRequired.text : NotificationEvaluator.signInExpiredMessage) : nil) {
                 // The failure is shown on the account it belongs to, beside the numbers it
                 // could not update — the one place a user can act on it. A sign-in that has
                 // expired is answered from the menu, not by trying again.
@@ -206,6 +219,11 @@ private struct AccountSummaryCard: View {
                     dot: isPausedReading ? colors.warning : colors.negative,
                     retry: isPausedReading || snapshot?.connectionStatus == .reconnectRequired
                         ? nil : { Task { await store.refresh() } })
+            }
+            if isCliProxy, snapshot?.connectionStatus == .reconnectRequired {
+                NavigationLink("Open CLIProxyAPI settings") { CliProxyScreen() }
+                    .buttonStyle(TextActionStyle())
+                    .accessibilityIdentifier("account-open-cliproxy")
             }
 
             let aged = ReadingValidity.aged(agedSeverity)
@@ -234,7 +252,11 @@ private struct AccountSummaryCard: View {
     }
 
     @ViewBuilder private func resetAction(canSpend: Bool) -> some View {
-        if canSpend {
+        if isCliProxy {
+            Text("Sign in to this account directly in the app to use a credit.")
+                .usageFont(.small)
+                .foregroundStyle(colors.muted)
+        } else if canSpend {
             Button("Reset limit") { isConfirmingRedeem = true }
                 .buttonStyle(OutlineButtonStyle())
                 .disabled(store.isRedeeming)

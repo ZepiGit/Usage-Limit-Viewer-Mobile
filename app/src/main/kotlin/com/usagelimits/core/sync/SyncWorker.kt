@@ -20,7 +20,9 @@ import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.settings.AppSettings
 import kotlinx.coroutines.CancellationException
@@ -94,27 +96,25 @@ class SyncWorker(
         if (inputData.getBoolean(KEY_ONLY_IF_AGED, false)) {
             val accounts = container.repository.accountUsageOnce()
             val interval = container.settingsStore.settings.first().syncIntervalMinutes
-            val usageDue = cacheNeedsSync(accounts, interval, now) { accountId ->
+            val usageDue = cacheNeedsSync(accounts.filterNot { it.account.isCliProxy }, interval, now) { accountId ->
                 container.repository.backgroundNotBefore(accountId)
             }
             val creditDue = !usageDue && creditCacheNeedsSync(container.creditRepository.entriesOnce(), interval, now) { accountId ->
                 container.creditRepository.backgroundNotBefore(accountId)
             }
-            if (!usageDue && !creditDue) return emptyList()
+            if (!usageDue && !creditDue && !container.cliProxySync.isDue(accounts, interval, now)) return emptyList()
         }
 
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         if (manual) reconcileForManualRefresh(applicationContext, container.settingsStore.settings)
         container.settingsStore.recordSyncAttempt(now)
 
-        return publishingEvenIfCancelled(
-            sync = {
-                // Credit accounts ride the same pass. Each is isolated, so a bad key costs one line.
-                (container.syncEngine.syncAll(automatic = !manual) + container.creditSyncEngine.syncAll(automatic = !manual))
-                    .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
-            },
-            publish = { container.publication.cacheMoved() },
-        )
+        return publishingPass(container, publishedState = null) { publish ->
+            // Credit accounts and the CLIProxyAPI server ride the same pass. Each is isolated, so
+            // a bad key costs one line.
+            container.fullSync.all(automatic = !manual, publish = publish)
+                .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
+        }
     }
 
     companion object {
@@ -147,9 +147,11 @@ class SyncWorker(
          * Which result a pass reports, given what happened to each account.
          *
          * Pure, so the policy is testable: only a periodic pass in which nothing succeeded asks
-         * for a retry.
+         * for a retry, or one whose list of CLIProxyAPI accounts could not be stored: the accounts
+         * that were read say nothing about those.
          */
         fun resultFor(outcomes: List<SyncOutcome>, periodic: Boolean): Result = when {
+            periodic && outcomes.any { it.accountsNotStored } -> Result.retry()
             outcomes.isEmpty() || outcomes.any { it.success } -> Result.success()
             periodic -> Result.retry()
             else -> Result.failure()
@@ -167,6 +169,50 @@ class SyncWorker(
             sync()
         } finally {
             withContext(NonCancellable) { publish() }
+        }
+
+        /**
+         * Everything a pass stores that is shown outside the app. It only serves to skip a needless
+         * publication, so a failed read must not end the pass: it gives null, the unknown state.
+         */
+        internal suspend fun cachedState(container: AppContainer): Pair<List<AccountUsage>, List<CreditEntry>>? = try {
+            container.repository.accountUsageOnce() to container.creditRepository.entriesOnce()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("SyncWorker", "stored state could not be read for comparison", error)
+            null
+        }
+
+        /**
+         * Runs [pass] and publishes. If it is interrupted, for example because the screen is gone or
+         * the system stops the worker, it skips that only when the stored state is known to equal the
+         * one it last published. They differ for example because the server's list hides accounts.
+         * Until its first publication [publishedState] counts as the published one. Null is an unknown
+         * state, before or after, and then it always publishes.
+         */
+        internal suspend fun <T> publishingPass(
+            container: AppContainer,
+            publishedState: Pair<List<AccountUsage>, List<CreditEntry>>?,
+            pass: suspend (publish: suspend () -> Unit) -> T,
+        ): T {
+            var published = publishedState
+            var finished = false
+            return publishingEvenIfCancelled(
+                sync = {
+                    pass {
+                        // Read first, so that whatever is stored during the publication counts as new.
+                        val current = cachedState(container)
+                        container.publication.cacheMoved()
+                        published = current
+                    }.also { finished = true }
+                },
+                publish = {
+                    if (finished || published == null || cachedState(container) != published) {
+                        container.publication.cacheMoved()
+                    }
+                },
+            )
         }
 
         /**

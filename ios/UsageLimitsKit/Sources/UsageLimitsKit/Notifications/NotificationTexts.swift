@@ -41,10 +41,17 @@ public protocol NotificationTexts: Sendable {
 
     func needsReconnect(name: String) -> String
 
+    /// As `needsReconnect`, for an account that is signed in on a CLIProxyAPI server.
+    func needsServerSignIn(name: String) -> String
+
     func lowCredit(name: String) -> String
 }
 
 extension NotificationTexts {
+    public func needsServerSignIn(name: String) -> String {
+        "\(name) needs a new sign-in in CLIProxyAPI"
+    }
+
     public func lowCredit(name: String) -> String {
         "\(name) · prepaid balance is low"
     }

@@ -168,7 +168,7 @@ private struct OverviewDialTile: View {
                     Text(verbatim: identity).usageFont(.small).foregroundStyle(colors.muted)
                 }
                 if expired {
-                    Text("Reconnect").usageFont(.small).foregroundStyle(colors.negativeText)
+                    Text(verbatim: DisplayText.reconnect(signInOnServer: account.signInOnServer)).usageFont(.small).foregroundStyle(colors.negativeText)
                 } else if let row {
                     Text(verbatim: windowStamp(row, validity: validity))
                         .usageFont(.small).foregroundStyle(colors.faint)
@@ -253,8 +253,10 @@ private struct OverviewDialTile: View {
         case .error: parts.append(String(localized: "Error"))
         }
         if expired {
-            parts.append(String(localized: "Sign-in expired · showing last known data"))
-            parts.append(String(localized: "Reconnect"))
+            parts.append(account.signInOnServer
+                ? String(localized: "Sign-in needed · showing last known data")
+                : String(localized: "Sign-in expired · showing last known data"))
+            parts.append(DisplayText.reconnect(signInOnServer: account.signInOnServer))
         }
         if !expired || account.statusMessage != NotificationEvaluator.signInExpiredMessage,
            let message = usageStatusMessage(account, paused: syncStatus?.paused == true) {

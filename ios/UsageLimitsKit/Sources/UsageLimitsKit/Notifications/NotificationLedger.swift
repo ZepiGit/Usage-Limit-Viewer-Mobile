@@ -47,6 +47,9 @@ public actor NotificationLedger {
         /// The standing findings the system accepted and still true at the last evaluation, by
         /// `Event.key`.
         var standing: [String: Standing]
+        /// The deleted accounts of a CLIProxyAPI server whose notifications may still be shown. Nil
+        /// when there are none, so that the file of everybody else stays as it was.
+        var withdrawals: Set<String>?
 
         init(
             states: [NotificationEvaluator.AccountState] = [],
@@ -59,7 +62,7 @@ public actor NotificationLedger {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case states, delivered, standing, creditStates
+            case states, delivered, standing, creditStates, withdrawals
         }
 
         /// Lenient on `standing`: a ledger written before it existed must keep its states and
@@ -70,6 +73,7 @@ public actor NotificationLedger {
             delivered = try c.decode([String: Delivery].self, forKey: .delivered)
             standing = try c.decodeIfPresent([String: Standing].self, forKey: .standing) ?? [:]
             creditStates = try c.decodeIfPresent([String: CreditAlertState].self, forKey: .creditStates) ?? [:]
+            withdrawals = try c.decodeIfPresent(Set<String>.self, forKey: .withdrawals)
         }
     }
 
@@ -136,13 +140,17 @@ public actor NotificationLedger {
     /// A cancelled caller claims nothing. Checked here, in the same isolated step as the claim,
     /// because every wait before it (the account read, the settings read, the hop to this actor)
     /// is a moment a background refresh can be told to stop.
+    ///
+    /// `hidden` are the ids of stored accounts that are shown nowhere and so not in `accounts`.
+    /// What was said about them stays remembered, or their return would say it again.
     public func evaluateAndClaim(
         accounts: [AccountSummary],
         settings: NotificationSettings,
         percentDisplay: PercentDisplay,
         texts: any NotificationTexts = EnglishNotificationTexts(),
         credits: [CreditEntry]? = nil,
-        staleAfter: TimeInterval = AppSettings().staleAfter
+        staleAfter: TimeInterval = AppSettings().staleAfter,
+        hidden: Set<String> = []
     ) throws -> [NotificationEvaluator.Event] {
         try Task.checkCancellation()
         let time = now()
@@ -151,7 +159,7 @@ public actor NotificationLedger {
             percentDisplay: percentDisplay, texts: texts)
 
         var candidate = stored
-        var posts = Self.advance(&candidate, with: outcome, at: time)
+        var posts = Self.advance(&candidate, with: outcome, at: time, hidden: hidden)
         // A failed register read is not an empty register. Keep its episodes until a readable
         // list can tell us which accounts were removed. The active flag itself claims the edge.
         if let credits {
@@ -191,7 +199,8 @@ public actor NotificationLedger {
     static func advance(
         _ memory: inout Stored,
         with outcome: NotificationEvaluator.Outcome,
-        at time: Date
+        at time: Date,
+        hidden: Set<String> = []
     ) -> [NotificationEvaluator.Event] {
         memory.states = outcome.states
         var claimed: [NotificationEvaluator.Event] = []
@@ -206,7 +215,7 @@ public actor NotificationLedger {
         // previously dismissed findings as soon as the quiet interval ended.
         if outcome.quiet { return [] }
 
-        var shown: [String: Standing] = [:]
+        var shown = memory.standing.filter { hidden.contains($0.value.accountId) }
         var seen = Set<String>()
         var changed: [NotificationEvaluator.Event] = []
         for finding in outcome.standing where seen.insert(finding.key).inserted {
@@ -272,6 +281,25 @@ public actor NotificationLedger {
         try write(candidate)
         stored = candidate
         awaitingConfirmation = awaitingConfirmation.filter { $0.value != accountID }
+    }
+
+    // MARK: - Taking notifications back
+
+    var withdrawals: Set<String> { stored.withdrawals ?? [] }
+
+    /// Remembers accounts that are about to be deleted, until a delivery has taken back what is
+    /// shown about them. Counts for this process also when the file cannot be written.
+    func withdrawLater(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        stored.withdrawals = withdrawals.union(ids)
+        try? write(stored)
+    }
+
+    func didWithdraw(_ ids: Set<String>) {
+        let left = withdrawals.subtracting(ids)
+        guard left != withdrawals else { return }
+        stored.withdrawals = left.isEmpty ? nil : left
+        try? write(stored)
     }
 
     // MARK: - Persistence

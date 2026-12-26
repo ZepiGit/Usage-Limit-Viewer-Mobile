@@ -1,8 +1,16 @@
 package com.usagelimits.statusicon
 
-import com.usagelimits.core.model.MAX_PINNED_ACCOUNTS
+import com.usagelimits.core.cliproxy.pinsToStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** What can be pinned, from one read: an account that moves between the two sets must be in one of them. */
+data class PinIds(
+    /** Live usage ids and prefixed credit ids; both count against one limit. */
+    val visible: Set<String>,
+    /** Accounts a CLIProxyAPI server hides. Their pins stay stored and do not count. */
+    val hidden: Set<String> = emptySet(),
+)
 
 /**
  * Every change to which accounts have status icons, applied one at a time: stored, then
@@ -28,8 +36,7 @@ class StatusIconChanges(
     private val readPinned: suspend () -> List<String>,
     private val writePinned: suspend (List<String>) -> Unit,
     private val writeEnabled: suspend (Boolean) -> Unit,
-    /** Live usage ids and prefixed credit ids; both count against one limit. */
-    private val availablePinIds: suspend () -> Set<String>,
+    private val readPinIds: suspend () -> PinIds,
     private val writeLockScreenVisibility: suspend (Boolean) -> Unit,
     private val forgetAccount: suspend (String) -> Unit,
     /** The publication that follows each stored change: a presentation change. */
@@ -46,15 +53,11 @@ class StatusIconChanges(
      * gone or three are pinned already; nothing is stored or published then.
      */
     suspend fun setPinned(accountId: String, pinned: Boolean): Boolean = sequence.withLock {
-        val present = availablePinIds()
-        val stored = readPinned().filter { it in present }.distinct()
-        val next = when {
-            !pinned -> stored - accountId
-            accountId in stored -> stored
-            accountId !in present || stored.size >= MAX_PINNED_ACCOUNTS -> return@withLock false
-            else -> stored + accountId
-        }
-        writePinned(next)
+        val stored = readPinned()
+        val ids = readPinIds()
+        val next = pinsToStore(stored, ids.visible, ids.hidden, accountId.takeIf { pinned })
+            ?: return@withLock false
+        writePinned(if (pinned) next else next.filterNot { it == accountId })
         publish()
         true
     }

@@ -580,6 +580,7 @@ class DetailedUsageWidget : GlanceAppWidget() {
             if (account.requiresReauthentication || account.severity == Severity.ERROR || account.severity == Severity.STALE) {
                 Text(
                     context.getString(when {
+                        account.requiresReauthentication && account.signInOnServer -> R.string.status_sign_in_needed
                         account.requiresReauthentication -> R.string.widget_reconnect_account
                         // Never read: there is no last known data to name, only the missing reading.
                         account.severity == Severity.ERROR -> if (account.measured) R.string.widget_update_failed_last_known else R.string.widget_update_failed_no_data

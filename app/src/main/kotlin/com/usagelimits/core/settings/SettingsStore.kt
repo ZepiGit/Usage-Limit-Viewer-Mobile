@@ -234,13 +234,36 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     }
 
     /** The key is already scoped: a raw usage ID or `credit:` followed by the credit ID. */
-    suspend fun forgetAccount(id: String) = edit { prefs ->
+    suspend fun forgetAccount(id: String) = forgetAccounts(setOf(id))
+
+    /** As [forgetAccount], for several in one write. */
+    suspend fun forgetAccounts(ids: Set<String>) = edit { prefs ->
         val pins = prefs.pinnedIds()
-        if (id in pins) prefs[Keys.PINNED_ACCOUNTS] = pins.filterNot { it == id }.joinToString(PINNED_SEPARATOR)
-        prefs[Keys.MUTED_ACCOUNTS]?.let { if (id in it) prefs[Keys.MUTED_ACCOUNTS] = it - id }
+        if (pins.any { it in ids }) {
+            prefs[Keys.PINNED_ACCOUNTS] = pins.filterNot { it in ids }.joinToString(PINNED_SEPARATOR)
+        }
+        prefs[Keys.MUTED_ACCOUNTS]?.let { muted -> if (muted.any { it in ids }) prefs[Keys.MUTED_ACCOUNTS] = muted - ids }
         val policy = prefs.alertPolicy()
-        if (id in policy.accountOverrides) {
-            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = policy.accountOverrides - id).stored()
+        if (policy.accountOverrides.keys.any { it in ids }) {
+            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = policy.accountOverrides - ids).stored()
+        }
+    }
+
+    /** [ids] turned out to be the account [current]: their pins, mutes and alert rules become its own. */
+    internal suspend fun replaceAccounts(ids: Set<String>, current: String) = edit { prefs ->
+        val pins = prefs.pinnedIds()
+        if (pins.any { it in ids }) {
+            prefs[Keys.PINNED_ACCOUNTS] =
+                pins.map { if (it in ids) current else it }.distinct().joinToString(PINNED_SEPARATOR)
+        }
+        prefs[Keys.MUTED_ACCOUNTS]?.let { muted ->
+            if (muted.any { it in ids }) prefs[Keys.MUTED_ACCOUNTS] = muted - ids + current
+        }
+        val policy = prefs.alertPolicy()
+        val rule = ids.firstNotNullOfOrNull { policy.accountOverrides[it] }
+        if (rule != null) {
+            val rules = mapOf(current to rule) + (policy.accountOverrides - ids)
+            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = rules).stored()
         }
     }
 

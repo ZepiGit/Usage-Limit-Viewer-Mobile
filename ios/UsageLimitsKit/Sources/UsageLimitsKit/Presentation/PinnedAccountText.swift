@@ -18,7 +18,7 @@ public enum PinnedAccountText {
         let figure: String
         switch entry.content.content {
         case .error:
-            figure = entry.account.connectionStatus == .reconnectRequired ? texts.signInExpired : texts.error
+            figure = errorText(entry, texts: texts)
         case .exhausted: figure = texts.exhausted
         case .unknown: figure = texts.unknown
         case .figure, .glyphOnly:
@@ -33,6 +33,11 @@ public enum PinnedAccountText {
             identity = "\(entry.account.title)" + (label.map { ", \($0)" } ?? "") + ", \(texts.account(number: number))"
         }
         return "\(identity), \(figure)" + (entry.content.outdated ? ", \(texts.outdated)" : "")
+    }
+
+    private static func errorText(_ entry: PinnedAccountEntry, texts: any PinnedAccountTexts) -> String {
+        guard entry.account.connectionStatus == .reconnectRequired else { return texts.error }
+        return entry.account.signInOnServer ? texts.signInNeeded : texts.signInExpired
     }
 
     /// The inline accessory's row: one glyph and one line of text, because that family shows a
@@ -52,7 +57,7 @@ public enum PinnedAccountText {
     ///
     /// The glyph names the account, so the text is its figure with the side ("42% left",
     /// "42% übrig"), or the word for a state without a number ("Exhausted", "Error",
-    /// "Sign-in expired", "Unknown"). The system sets this family in its own font and drops
+    /// "Sign-in expired", "Sign-in needed", "Unknown"). The system sets this family in its own font and drops
     /// styling, so an outdated figure cannot be underlined; it says so in the word VoiceOver uses
     /// ("42% left · Stale"), which reads plainly where a sign such as "~" would read as "about".
     public static func inlineRow(_ entries: [PinnedAccountEntry], texts: any PinnedAccountTexts) -> InlineRow? {
@@ -60,7 +65,7 @@ public enum PinnedAccountText {
         let text: String
         switch entry.content.content {
         case .error:
-            text = entry.account.connectionStatus == .reconnectRequired ? texts.signInExpired : texts.error
+            text = errorText(entry, texts: texts)
         case .exhausted: text = texts.exhausted
         case .unknown: text = texts.unknown
         case .figure, .glyphOnly:

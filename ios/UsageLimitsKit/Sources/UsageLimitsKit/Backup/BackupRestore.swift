@@ -17,11 +17,29 @@ extension UsageLimitsContainer {
         containerDirectory.appendingPathComponent("backup-restore-journal.json")
     }
 
+    /// Runs `operation` while no alert is posted and no synced account or sign-in is written.
+    private func withRegisterHeld<T: Sendable>(
+        _ operation: @escaping @Sendable (isolated UsageLimitsContainer) async throws -> T
+    ) async throws -> T {
+        try await withNotificationDelivery { container in
+            await container.cliProxySync.changes.acquire()
+            defer { container.cliProxySync.changes.release() }
+            return try await operation(container)
+        }
+    }
+
     private func rollBackInterruptedRestore(presets: WidgetPresetStore) async throws {
         guard FileManager.default.fileExists(atPath: restoreJournalURL.path) else { return }
         let data = try Data(contentsOf: restoreJournalURL)
         let journal = try JSONDecoder().decode(BackupJournal.self, from: data)
-        try await repository.restoreMetadata(journal.accounts, replacing: try await checkedUsage().map(\.account))
+        let current = try await repository.allUsage().map(\.account)
+        // The server decides about its accounts, not the journal: one it added since stays, and
+        // one that is gone since does not come back.
+        let known = Set(journal.accounts.map(\.id))
+        let live = Set(current.map(\.id))
+        let accounts = journal.accounts.filter { !$0.isCliProxy || live.contains($0.id) }
+            + current.filter { $0.isCliProxy && !known.contains($0.id) }
+        try await repository.restoreMetadata(accounts, replacing: current)
         try await creditRepository.restoreMetadata(journal.credits, replacing: try await checkedCredits().map(\.account))
         if try await presets.load() != journal.layouts { try await presets.save(journal.layouts) }
         _ = try await save(settings: journal.settings)
@@ -29,7 +47,7 @@ extension UsageLimitsContainer {
     }
 
     public func encryptedBackup(password: String, presets: WidgetPresetStore = .shared) async throws -> Data {
-        let archive = try await withNotificationDelivery { container in
+        let archive = try await withRegisterHeld { container in
             try await container.rollBackInterruptedRestore(presets: presets)
             return try await BackupArchive(accounts: container.checkedUsage().map(\.account),
                 credits: container.checkedCredits().map(\.account), settings: container.settings(), layouts: presets.load())
@@ -40,27 +58,37 @@ extension UsageLimitsContainer {
     /// Run before reading preferences on launch, including a background-only launch.
     public func recoverInterruptedBackup(presets: WidgetPresetStore = .shared) async throws {
         guard FileManager.default.fileExists(atPath: restoreJournalURL.path) else { return }
-        try await withNotificationDelivery { container in
+        try await withRegisterHeld { container in
             try await container.rollBackInterruptedRestore(presets: presets)
         }
     }
 
+    /// What a restore came to.
+    public struct RestoreReport: Sendable {
+        /// The settings as they are stored afterwards.
+        public let settings: AppSettings
+        /// How many accounts were not restored because another member of the same Codex workspace
+        /// has their place.
+        public let leftOutCount: Int
+    }
+
     @discardableResult
-    public func restoreBackup(_ archive: BackupArchive, presets: WidgetPresetStore = .shared) async throws -> AppSettings {
+    public func restoreBackup(_ archive: BackupArchive, presets: WidgetPresetStore = .shared) async throws -> RestoreReport {
         try archive.validate()
-        return try await withNotificationDelivery { container in
+        return try await withRegisterHeld { container in
             try await container.rollBackInterruptedRestore(presets: presets)
             return try await container.applyBackup(archive, presets: presets)
         }
     }
 
-    private func applyBackup(_ archive: BackupArchive, presets: WidgetPresetStore) async throws -> AppSettings {
-        let previousUsage = try await checkedUsage().map(\.account)
+    private func applyBackup(_ archive: BackupArchive, presets: WidgetPresetStore) async throws -> RestoreReport {
+        let previousUsage = try await repository.allUsage().map(\.account)
         let previousCredits = try await checkedCredits().map(\.account)
         let previousLayouts = try await presets.load()
         let previousSettings = await settings()
         let aliases = try await creditAliases(for: archive.credits, local: previousCredits)
-        let plan = try BackupRestore(archive, accounts: previousUsage, credits: previousCredits, aliases: aliases,
+        let rows = await CliProxyAccounts.rows(previousUsage, credentials: credentials)
+        let plan = try BackupRestore(archive, accounts: previousUsage, rows: rows, credits: previousCredits, aliases: aliases,
                                      settings: previousSettings, layouts: previousLayouts)
         let journal = BackupJournal(accounts: previousUsage, credits: previousCredits, settings: previousSettings,
                                     layouts: previousLayouts)
@@ -78,7 +106,7 @@ extension UsageLimitsContainer {
             }
             let stored = try await save(settings: plan.settings)
             try FileManager.default.removeItem(at: restoreJournalURL)
-            return stored
+            return RestoreReport(settings: stored, leftOutCount: plan.leftOutCount)
         } catch {
             do {
                 try await rollBackInterruptedRestore(presets: presets)
@@ -119,15 +147,40 @@ struct BackupRestore {
     var credits: [CreditAccount] = []
     var layouts: [WidgetPreset] = []
     var settings: AppSettings
+    private(set) var leftOutCount = 0
 
-    init(_ archive: BackupArchive, accounts local: [ProviderAccount], credits localCredits: [CreditAccount],
+    /// - Parameters:
+    ///   - local: every stored account, the hidden ones too.
+    ///   - rows: the accounts among them that a CLIProxyAPI server could list.
+    init(_ archive: BackupArchive, accounts local: [ProviderAccount], rows: [CliProxyRow] = [], credits localCredits: [CreditAccount],
          aliases: [String: CreditAccount] = [:], settings current: AppSettings, layouts localLayouts: [WidgetPreset]) throws {
         settings = archive.preferences.settings
         let now = Date()
         var remaining = Set(local.map(\.id))
-        for row in archive.usage {
-            let canonicalID = "\(row.provider.rawValue):\(row.externalID)"
-            let matches = local.filter { $0.provider == row.provider && $0.externalAccountID == row.externalID }
+        // Decided for all of them before any is placed; other providers have no `rows`.
+        let targets = CliProxySignIn.restoreTargets(archive.usage.map {
+            CliProxyBackupAccount(provider: $0.provider, externalID: $0.externalID, label: $0.label)
+        }, rows: rows)
+        // By position in the archive, which its layouts refer to; nil for one that is left out.
+        var placedIDs: [String?] = []
+        for (row, target) in zip(archive.usage, targets) {
+            let matches: [ProviderAccount]
+            let canonicalID: String
+            if CliProxyAccounts.providers.contains(row.provider) {
+                switch target {
+                case .row(let id): matches = local.filter { $0.id == id }
+                case .new: matches = []
+                case .leftOut:
+                    placedIDs.append(nil)
+                    leftOutCount += 1
+                    continue
+                }
+                canonicalID = ProviderAccount.localID(
+                    provider: row.provider, externalID: row.externalID, taken: Set(local.map(\.id) + accounts.map(\.id)))
+            } else {
+                matches = local.filter { $0.provider == row.provider && $0.externalAccountID == row.externalID }
+                canonicalID = "\(row.provider.rawValue):\(row.externalID)"
+            }
             let account: ProviderAccount
             if let existing = matches.first {
                 guard matches.count == 1, BackupArchive.region(of: existing) == row.region else { throw BackupError.invalid }
@@ -143,6 +196,7 @@ struct BackupRestore {
                     instanceID: UUID().uuidString)
             }
             accounts.append(account)
+            placedIDs.append(account.id)
             if row.pinned { settings.pinnedAccountKeys.append(account.pinKey) }
             if row.muted { settings.notifications.mutedAccountIDs.insert(account.id) }
             settings.notifications.alertPolicy.accountOverrides[account.id] = row.alerts
@@ -151,6 +205,16 @@ struct BackupRestore {
             accounts.append(account)
             if current.notifications.mutedAccountIDs.contains(account.id) { settings.notifications.mutedAccountIDs.insert(account.id) }
             settings.notifications.alertPolicy.accountOverrides[account.id] = current.notifications.alertPolicy.accountOverrides[account.id]
+        }
+        // The backup knows nothing about these, so their pins stay as far as the limit allows.
+        var visiblePins = accounts.filter { !$0.isCliProxyHidden && settings.pinnedAccountKeys.contains($0.pinKey) }.count
+        for account in local where account.isCliProxy && remaining.contains(account.id)
+            && current.pinnedAccountKeys.contains(account.pinKey) {
+            if !account.isCliProxyHidden {
+                guard visiblePins < PinnedAccounts.limit else { continue }
+                visiblePins += 1
+            }
+            settings.pinnedAccountKeys.append(account.pinKey)
         }
 
         let creditByID = Dictionary(uniqueKeysWithValues: localCredits.map { ($0.id, $0) })
@@ -182,8 +246,15 @@ struct BackupRestore {
             let key = "credit:" + account.id
             settings.notifications.alertPolicy.accountOverrides[key] = current.notifications.alertPolicy.accountOverrides[key]
         }
+        let synced = Set(local.filter(\.isCliProxy).map(\.id))
         for layout in archive.layouts {
-            layouts.append(WidgetPreset(id: layout.id, name: layout.name, accountIDs: layout.accountIndexes.map { accounts[$0].id }))
+            let restored = layout.accountIndexes.compactMap { placedIDs[$0] }
+            // All its accounts were left out. Empty, it would replace the one that is here.
+            if restored.isEmpty, !layout.accountIndexes.isEmpty { continue }
+            // An export leaves synced accounts out of a layout; restoring it must not remove them.
+            let kept = localLayouts.first { $0.id == layout.id }?.accountIDs
+                .filter { synced.contains($0) && !restored.contains($0) } ?? []
+            layouts.append(WidgetPreset(id: layout.id, name: layout.name, accountIDs: restored + kept))
         }
         let restoredIDs = Set(layouts.map(\.id))
         layouts.append(contentsOf: localLayouts.filter { !restoredIDs.contains($0.id) })

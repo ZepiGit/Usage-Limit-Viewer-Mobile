@@ -3,6 +3,7 @@ package com.usagelimits.providers.codex
 import com.usagelimits.core.model.planLabel
 
 import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.cliproxy.CliProxyHaltException
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ResetCredit
@@ -370,11 +371,17 @@ class CodexProvider(
             "rate_limit_reset_credits",
             "rateLimitResetCredits",
         )
+        var relayFailure: ProviderException.CliProxyFailed? = null
         val dedicated = try {
             fetchResetCredits(account, credentials)
         } catch (e: CancellationException) {
             // Cancellation is the caller's decision, not an endpoint fault to absorb.
             throw e
+        } catch (e: CliProxyHaltException) {
+            throw e
+        } catch (e: ProviderException.CliProxyFailed) {
+            relayFailure = e
+            null
         } catch (e: Exception) {
             null
         }
@@ -393,8 +400,9 @@ class CodexProvider(
             resetCredits = credits.credits,
             resetCreditCount = credits.count,
             applicableResetCreditCount = applicable,
-            status = if (creditsUnknown) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
-            errorMessage = if (creditsUnknown) "Reset credits could not be refreshed" else null,
+            status = if (creditsUnknown || relayFailure != null) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
+            errorMessage = relayFailure?.sentence
+                ?: if (creditsUnknown) "Reset credits could not be refreshed" else null,
         )
     }
 

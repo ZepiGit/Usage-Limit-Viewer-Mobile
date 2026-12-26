@@ -171,8 +171,9 @@ class OverviewRoutingTest {
         request = ExternalRequest.OpenAccount(accountId)
     }
 
-    private suspend fun account(name: String, left: Double, provider: ProviderId = ProviderId.CODEX, expired: Boolean = false) = container.repository
-        .upsertFromLogin(provider, name, null, name, "Plus", emptyMap()).also {
+    private suspend fun account(name: String, left: Double, provider: ProviderId = ProviderId.CODEX, expired: Boolean = false,
+        attributes: Map<String, String> = emptyMap()) = container.repository
+        .upsertFromLogin(provider, name, null, name, "Plus", attributes).also {
             val now = System.currentTimeMillis()
             container.repository.saveSnapshot(UsageSnapshot(it.localId, now, SnapshotStatus.OK, listOf(
                 UsageWindow("week", "Weekly", WindowCategory.WEEKLY, 100.0 - left, 604_800, now + 3_600_000, false)),
@@ -446,6 +447,29 @@ class OverviewRoutingTest {
         assertEquals(1, signInBegins.get())
         compose.onNodeWithText("Cancel").performClick()
         compose.waitDrained { shown("Reconnect account") }
+    }
+
+    @Test fun `a synced account that needs a sign-in leads to the CLIProxyAPI page and back`() {
+        val synced = runBlocking { account("Synced", 60.0, expired = true, attributes = mapOf("source" to "cliproxy")) }
+        open(synced.localId)
+        showShell()
+        val openSettings = app.getString(R.string.cliproxy_open_settings)
+        compose.waitDrained { shown(openSettings) }
+        compose.onNodeWithText(openSettings).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
+        assertEquals("no provider sign-in was started", 0, signInBegins.get())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitDrained { shown(openSettings) }
+    }
+
+    @Test fun `Settings opens the CLIProxyAPI page`() {
+        showShell()
+        compose.waitDrained { compose.onAllNodes(tab).fetchSemanticsNodes().size == 3 }
+        compose.onNode(hasText("Settings") and tab).performClick()
+        compose.waitDrained { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("CLIProxyAPI"))
+        compose.onNode(hasText("CLIProxyAPI") and hasClickAction()).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
     }
 
     @Test fun `changing the saved Overview layout List to Dials to List resets a filtered list to All`() {

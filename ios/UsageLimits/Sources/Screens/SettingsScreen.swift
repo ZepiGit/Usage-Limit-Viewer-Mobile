@@ -31,6 +31,8 @@ struct SettingsScreen: View {
                         settingsPage { backupSettings }.navigationTitle("Backup & privacy")
                     }
                     .accessibilityIdentifier("settings-backup")
+                    NavigationLink("CLIProxyAPI") { CliProxyScreen() }
+                        .accessibilityIdentifier("settings-cliproxy")
                 }
                 .listRowBackground(colors.surface)
 
@@ -204,9 +206,7 @@ struct SettingsScreen: View {
                 Toggle(isOn: pinBinding(for: usage.account.pinKey)) {
                     Text(verbatim: usage.account.label)
                 }
-                .disabled(
-                    !store.settings.pinnedAccountKeys.contains(usage.account.pinKey)
-                        && pinnedKeys.count >= PinnedAccounts.limit)
+                .disabled(!pinSwitch(for: usage.account.pinKey).isEnabled)
             }
             Text("\(pinnedKeys.count) of \(PinnedAccounts.limit) pinned")
                 .usageFont(.small)
@@ -358,21 +358,22 @@ struct SettingsScreen: View {
             usageAccountIDs: store.accounts.map { $0.account.pinKey })
     }
 
-    private func pinBinding(for pinKey: String) -> Binding<Bool> {
-        Binding(
-            get: { store.settings.pinnedAccountKeys.contains(pinKey) },
-            set: { setPinned($0, pinKey: pinKey) })
+    private func pinSwitch(for pinKey: String) -> (isOn: Bool, isEnabled: Bool) {
+        PinnedAccounts.pinSwitch(
+            for: pinKey, stored: store.settings.pinnedAccountKeys,
+            visible: store.accounts.map { $0.account.pinKey })
     }
 
-    private func setPinned(_ pinned: Bool, pinKey: String) {
-        if pinned {
-            let selected = selectedPinKeys
-            guard !store.settings.pinnedAccountKeys.contains(pinKey),
-                selected.count < PinnedAccounts.limit else { return }
-            store.settings.pinnedAccountKeys = selected + [pinKey]
-        } else {
-            store.settings.pinnedAccountKeys.removeAll { $0 == pinKey }
-        }
+    private func pinBinding(for pinKey: String) -> Binding<Bool> {
+        Binding(
+            get: { pinSwitch(for: pinKey).isOn },
+            set: { pinned in
+                if pinned {
+                    Task { await store.pin(pinKey) }
+                } else {
+                    store.settings.pinnedAccountKeys.removeAll { $0 == pinKey }
+                }
+            })
     }
 
     private var warningTitle: String {

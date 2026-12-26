@@ -34,9 +34,10 @@ struct VectorFileError: Error, CustomStringConvertible {
 }
 
 /// Present-with-null counts as present: a key must be written out even when its value is null.
-func requireExactKeys(_ decoder: Decoder, _ expected: Set<String>) throws {
+/// Only the keys in `optional` may be missing.
+func requireExactKeys(_ decoder: Decoder, _ expected: Set<String>, optional: Set<String> = []) throws {
     let found = Set(try decoder.container(keyedBy: Keys.self).allKeys.map(\.stringValue))
-    guard found == expected else {
+    guard found.subtracting(optional) == expected else {
         throw VectorFileError(description:
             "keys \(found.sorted()) at \(decoder.codingPath.map(\.stringValue)) do not match \(expected.sorted())")
     }

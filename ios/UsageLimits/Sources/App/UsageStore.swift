@@ -203,29 +203,38 @@ final class UsageStore: ObservableObject {
         return try await container.encryptedBackup(password: password)
     }
 
-    func restoreBackup(_ archive: BackupArchive) async throws {
+    /// Returns how many accounts were left out.
+    func restoreBackup(_ archive: BackupArchive) async throws -> Int {
         guard let container, settingsLoaded, !isRestoringBackup else { throw BackupError.invalid }
         isRestoringBackup = true
         defer { isRestoringBackup = false }
         let previous = settingsWrite
-        let restoration = Task { @MainActor in
+        let restoration = Task { @MainActor () throws -> Int in
             await previous?.value
+            let leftOut: Int
             do {
-                let stored = try await container.restoreBackup(archive)
-                self.applyLoaded(stored)
-                BackgroundRefresh.schedule(after: stored.syncIntervalMinutes)
+                let report = try await container.restoreBackup(archive)
+                self.applyLoaded(report.settings)
+                BackgroundRefresh.schedule(after: report.settings.syncIntervalMinutes)
+                leftOut = report.leftOutCount
             } catch {
                 await self.load()
                 throw error
             }
             await self.load()
+            return leftOut
         }
         settingsWrite = Task { _ = await restoration.result }
-        try await restoration.value
+        return try await restoration.value
     }
 
     init(container: UsageLimitsContainer? = UsageStore.sharedContainer) {
         self.container = container
+        #if DEBUG
+        cliProxy = CliProxyFixture.service ?? container?.cliProxy
+        #else
+        cliProxy = container?.cliProxy
+        #endif
 
         #if DEBUG
         SettingsTrace.record("settings init source=defaults value={\(Self.traceSettings(settings))} container=\(container == nil ? "nil" : "present")")
@@ -334,6 +343,30 @@ final class UsageStore: ObservableObject {
             updated.notifications.mutedAccountIDs.insert(accountID)
         }
         settings = updated
+    }
+
+    /// Pins one account. The container decides from the stored accounts: the list on the screen can
+    /// be older, and a pin of an account it does not know would look like one of a removed account.
+    /// When they cannot be read nothing is pinned.
+    func pin(_ pinKey: String) async {
+        let stored = settings.pinnedAccountKeys
+        guard let container else {
+            // Only the demo has accounts without a container, and none of them is hidden.
+            if let pins = PinnedAccounts.storing(
+                pin: pinKey, in: stored, visible: accounts.map(\.account.pinKey), hidden: []) {
+                settings.pinnedAccountKeys = pins
+            }
+            return
+        }
+        guard let pins = try? await container.pins(adding: pinKey, to: stored) else { return }
+        // Another change of the pins landed meanwhile, so this answer is about an older list.
+        guard settings.pinnedAccountKeys == stored else { return await pin(pinKey) }
+        settings.pinnedAccountKeys = pins
+    }
+
+    /// The ids of all stored accounts, those a CLIProxyAPI server hides too; nil when unknown.
+    func storedAccountIDs() async -> Set<String>? {
+        try? await container?.storedAccountIDs()
     }
 
     /// Every window whose reset is still ahead at `now`, soonest first — the Resets screen.
@@ -447,6 +480,36 @@ final class UsageStore: ObservableObject {
         isLoadingSettings = false
     }
 
+    /// The stored settings once every edit made so far is saved.
+    func settledSettings() async -> AppSettings? {
+        await settingsWrite?.value
+        return await container?.settings()
+    }
+
+    /// Takes over what the container changed in the stored settings since `before`: a direct
+    /// sign-in can move pins, mutes and alert rules to another row. The next edit saves the copy
+    /// held here whole and would otherwise undo that.
+    func adoptSettings(changedSince before: AppSettings?) async {
+        guard let before, let after = await container?.settings() else { return }
+        var kept = settings
+        let released = Set(before.pinnedAccountKeys).subtracting(after.pinnedAccountKeys)
+        kept.pinnedAccountKeys.removeAll { released.contains($0) }
+        for key in after.pinnedAccountKeys
+        where !before.pinnedAccountKeys.contains(key) && !kept.pinnedAccountKeys.contains(key) {
+            kept.pinnedAccountKeys.append(key)
+        }
+        let mutedBefore = before.notifications.mutedAccountIDs
+        let mutedAfter = after.notifications.mutedAccountIDs
+        kept.notifications.mutedAccountIDs.subtract(mutedBefore.subtracting(mutedAfter))
+        kept.notifications.mutedAccountIDs.formUnion(mutedAfter.subtracting(mutedBefore))
+        let rulesBefore = before.notifications.alertPolicy.accountOverrides
+        let rulesAfter = after.notifications.alertPolicy.accountOverrides
+        for id in Set(rulesBefore.keys).union(rulesAfter.keys) where rulesBefore[id] != rulesAfter[id] {
+            kept.notifications.alertPolicy.accountOverrides[id] = rulesAfter[id]
+        }
+        if kept != settings { applyLoaded(kept) }
+    }
+
     #if DEBUG
     private static func traceSettings(_ value: AppSettings, changedFrom previous: AppSettings? = nil) -> String {
         var fields: [String] = []
@@ -488,12 +551,16 @@ final class UsageStore: ObservableObject {
     /// it rather than being dropped: the running pass read its account list when it started, so
     /// an account signed in since then is synced, published and evaluated for alerts only by a
     /// pass that starts later (#43). Lazy, because the pass captures `self`.
-    private lazy var refreshes = RefreshCoalescer { [weak self] automatic in
-        await self?.refreshPass(automatic: automatic)
+    private lazy var refreshes = RefreshCoalescer { [weak self] origin in
+        await self?.refreshPass(for: origin)
     }
 
     /// Syncs every eligible account and waits for a pass that started after this call.
     func refresh(automatic: Bool = false) async {
+        await refresh(for: automatic ? .automatic : .user)
+    }
+
+    private func refresh(for origin: RefreshOrigin) async {
         #if DEBUG
         if MarketingDemo.isEnabled { return }
         #endif
@@ -504,11 +571,23 @@ final class UsageStore: ObservableObject {
             lastError = String(localized: "This build cannot reach its shared storage.")
             return
         }
-        await refreshes.request(automatic: automatic).value
+        await refreshes.request(origin).value
     }
 
+    /// Shows an account that was just signed in and reads it. Returns when the sheet may close.
+    func refreshAfterSignIn() async {
+        await load()
+        guard let container else { return }
+        await container.refreshAfterSignIn(
+            // `load` leaves the list alone while a refresh runs.
+            show: { [weak self] in await self?.show($0) },
+            refresh: { [weak self] in await self?.refresh(for: .signIn) })
+    }
+
+    private func show(_ usage: [AccountUsage]) { accounts = usage }
+
     /// One sync, publish and alert claim. Only `refreshes` calls this, so two never overlap.
-    private func refreshPass(automatic: Bool) async {
+    private func refreshPass(for origin: RefreshOrigin) async {
         guard let container else { return }
 
         isRefreshing = true
@@ -516,20 +595,24 @@ final class UsageStore: ObservableObject {
 
         now = Date()
         #if DEBUG
-        SettingsTrace.record("presentation clock refresh now=\(now.timeIntervalSince1970) automatic=\(automatic)")
+        SettingsTrace.record("presentation clock refresh now=\(now.timeIntervalSince1970) automatic=\(origin == .automatic)")
         #endif
         do {
             // The container returns the usage as it stands after the sync, rather than leaving
             // this to re-read it: re-reading races the write that just happened.
-            accounts = try await container.refresh(automatic: automatic)
+            let report = try await container.refreshWithReport(for: origin) { [weak self] in
+                await self?.showBeforeServer($0, from: container)
+            }
+            accounts = report.usage
             await reloadCredits(from: container)
-            lastError = nil
+            // The user may not have read an earlier error yet, and did not ask for this refresh.
+            if origin != .signIn { lastError = report.serverFailure }
 
             // Posted from the foreground too, not only from the background task. A user who
             // opens the app and pulls to refresh should hear about a limit that has just run
             // out; the ledger is what stops them hearing it twice when the background task
             // reaches the same conclusion later.
-            try await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+            try await NotificationScheduler.deliver(from: container)
         } catch is CancellationError {
             // A closed screen no longer cancels a pass, since others may be waiting on it, but a
             // cancellation from below is still not a failure and not something to paint red.
@@ -550,6 +633,8 @@ final class UsageStore: ObservableObject {
             registerUnreadable = false
         }
 
+        if cliProxyState != nil { await reloadCliProxy() }
+
         // The container publishes the widget snapshot itself as part of a refresh, so the app
         // does not write the same file a second time from a second process-shared path.
 
@@ -557,6 +642,14 @@ final class UsageStore: ObservableObject {
         // consumed when it runs, so an app that only asks from inside the background task gets
         // exactly one background refresh in its life.
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
+    }
+
+    /// Shows and announces what a pass has read so far, while it still waits for the CLIProxyAPI
+    /// server. The ledger keeps the end of the pass from saying any of it again.
+    private func showBeforeServer(_ usage: [AccountUsage], from container: UsageLimitsContainer) async {
+        accounts = usage
+        await reloadCredits(from: container)
+        try? await NotificationScheduler.deliver(from: container)
     }
 
     /// Spends one Codex reset credit and republishes what the spend bought.
@@ -570,9 +663,11 @@ final class UsageStore: ObservableObject {
         isRedeeming = true
         defer { isRedeeming = false }
         do {
-            accounts = try await container.redeemResetCredit(accountID: accountID)
+            accounts = try await container.redeemResetCredit(accountID: accountID) { [weak self] in
+                await self?.showBeforeServer($0, from: container)
+            }
             await reloadCredits(from: container)
-            try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+            try? await NotificationScheduler.deliver(from: container)
             lastError = nil
         } catch is CancellationError {
             // The screen was closed mid-spend. Whatever the provider answered will be reflected
@@ -607,7 +702,8 @@ final class UsageStore: ObservableObject {
         let removal = Task { @MainActor [weak self] () -> Bool in
             await previous?.value
             guard let self else { return false }
-            let pinKey = self.accounts.first { $0.account.id == accountID }?.account.pinKey
+            let account = self.accounts.first { $0.account.id == accountID }?.account
+            let pinKey = account?.pinKey
             do {
                 try await container.remove(id: accountID)
                 // The container's rule, applied to the settings held here, which the next change
@@ -622,6 +718,11 @@ final class UsageStore: ObservableObject {
                 #endif
                 self.accounts = await container.usage()
                 self.lastError = nil
+                // Takes back what is still shown about a synced account. One the list no longer has
+                // was hidden by the server meanwhile. Not awaited, as after a server action.
+                if account?.isCliProxy != false {
+                    Task { try? await NotificationScheduler.deliver(from: container) }
+                }
                 return true
             } catch {
                 // Keep the account visible when removal fails.
@@ -632,6 +733,105 @@ final class UsageStore: ObservableObject {
         // The queue of settings writes waits for the removal, not for its answer.
         settingsWrite = Task { _ = await removal.value }
         return await removal.value
+    }
+
+    // MARK: - CLIProxyAPI
+
+    /// Nil until it has been read once.
+    @Published private(set) var cliProxyState: CliProxyState?
+    @Published private(set) var isCliProxyBusy = false
+    /// Every page has to know: stopping a removal halfway would leave accounts without their server.
+    @Published private(set) var isCliProxyRemoving = false
+    private var cliProxyAction: Task<Void, Never>?
+    private let cliProxy: (any CliProxyService)?
+
+    func reloadCliProxy() async {
+        cliProxyState = await cliProxy?.state() ?? CliProxyState()
+    }
+
+    func cancelCliProxyAction() { cliProxyAction?.cancel() }
+
+    func connectCliProxy(address: String, key: String) async throws -> CliProxyConnectResult {
+        try await runCliProxy { try await $0.connect(address: address, key: key) }
+    }
+
+    func testCliProxy() async throws -> CliProxyOutcome? {
+        try await runCliProxy { try await $0.test() }
+    }
+
+    func restoreCliProxyAccount(id: String) async throws {
+        try await runCliProxy { try await $0.restoreAccount(id: id) }
+    }
+
+    /// Queued with the settings writes like every removal, because it releases pins, mutes and
+    /// alert rules that a later save of the copy held here would bring back.
+    func removeCliProxyServer() async throws {
+        // Before the wait for the settings writes, so that another page shows it as busy too.
+        try claimCliProxy()
+        isCliProxyRemoving = true
+        defer {
+            isCliProxyRemoving = false
+            isCliProxyBusy = false
+        }
+        let previous = settingsWrite
+        let removal = Task { @MainActor in
+            await previous?.value
+            let before = await self.container?.settings()
+            let result: Result<Void, any Error>
+            do {
+                try await self.performCliProxy { try await $0.removeServer() }
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            // A removal that stopped midway may already have released some of them.
+            await self.adoptSettings(changedSince: before)
+            try result.get()
+        }
+        settingsWrite = Task { _ = await removal.result }
+        try await removal.value
+    }
+
+    /// One action at a time. It belongs to the store, so leaving the page neither stops it nor
+    /// lets a second one start beside it.
+    private func runCliProxy<Value: Sendable>(
+        _ operation: @escaping @Sendable (any CliProxyService) async throws -> Value
+    ) async throws -> Value {
+        try claimCliProxy()
+        defer { isCliProxyBusy = false }
+        return try await performCliProxy(operation)
+    }
+
+    /// The pages disable their buttons while busy, so a refusal here only stops a second tap that
+    /// was already on its way.
+    private func claimCliProxy() throws {
+        guard cliProxy != nil else {
+            lastError = String(localized: "This build cannot reach its shared storage.")
+            throw CancellationError()
+        }
+        guard !isCliProxyBusy else { throw CancellationError() }
+        isCliProxyBusy = true
+    }
+
+    /// The caller has claimed the service. Returns once it has answered and the accounts are read.
+    private func performCliProxy<Value: Sendable>(
+        _ operation: @escaping @Sendable (any CliProxyService) async throws -> Value
+    ) async throws -> Value {
+        guard let cliProxy else { throw CancellationError() }
+        let action = Task { try await operation(cliProxy) }
+        cliProxyAction = Task {
+            await withTaskCancellationHandler { _ = await action.result } onCancel: { action.cancel() }
+        }
+        let result = await action.result
+        cliProxyAction = nil
+        // Also after a failure or a cancellation: accounts may have been read before it.
+        await load()
+        await reloadCliProxy()
+        // Not awaited: the action is over, and the page must not wait for a post.
+        Task { [container] in
+            if let container { try? await NotificationScheduler.deliver(from: container) }
+        }
+        return try result.get()
     }
 
     // MARK: - Credits
@@ -674,7 +874,7 @@ final class UsageStore: ObservableObject {
         } onCancel: {
             addition.cancel()
         }
-        try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) { await NotificationScheduler.post($0) }
+        try? await NotificationScheduler.deliver(from: container)
         BackgroundRefresh.schedule(after: settings.syncIntervalMinutes)
     }
 
@@ -736,12 +936,14 @@ final class UsageStore: ObservableObject {
         if let fixture = HoorayOpeningFixture.container() { return fixture }
         if let fixture = RegisterFixture.container() { return fixture }
         if let fixture = CreditRegisterFixture.container() { return fixture }
+        if let fixture = CliProxyFixture.container() { return fixture }
         if let fixture = SettingsFixture.container() { return fixture }
         #endif
         guard let directory = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID) else { return nil }
         return UsageLimitsContainer(
-            directory: directory, credentials: KeychainCredentialStore())
+            directory: directory, credentials: KeychainCredentialStore(),
+            privateDirectory: UsageLimitsContainer.appPrivateDirectory)
     }()
 }
 

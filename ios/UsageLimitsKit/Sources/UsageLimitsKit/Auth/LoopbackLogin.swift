@@ -287,7 +287,10 @@ public struct LoopbackLogin: Sendable {
                 // profile named the account on one phone and left it blank on the other.
                 displayName: JSONSupport.string(account, "display_name", "displayName")
                     ?? JSONSupport.string(account, "full_name", "fullName"),
-                plan: ClaudeUsageParser.parsePlan(payload))
+                plan: ClaudeUsageParser.parsePlan(payload),
+                // One account can have separate limits in two organizations.
+                attributes: CliProxyJSON.text(JSONSupport.object(payload, "organization"), "uuid")
+                    .map { [CliProxyAttribute.workspace: $0] } ?? [:])
 
         case .antigravity:
             let response = try await ProviderHTTP.request(

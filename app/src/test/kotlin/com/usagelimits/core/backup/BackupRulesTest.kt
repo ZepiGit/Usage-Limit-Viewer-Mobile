@@ -79,6 +79,15 @@ class BackupRulesTest {
         }
     }
 
+    @Test fun `restored pins leave the free places to synced accounts and hidden ones always stay`() {
+        val saved = BackupSettingsData.capture(AppSettings(), emptyMap())
+            .copy(pins = listOf(usageRef(0), usageRef(1)))
+        val ids = mapOf(usageRef(0) to "a", usageRef(1) to "b", usageRef(2) to "matched")
+        val current = AppSettings(pinnedAccountIds = listOf("local", "matched", "s1", "h", "s2"))
+        val restored = saved.restore(ids, current, synced = setOf("matched", "s1", "s2"), hidden = setOf("h"))
+        assertEquals(listOf("a", "b", "s1", "h"), restored.pinnedAccountIds)
+    }
+
     @Test fun `capture drops obsolete icons and rules without losing active selections`() {
         val stale = settings.copy(
             providerIcons = mapOf("kimi" to "kimi-text", "codex" to "kimi", "removed" to "openai"),

@@ -365,11 +365,15 @@ class XaiProvider(
             (billingThrottle?.retryAfterMs ?: 0L) > (creditsThrottle.retryAfterMs ?: 0L) -> billingThrottle
             else -> creditsThrottle
         }
+        val relayFailure = creditsFailure as? ProviderException.CliProxyFailed
+            ?: billingFailure as? ProviderException.CliProxyFailed
         if (creditsFailure != null && billingFailure != null) {
-            // A throttle first, then what one renewal may repair, then a refusal no retry will
-            // change, and only then the monthly view's own failure. Same order as iOS.
+            // A throttle first, then CLIProxyAPI's own failure so that its sentence is stored, then
+            // what one renewal may repair, then a refusal no retry will change, and only then the
+            // monthly view's own failure. Same order as iOS.
             val failures = listOf(creditsFailure, billingFailure)
             throw rateLimit
+                ?: relayFailure
                 ?: failures.firstOrNull { it is ProviderException.Unauthorized }
                 ?: failures.firstOrNull { it is ProviderException.Forbidden }
                 ?: billingFailure
@@ -383,6 +387,7 @@ class XaiProvider(
             status = if (viewFailed || malformedUsage) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
             errorMessage = when {
                 authFailure -> "One billing view rejected authentication; some usage could not be refreshed."
+                relayFailure != null -> relayFailure.sentence
                 viewFailed -> "One billing view could not be refreshed; only returned usage is shown."
                 malformedUsage -> "Some billing values could not be read; available usage is shown."
                 else -> null

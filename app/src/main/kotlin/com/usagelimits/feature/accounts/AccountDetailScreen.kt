@@ -30,6 +30,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CliProxyMessage
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ResetCredit
@@ -37,6 +39,7 @@ import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.meansAvailable
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.time.Countdown
+import com.usagelimits.feature.overview.reconnectLabelRes
 import com.usagelimits.feature.overview.usageErrorMessage
 import com.usagelimits.ui.components.Dot
 import com.usagelimits.ui.components.ErrorBlock
@@ -75,6 +78,8 @@ fun AccountDetailScreen(
     onNotificationsChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onReconnect: () -> Unit = {},
+    /** The settings page of the server, for an account that is read through it. */
+    onOpenCliProxy: () -> Unit = {},
     /** False until the account store's first answer: a missing [usage] then means not yet read. */
     loaded: Boolean = true,
     /** Back to Overview from a detail that has no account to show. */
@@ -109,7 +114,8 @@ fun AccountDetailScreen(
     }
 
     var showRemoveDialog by remember { mutableStateOf(false) }
-    val removeBody = stringResource(R.string.account_remove_body)
+    val synced = usage.account.isCliProxy
+    val removeBody = stringResource(if (synced) R.string.cliproxy_account_remove_body else R.string.account_remove_body)
     val countdownTexts = rememberCountdownTexts()
     val snapshot = usage.snapshot
     val severity = snapshot?.severityAt(nowMs, staleAfterMs)
@@ -147,9 +153,12 @@ fun AccountDetailScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (synced) {
+                        Text(stringResource(R.string.cliproxy_via), style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
+                    }
                 }
                 severity?.let {
-                    StatusMark(it, label = if (snapshot.connectionStatus == com.usagelimits.core.model.ConnectionStatus.RECONNECT_REQUIRED) stringResource(R.string.status_reconnect) else null)
+                    StatusMark(it, label = if (snapshot.connectionStatus == com.usagelimits.core.model.ConnectionStatus.RECONNECT_REQUIRED) stringResource(usage.account.reconnectLabelRes) else null)
                 }
             }
         }
@@ -182,7 +191,18 @@ fun AccountDetailScreen(
         if (snapshot?.connectionStatus == com.usagelimits.core.model.ConnectionStatus.RECONNECT_REQUIRED) {
             item {
                 // The one filled primary on this screen.
-                InkButton(stringResource(R.string.account_reconnect), onReconnect, Modifier.fillMaxWidth())
+                if (synced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // The stored sentence, shown below, normally says it already.
+                        if (snapshot.errorMessage != CliProxyMessage.SIGN_IN_REQUIRED.sentence) {
+                            Text(stringResource(R.string.stored_cliproxy_sign_in_required),
+                                style = MaterialTheme.typography.bodyMedium, color = UsageColors.Ink)
+                        }
+                        InkButton(stringResource(R.string.cliproxy_open_settings), onOpenCliProxy, Modifier.fillMaxWidth())
+                    }
+                } else {
+                    InkButton(stringResource(R.string.account_reconnect), onReconnect, Modifier.fillMaxWidth())
+                }
             }
         }
         snapshot?.errorMessage?.let { error ->
@@ -251,6 +271,7 @@ fun AccountDetailScreen(
                     credits = snapshot?.resetCredits.orEmpty(),
                     nowMs = nowMs,
                     inFlight = resetInFlight,
+                    needsDirectSignIn = synced,
                     onConsume = onConsumeResetCredit,
                 )
             }
@@ -333,6 +354,8 @@ private fun ResetCreditCard(
     credits: List<ResetCredit>,
     nowMs: Long,
     inFlight: Boolean,
+    /** Spending sends the account's own sign-in, which a synced account does not have. */
+    needsDirectSignIn: Boolean,
     onConsume: () -> Unit,
 ) {
     var showConfirm by remember { mutableStateOf(false) }
@@ -375,7 +398,12 @@ private fun ResetCreditCard(
             }
             if (inFlight) Spinner()
         }
-        if (spendableCount > 0) {
+        if (needsDirectSignIn) {
+            if (heldCount > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.cliproxy_credit_hint), style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
+            }
+        } else if (spendableCount > 0) {
             Spacer(Modifier.height(12.dp))
             // Spends a credit, so it is deliberately not the screen's primary.
             OutlineButton(stringResource(R.string.reset_credits_reset_limit), { showConfirm = true }, Modifier.fillMaxWidth(), enabled = !inFlight)

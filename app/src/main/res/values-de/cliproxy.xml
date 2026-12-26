@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cliproxy_loading">CLIProxyAPI-Einstellungen werden geladen</string>
+    <string name="cliproxy_intro">Zeigt die Limits der Claude-, Codex-, Grok- und Antigravity-Konten auf deinem CLIProxyAPI-Server. Der Management-Schlüssel gibt volle Kontrolle über den Server. Er wird nur verschlüsselt auf diesem Gerät gespeichert und nur an diesen Server gesendet.</string>
+    <string name="cliproxy_server">Server</string>
+    <string name="cliproxy_address">Serveradresse</string>
+    <string name="cliproxy_key">Management-Schlüssel</string>
+    <string name="cliproxy_connect">Verbinden</string>
+    <string name="cliproxy_change">Adresse oder Schlüssel ändern</string>
+    <string name="cliproxy_change_hint">Eine neue Adresse braucht immer den Schlüssel.</string>
+    <string name="cliproxy_keep">Aktuellen Server behalten</string>
+    <string name="cliproxy_test">Verbindung testen</string>
+    <string name="cliproxy_working">Wird ausgeführt…</string>
+    <string name="cliproxy_connected">Verbunden</string>
+    <string name="cliproxy_not_checked">Noch nicht geprüft</string>
+    <string name="cliproxy_last_check">Letzte Prüfung: %1$s</string>
+    <string name="cliproxy_held">Es wird nichts gesendet, bis du den Schlüssel neu eingibst oder die Verbindung testest.</string>
+    <string name="cliproxy_ban_hint">Warte etwa 30 Minuten und teste dann die Verbindung.</string>
+    <string name="cliproxy_accounts">Konten auf dem Server</string>
+    <string name="cliproxy_no_accounts">Keine unterstützten Konten</string>
+    <string name="cliproxy_unsupported">Nicht unterstützt: %1$s</string>
+    <string name="cliproxy_status_synced">Synchronisiert</string>
+    <string name="cliproxy_status_direct">Bereits in der App verbunden</string>
+    <string name="cliproxy_status_hidden">Deaktiviert oder nicht mehr auf dem Server</string>
+    <string name="cliproxy_status_removed">In der App entfernt</string>
+    <string name="cliproxy_removed_accounts">Entfernte Konten</string>
+    <string name="cliproxy_restore">Wiederherstellen</string>
+    <string name="cliproxy_restore_account">%1$s wiederherstellen</string>
+    <string name="cliproxy_remove">Server entfernen</string>
+    <string name="cliproxy_remove_title">Diesen Server entfernen?</string>
+    <string name="cliproxy_remove_body">Der Schlüssel und alle Konten, die vom Server stammen, werden von diesem Gerät gelöscht. Auf dem Server ändert sich nichts.</string>
+    <string name="cliproxy_error_address_empty">Gib die Adresse des Servers ein.</string>
+    <string name="cliproxy_error_address_invalid">Diese Adresse ist ungültig. Beispiel: https://proxy.example.com</string>
+    <string name="cliproxy_error_address_insecure">Die Adresse muss https verwenden. Die App sendet den Schlüssel nicht über http.</string>
+    <string name="cliproxy_error_address_credentials">Entferne Benutzername und Passwort aus der Adresse.</string>
+    <string name="cliproxy_error_key_missing">Gib den Management-Schlüssel ein.</string>
+    <string name="cliproxy_error_key_invalid">Der Schlüssel enthält unzulässige Zeichen. Kopiere ihn erneut.</string>
+    <string name="cliproxy_error_key_unreadable">Der gespeicherte Schlüssel konnte nicht gelesen werden. Gib ihn erneut ein.</string>
+    <string name="cliproxy_error_storage">Der Server hat den Schlüssel akzeptiert, aber dieses Gerät konnte ihn nicht speichern. Es wurde nichts geändert.</string>
+    <string name="cliproxy_error_accounts_storage">Der CLIProxyAPI-Server hat geantwortet, aber dieses Gerät konnte seine Konten nicht speichern. Aktualisiere, um es erneut zu versuchen.</string>
+    <string name="cliproxy_restore_later">Das Konto kommt mit der nächsten erfolgreichen Synchronisierung zurück.</string>
+    <string name="cliproxy_error_restore">Das Konto konnte nicht wiederhergestellt werden. Versuche es erneut.</string>
+    <string name="cliproxy_error_remove">Der Server konnte nicht vollständig entfernt werden. Versuche es erneut.</string>
+
+    <string name="cliproxy_via">über CLIProxyAPI</string>
+    <string name="cliproxy_open_settings">CLIProxyAPI-Einstellungen öffnen</string>
+    <string name="cliproxy_account_remove_body">Das Konto bleibt entfernt, bis du es in den Einstellungen unter CLIProxyAPI wiederherstellst. Auf dem Server ändert sich nichts.</string>
+    <string name="cliproxy_credit_hint">Melde dich in der App direkt bei diesem Konto an, um einen Reset-Credit zu verwenden.</string>
+    <string name="status_sign_in_needed">Anmeldung nötig</string>
+    <string name="overview_sign_in_needed">Anmeldung nötig · letzte bekannte Daten</string>
+
+    <string name="notification_needs_server_sign_in">%1$s muss in CLIProxyAPI neu angemeldet werden</string>
+
+    <string name="stored_cliproxy_key_rejected">CLIProxyAPI hat den Management-Schlüssel abgelehnt. Prüfe ihn in den Einstellungen.</string>
+    <string name="stored_cliproxy_banned">CLIProxyAPI hat die Adresse dieses Geräts nach fehlgeschlagenen Anmeldungen vorübergehend gesperrt.</string>
+    <string name="stored_cliproxy_remote_disabled">Die Fernverwaltung ist in CLIProxyAPI nicht verfügbar. Prüfe, ob sie eingeschaltet ist und einen Schlüssel hat.</string>
+    <string name="stored_cliproxy_blocked">Der Zugriff auf den CLIProxyAPI-Server wurde blockiert.</string>
+    <string name="stored_cliproxy_not_found">Unter dieser Adresse wurde keine Management-API von CLIProxyAPI gefunden.</string>
+    <string name="stored_cliproxy_redirected">Die CLIProxyAPI-Adresse leitet weiter. Gib in den Einstellungen die endgültige Adresse ein.</string>
+    <string name="stored_cliproxy_server_error">Der CLIProxyAPI-Server hat einen Fehler gemeldet.</string>
+    <string name="stored_cliproxy_unreachable">Der CLIProxyAPI-Server ist nicht erreichbar.</string>
+    <string name="stored_cliproxy_invalid_response">Der CLIProxyAPI-Server hat unerwartet geantwortet.</string>
+    <string name="stored_cliproxy_credential_unavailable">CLIProxyAPI konnte seine Anmeldung für dieses Konto nicht verwenden.</string>
+    <string name="stored_cliproxy_relay_failed">CLIProxyAPI konnte den Anbieter nicht erreichen.</string>
+    <string name="stored_cliproxy_provider_refused">Der Anbieter hat die Anmeldung von CLIProxyAPI für dieses Konto abgelehnt.</string>
+    <string name="stored_cliproxy_sign_in_required">Melde dich in CLIProxyAPI erneut bei diesem Konto an.</string>
+    <string name="stored_cliproxy_project_missing">CLIProxyAPI hat für dieses Konto noch kein Google-Projekt. Verwende das Konto dort einmal und aktualisiere dann.</string>
+    <string name="stored_cliproxy_incomplete">Ein Teil der CLIProxyAPI-Kontoliste konnte nicht gelesen werden, deshalb wurden keine Konten ausgeblendet.</string>
+</resources>

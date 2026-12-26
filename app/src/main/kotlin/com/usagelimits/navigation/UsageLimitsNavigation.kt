@@ -79,6 +79,8 @@ import com.usagelimits.feature.overview.OverviewFilter
 import com.usagelimits.feature.overview.OverviewScreen
 import com.usagelimits.feature.overview.nextOverviewBoundary
 import com.usagelimits.feature.resets.ResetsScreen
+import com.usagelimits.feature.settings.CliProxyScreen
+import com.usagelimits.feature.settings.CliProxyViewModel
 import com.usagelimits.feature.settings.SettingsScreen
 import com.usagelimits.ui.ConstrainedContent
 import com.usagelimits.ui.NavigationLayout
@@ -106,6 +108,7 @@ internal sealed class Destination(val route: String) {
     }
     data object AddCredit : Destination("add-credit")
     data object ManageCredits : Destination("manage-credits")
+    data object CliProxy : Destination("cliproxy")
     data object CreditDetail : Destination("credit/{creditId}") {
         fun of(creditId: String) = "credit/${android.net.Uri.encode(creditId)}"
     }
@@ -510,9 +513,16 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     onOverviewShowFirstChange = viewModel::setOverviewShowFirst,
                     onOverviewShowCreditsChange = viewModel::setOverviewShowCredits,
                     onManageCredits = { navController.navigate(Destination.ManageCredits.route) },
+                    onCliProxy = { navController.navigate(Destination.CliProxy.route) },
                     onAnimateClaudeCodeIconChange = viewModel::setAnimateClaudeCodeIcon,
                     nowMs = nowMs,
                 )
+            }
+
+            composable(Destination.CliProxy.route) {
+                val cliProxyViewModel: CliProxyViewModel =
+                    viewModel(factory = CliProxyViewModel.Factory(container.cliProxy))
+                CliProxyScreen(cliProxyViewModel, nowMs, zone = clock.zoneId)
             }
 
             composable(Destination.ManageCredits.route) {
@@ -618,6 +628,7 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     accountStorageUnreadable = state.accountStorageUnreadable,
                     onRetryStorage = viewModel::retryAccountStorage,
                     onReconnect = { usage?.account?.provider?.let { navController.navigate(Destination.AddAccount.of(it)) } },
+                    onOpenCliProxy = { navController.navigate(Destination.CliProxy.route) },
                     onRefresh = { accountId?.let(viewModel::refreshAccount) },
                     onConsumeResetCredit = { accountId?.let(viewModel::consumeResetCredit) },
                     onRemove = {

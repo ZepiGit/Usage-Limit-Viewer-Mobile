@@ -28,9 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Where the add-account flow currently is. */
 sealed interface AddAccountState {
@@ -237,28 +235,7 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                 val credentials = provider.completeLogin(challenge, typed)
                 val profile = provider.fetchProfile(credentials)
 
-                val existed = container.repository.accounts().any {
-                    it.provider == providerId && it.externalAccountId == profile.externalAccountId
-                }
-                val account = withContext(NonCancellable) {
-                    val saved = container.repository.upsertFromLogin(
-                        provider = providerId,
-                        externalAccountId = profile.externalAccountId,
-                        email = profile.email,
-                        displayName = profile.displayName,
-                        plan = profile.plan,
-                        attributes = profile.attributes,
-                    )
-                    try {
-                        // Store credentials only once the account row exists, so a crash cannot leave
-                        // a credential nothing references.
-                        container.credentialStore.save(saved.credentialReference, credentials)
-                    } catch (e: Exception) {
-                        if (!existed) container.repository.deleteAccount(saved.localId)
-                        throw e
-                    }
-                    saved
-                }
+                val account = container.directSignIn.store(providerId, profile, credentials)
 
                 container.syncEngine.syncAccount(account)
                 container.publication.cacheMoved()

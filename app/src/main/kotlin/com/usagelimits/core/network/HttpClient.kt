@@ -14,7 +14,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import okio.BufferedSink
 import java.io.File
 import java.io.IOException
@@ -40,7 +39,9 @@ data class HttpResponse(
 )
 
 /**
- * The app's only outbound HTTP path, for provider requests and update downloads alike.
+ * The app's outbound HTTP path, for provider requests and update downloads alike. Only requests to
+ * a CLIProxyAPI server leave elsewhere, in `CliProxyClient`; [request] is open so that a provider
+ * can read a synced account through that server.
  *
  * Enforces HTTPS for everything except the loopback OAuth callbacks (which are, by
  * definition, local and cannot be TLS), maps transport and status failures onto
@@ -49,10 +50,10 @@ data class HttpResponse(
  * No logging interceptor is installed in release builds and request bodies are never logged,
  * because provider requests can carry credentials.
  */
-class HttpClient(
+open class HttpClient(
     private val client: OkHttpClient = defaultClient(),
 ) {
-    suspend fun request(
+    open suspend fun request(
         url: String,
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
@@ -188,7 +189,9 @@ class HttpClient(
                     devicePoll && response.code in setOf(400, 403) -> HttpResponse(response.code, text)
                     response.code == 400 && badRequestMeansExpired ->
                         throw ProviderException.Unauthorized()
-                    else -> throw statusFailure(response)
+                    else -> throw statusFailure(
+                        response.code, response.header("Retry-After"), response.header("Date"),
+                    )
                 }
             }
         } catch (e: IOException) {
@@ -201,15 +204,13 @@ class HttpClient(
         }
     }
 
-    /** The failure every non-success status maps onto, shared by [request] and [download]. */
-    private fun statusFailure(response: Response): ProviderException = when {
-        response.code == 401 -> ProviderException.Unauthorized()
-        response.code == 403 -> ProviderException.Forbidden()
-        response.code == 429 -> ProviderException.RateLimited(
-            retryAfterMs = retryAfterMs(response.header("Retry-After"), response.header("Date")),
-        )
-        response.code >= 500 -> ProviderException.ServerError(response.code, "Provider returned ${response.code}")
-        else -> ProviderException.Unexpected("HTTP ${response.code}", statusCode = response.code)
+    /** The failure every non-success status maps onto. The header values are the raw ones. */
+    protected fun statusFailure(status: Int, retryAfter: String?, serverDate: String?): ProviderException = when {
+        status == 401 -> ProviderException.Unauthorized()
+        status == 403 -> ProviderException.Forbidden()
+        status == 429 -> ProviderException.RateLimited(retryAfterMs = retryAfterMs(retryAfter, serverDate))
+        status >= 500 -> ProviderException.ServerError(status, "Provider returned $status")
+        else -> ProviderException.Unexpected("HTTP $status", statusCode = status)
     }
 
     /**
@@ -232,7 +233,9 @@ class HttpClient(
                 ensureActive()
                 call.execute().use { response ->
                     requireSecure(response.request.url.toString())
-                    if (!response.isSuccessful) throw statusFailure(response)
+                    if (!response.isSuccessful) {
+                        throw statusFailure(response.code, response.header("Retry-After"), response.header("Date"))
+                    }
                     val body = response.body
                     val total = body.contentLength().takeIf { it >= 0 }
                     val digest = MessageDigest.getInstance("SHA-256")

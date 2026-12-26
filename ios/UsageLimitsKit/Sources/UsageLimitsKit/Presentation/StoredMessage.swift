@@ -53,6 +53,8 @@ public enum StoredMessage: Sendable, Equatable {
     /// Antigravity's project lookup came back empty. Carried by a `malformedResponse` sentence
     /// whose detail is advice the user can act on, so the detail gets a case of its own.
     case antigravityProjectMissing
+    /// The account fits several rows, so the sign-in was not stored.
+    case signInAmbiguous
 
     // Credits.
     case noKeyEntered
@@ -74,6 +76,20 @@ public enum StoredMessage: Sendable, Equatable {
     case accountNamesNoProvider
     case providerNotRegistered(id: String)
 
+    /// Any sentence about a CLIProxyAPI server or an account that is read through one.
+    case cliProxy(CliProxyMessage)
+    /// The management key is lost or the device cannot open it, so nothing was sent.
+    case cliProxyKeyUnreadable
+    /// The server's list was read, but the device could not store its accounts.
+    case cliProxyAccountsNotStored
+
+    static let cliProxyKeyUnreadableMessage = "The stored key could not be read. Enter it again."
+    static let cliProxyAccountsNotStoredMessage =
+        "The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again."
+
+    private static let cliProxyMessages = Dictionary(
+        uniqueKeysWithValues: CliProxyMessage.allCases.map { ($0.text, $0) })
+
     /// What `message` is, or `nil` when it is not one of the kit's own sentences.
     public static func classify(_ message: String) -> StoredMessage? {
         // `meansSignInExpired` is deliberately not used: it also accepts any text containing
@@ -85,6 +101,7 @@ public enum StoredMessage: Sendable, Equatable {
         }
 
         if let throttle = classifyRateLimit(message) { return throttle }
+        if let known = cliProxyMessages[message] { return .cliProxy(known) }
 
         switch message {
         case rateLimitedRequestMessage: return .rateLimitRequest
@@ -101,6 +118,9 @@ public enum StoredMessage: Sendable, Equatable {
         case "The sign-in was not completed in time.": return .signInTimedOut
         // Before the general malformed-response match below, which would also take it.
         case antigravityProjectMissingMessage: return .antigravityProjectMissing
+        case UsageLimitsContainer.ambiguousSignInMessage: return .signInAmbiguous
+        case cliProxyKeyUnreadableMessage: return .cliProxyKeyUnreadable
+        case cliProxyAccountsNotStoredMessage: return .cliProxyAccountsNotStored
         case "No key was entered.": return .noKeyEntered
         case "xAI has no prepaid balance for this team (HTTP 404). Check the team id, and that the team prepays.":
             return .xaiNoPrepaidBalance
@@ -180,6 +200,13 @@ public enum StoredMessage: Sendable, Equatable {
     /// not a restricted list, whose labels could hold the separator too.
     public static func display(_ message: String, word: (StoredMessage) -> String) -> String {
         parts(of: message).map { part in classify(part).map(word) ?? part }.joined(separator: " · ")
+    }
+
+    /// Whether a snapshot status is one of the sentences about CLIProxyAPI. It says nothing about
+    /// the account: a synced one can store any other sentence too (`ProviderAccount.isCliProxy`).
+    static func comesFromCliProxy(_ status: String?) -> Bool {
+        guard let status, let first = parts(of: status).first, case .cliProxy? = classify(first) else { return false }
+        return true
     }
 
     /// Splits a snapshot status into one or more sentences without splitting a window label.
