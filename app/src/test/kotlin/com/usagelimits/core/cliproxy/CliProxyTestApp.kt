@@ -236,6 +236,7 @@ internal class DirectClaude : UsageProvider {
     @Volatile
     var profileFailure: Exception? = null
     val profileReads = AtomicInteger()
+    var profileThread: Thread? = null
 
     /** The provider answers every request of the sign-in with 401. */
     @Volatile
@@ -252,6 +253,7 @@ internal class DirectClaude : UsageProvider {
     override suspend fun refresh(credentials: OAuthCredentials): OAuthCredentials =
         if (expired) throw ProviderException.Unauthorized() else error("Nothing expires here")
     override suspend fun fetchProfile(credentials: OAuthCredentials): ProviderProfile {
+        profileThread = Thread.currentThread()
         profileReads.incrementAndGet()
         profileFailure?.let { throw it }
         return profile

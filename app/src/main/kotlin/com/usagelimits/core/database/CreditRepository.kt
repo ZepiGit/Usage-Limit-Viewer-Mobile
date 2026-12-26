@@ -7,6 +7,10 @@ import com.usagelimits.core.model.CreditNumbers
 import com.usagelimits.core.model.CreditProviderId
 import com.usagelimits.core.model.CreditSnapshot
 import com.usagelimits.core.model.CreditStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.Serializable
@@ -27,6 +31,7 @@ class CreditRepository(
     private val dao: CreditDao,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val transactions: TransactionRunner = DirectTransactionRunner,
+    private val computation: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
     /** The persisted shape: amounts are decimal strings, `unlimited` is written only when true. */
@@ -43,9 +48,10 @@ class CreditRepository(
 
     fun observeEntries(): Flow<List<CreditEntry>> =
         combine(dao.observeAccounts(), dao.observeSnapshots()) { accounts, snapshots -> entries(accounts, snapshots) }
+            .flowOn(computation)
 
-    suspend fun entriesOnce(): List<CreditEntry> = transactions.inTransaction {
-        entries(dao.getAccounts(), dao.getSnapshots())
+    suspend fun entriesOnce(): List<CreditEntry> = withContext(computation) {
+        transactions.inTransaction { entries(dao.getAccounts(), dao.getSnapshots()) }
     }
 
     private fun entries(accounts: List<CreditAccountEntity>, snapshots: List<CreditSnapshotEntity>): List<CreditEntry> {
@@ -57,11 +63,11 @@ class CreditRepository(
         }
     }
 
-    suspend fun accounts(): List<CreditAccount> = dao.getAccounts().mapNotNull { it.toDomain() }
+    suspend fun accounts(): List<CreditAccount> = withContext(computation) { dao.getAccounts().mapNotNull { it.toDomain() } }
 
-    suspend fun account(id: String): CreditAccount? = dao.getAccount(id)?.toDomain()
+    suspend fun account(id: String): CreditAccount? = withContext(computation) { dao.getAccount(id)?.toDomain() }
 
-    suspend fun snapshot(accountId: String): CreditSnapshot? = dao.getSnapshot(accountId)?.toDomain()
+    suspend fun snapshot(accountId: String): CreditSnapshot? = withContext(computation) { dao.getSnapshot(accountId)?.toDomain() }
 
     internal suspend fun backgroundNotBefore(accountId: String): Long? =
         dao.backgroundNotBefore(accountId)

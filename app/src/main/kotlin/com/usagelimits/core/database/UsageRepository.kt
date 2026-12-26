@@ -17,6 +17,10 @@ import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.model.inOverviewOrder
 import com.usagelimits.core.model.confirmedResetWindowIds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -106,6 +110,7 @@ class UsageRepository(
     private val transactions: TransactionRunner = DirectTransactionRunner,
     /** Dates new accounts (ADR 0004) and bounds on-demand history reads. */
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val computation: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
     // Persisted shapes. Kept separate from the domain models so a UI-facing change (adding a
@@ -140,18 +145,30 @@ class UsageRepository(
     @Serializable
     private data class StoredAttributes(val values: Map<String, String> = emptyMap())
 
-    fun observeAccountUsage(): Flow<List<AccountUsage>> =
-        combine(accountDao.observeAll(), snapshotDao.observeAll()) { accounts, snapshots ->
-            accountUsage(accounts, snapshots)
-        }
+    fun observeAccountUsage(): Flow<List<AccountUsage>> = flow {
+        // Room invalidates both tables on a save. Retain only the last generation, per collector:
+        // a new reading for one account must not parse every other account's JSON again.
+        var previous = emptyMap<String, Decoded>()
+        emitAll(combine(accountDao.observeAll(), snapshotDao.observeAll()) { accounts, snapshots ->
+            val byAccount = snapshots.associateBy { it.accountId }
+            val next = HashMap<String, Decoded>(accounts.size)
+            accounts.mapNotNull { account ->
+                val id = account.localId
+                val reading = byAccount[id]
+                val old = previous[id]
+                val decoded = if (old != null && old.account == account && old.reading == reading) old
+                    else Decoded(account, reading, accountUsage(account, reading))
+                next[id] = decoded
+                decoded.usage
+            }.also { previous = next }
+        })
+    }.flowOn(computation)
 
-    private fun accountUsage(accounts: List<AccountEntity>, snapshots: List<UsageSnapshotEntity>): List<AccountUsage> {
-        val byAccount = snapshots.associateBy { it.accountId }
-        return accounts.mapNotNull { entity ->
-            val account = entity.toDomain()?.takeUnless { it.isCliProxyHidden } ?: return@mapNotNull null
-            val reading = byAccount[entity.localId]
-            AccountUsage(account, reading?.toDomain(account.provider), reading?.backgroundNotBefore)
-        }
+    private class Decoded(val account: AccountEntity, val reading: UsageSnapshotEntity?, val usage: AccountUsage?)
+
+    private fun accountUsage(entity: AccountEntity, reading: UsageSnapshotEntity?): AccountUsage? {
+        val account = entity.toDomain()?.takeUnless { it.isCliProxyHidden } ?: return null
+        return AccountUsage(account, reading?.toDomain(account.provider), reading?.backgroundNotBefore)
     }
 
     private val readRetries = MutableStateFlow(0L)
@@ -178,25 +195,29 @@ class UsageRepository(
     suspend fun accounts(): List<ProviderAccount> = allAccounts().filterNot { it.isCliProxyHidden }
 
     /** Hidden accounts too, for matching accounts, pins and restoring a backup. */
-    suspend fun allAccounts(): List<ProviderAccount> = accountDao.getAll().mapNotNull { it.toDomain() }
+    suspend fun allAccounts(): List<ProviderAccount> = withContext(computation) {
+        accountDao.getAll().mapNotNull { it.toDomain() }
+    }
 
     /** [allAccounts], observed. */
     fun observeAllAccounts(): Flow<List<ProviderAccount>> =
-        accountDao.observeAll().map { rows -> rows.mapNotNull { it.toDomain() } }
+        accountDao.observeAll().map { rows -> rows.mapNotNull { it.toDomain() } }.flowOn(computation)
 
-    suspend fun account(localId: String): ProviderAccount? =
+    suspend fun account(localId: String): ProviderAccount? = withContext(computation) {
         accountDao.getById(localId)?.toDomain()?.takeUnless { it.isCliProxyHidden }
+    }
 
-    suspend fun snapshot(accountId: String): UsageSnapshot? =
+    suspend fun snapshot(accountId: String): UsageSnapshot? = withContext(computation) {
         snapshotDao.getForAccount(accountId)?.toDomain(accountDao.getById(accountId)?.toDomain()?.provider)
+    }
 
     internal suspend fun backgroundNotBefore(accountId: String): Long? =
         snapshotDao.backgroundNotBefore(accountId)
 
     /** Snapshot of the whole cache, for widget rendering off the main thread. */
-    suspend fun accountUsageOnce(): List<AccountUsage> {
-        val snapshots = snapshotDao.getAll()
-        return accountUsage(accountDao.getAll(), snapshots)
+    suspend fun accountUsageOnce(): List<AccountUsage> = withContext(computation) {
+        val snapshots = snapshotDao.getAll().associateBy { it.accountId }
+        accountDao.getAll().mapNotNull { accountUsage(it, snapshots[it.localId]) }
     }
 
     /** Read only the requested account, including when it has not synced for several days. */

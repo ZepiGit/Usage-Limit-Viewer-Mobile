@@ -24,6 +24,8 @@ From the repository root:
 
 On Windows, use `gradlew.bat`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`; its application ID is `com.usagelimits.debug`, so it installs separately from release builds. Release output is `app/build/outputs/apk/release/app-release.apk`.
 
+For on-device performance checks use `./gradlew :app:assemblePerf` (`app/build/outputs/apk/perf/app-perf.apk`) or the `app-perf-replaces-debug` artifact from a manual Android workflow run. This optimized, non-debuggable APK **updates the debug install** in place, not the release. Do not uninstall first: doing so loses the data. Both verification builds use the public repository debug key, so install only trusted APKs and never distribute them as releases. The debug-only evidence receiver is not in perf.
+
 CI runs `:app:testDebugUnitTest :app:lintDebug`. Lint aborts on errors and writes HTML and XML reports under `app/build/reports/`. Existing warnings remain warnings, with no baseline hiding them.
 
 For interrupted test jobs, `android-verification-evidence` includes `test-diagnostics/test-events.tsv`, with each test's start and finish flushed independently of Gradle's buffered results. CI also takes one thread snapshot after ten minutes, limited to test workers descended from that Gradle invocation. This is diagnostic evidence, not a longer test deadline or a claim that a stalled test has been fixed.

@@ -58,7 +58,7 @@ import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowPresentation
 import com.usagelimits.core.model.presentation
-import com.usagelimits.core.settings.AppSettings
+import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ClaudeCodeMood
 import com.usagelimits.core.model.claudeCodeMoodAt
 import com.usagelimits.feature.settings.usageSyncStatus
@@ -80,7 +80,9 @@ import java.time.ZoneId
 /** The grid only: the shared header, empty state and final caption belong to OverviewScreen. */
 internal fun LazyListScope.overviewDials(
     entries: List<OverviewEntry>,
-    settings: AppSettings,
+    identities: Map<String, DialIdentity>,
+    mode: PercentDisplay,
+    interval: Int,
     nowMs: Long,
     zone: ZoneId,
     staleAfterMs: Long,
@@ -92,7 +94,6 @@ internal fun LazyListScope.overviewDials(
     if (entries.isEmpty()) return
     val columns = grid.columns
     val rowCount = (entries.size + columns) / columns
-    val identities = dialIdentities(entries.map { it.usage.account })
     items(
         count = rowCount,
         key = { row ->
@@ -124,7 +125,8 @@ internal fun LazyListScope.overviewDials(
                     val id = entry.usage.account.localId
                     key(id) {
                         OverviewDialTile(
-                            entry, settings, nowMs, zone, staleAfterMs, tile,
+                            remember(entry) { entry }, mode, interval,
+                            rememberRowTime(entry.usage, nowMs, zone, interval, staleAfterMs), zone, staleAfterMs, tile,
                             identity = identities.getValue(id), onClick = { onAccountClick(id) },
                         )
                     }
@@ -138,7 +140,8 @@ internal fun LazyListScope.overviewDials(
 @Composable
 internal fun OverviewDialTile(
     entry: OverviewEntry,
-    settings: AppSettings,
+    mode: PercentDisplay,
+    interval: Int,
     nowMs: Long,
     zone: ZoneId,
     staleAfterMs: Long,
@@ -157,7 +160,6 @@ internal fun OverviewDialTile(
         snapshot.status == SnapshotStatus.FAILED -> ReadingValidity.ERROR
         else -> entry.usage.validityOf(window, nowMs, staleAfterMs)
     }
-    val mode = settings.percentDisplay
     val presentation = window.presentation(validity, mode)
     val figure = percentFigureText(presentation.token)
     val identityLabel = when (identity) {
@@ -176,7 +178,7 @@ internal fun OverviewDialTile(
         else -> null
     }
     val message = storedStatusMessage(entry.usage, nowMs, hasWindows = window != null)
-    val sync = if (compact) null else usageSyncStatus(entry.usage, nowMs, settings.syncIntervalMinutes, zone)
+    val sync = if (compact) null else usageSyncStatus(entry.usage, nowMs, interval, zone)
     // A window with no figure speaks its Unknown label below; "dash remaining" would claim a quantity.
     val spokenFigure = if (presentation.hasFigure) "$figure ${stringResource(percentSpokenClauseRes(mode))}" else null
     val spokenHeadline = label?.let {

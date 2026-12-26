@@ -81,6 +81,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import com.usagelimits.ui.text.percentFigure
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -383,9 +385,11 @@ fun ConflictingAvailabilityNote(modifier: Modifier = Modifier) {
 
 /** The spoken and shown legend of each segment of [window]: what each part used. */
 @Composable
-fun segmentLegends(window: UsageWindow): List<String> = window.segments.map {
-    stringResource(R.string.usage_segment_legend, it.label,
-        percentFigureText(percentToken(it.usedPercent, exhausted = false, mode = PercentDisplay.LEFT)))
+fun segmentLegends(window: UsageWindow): List<String> = segmentLegends(window, LocalResources.current)
+
+internal fun segmentLegends(window: UsageWindow, resources: android.content.res.Resources): List<String> = window.segments.map {
+    resources.getString(R.string.usage_segment_legend, it.label,
+        percentFigure(percentToken(it.usedPercent, exhausted = false, mode = PercentDisplay.LEFT), resources))
 }
 
 /**

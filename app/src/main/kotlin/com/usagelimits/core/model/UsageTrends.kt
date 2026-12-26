@@ -24,7 +24,7 @@ object UsageTrends {
     // Eight days at five-minute intervals take 2,305 samples per window, including both endpoints.
     const val MAX_SAMPLES = 32_768
     private const val MAX_GAP_MS = 4 * HOUR_MS
-    private const val LOOKBACK_MS = 6 * HOUR_MS
+    internal const val LOOKBACK_MS = 6 * HOUR_MS
     private const val MIN_SPAN_MS = 10 * 60_000L
 
     fun samples(snapshot: UsageSnapshot): List<UsageSample> {

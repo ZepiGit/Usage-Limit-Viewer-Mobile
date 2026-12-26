@@ -23,6 +23,7 @@ import com.usagelimits.providers.UsageProvider
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.ui.ClaudeCameoState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -66,7 +67,7 @@ class SignInKeepAliveTest {
         val container = object : AppContainer(app) {
             override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to provider))
         }
-        return AddAccountViewModel(container)
+        return AddAccountViewModel(container, computation = Dispatchers.Main.immediate)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

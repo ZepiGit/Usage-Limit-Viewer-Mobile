@@ -148,9 +148,6 @@ interface UsageProvider {
     /** Reads current quota. The account is passed for provider-specific attributes. */
     suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult
 
-    /** True only for providers that expose real, user-consumable reset credits. */
-    val supportsResetCredits: Boolean get() = false
-
     /**
      * Spends one reset credit. Only ever called after an explicit, confirmed user action —
      * never by sync, and never automatically.

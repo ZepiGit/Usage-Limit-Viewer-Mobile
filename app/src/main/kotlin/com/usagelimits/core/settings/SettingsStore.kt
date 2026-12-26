@@ -14,6 +14,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.notifications.AlertPolicy
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -130,15 +133,28 @@ private val Context.dataStore by preferencesDataStore(
  * directly, and writes are transactional. Nothing sensitive is stored here — credentials live
  * in the Keystore-backed store.
  */
-class SettingsStore internal constructor(private val dataStore: DataStore<Preferences>) {
+class SettingsStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    computation: CoroutineDispatcher = Dispatchers.Default,
+) {
     constructor(context: Context) : this(context.applicationContext.dataStore)
 
     // Distinct, because the diagnostics below share this file: a timestamp written after
     // every sync would otherwise re-emit an unchanged AppSettings into every collector,
     // including the widgets' own observe flow.
-    val settings: Flow<AppSettings> = dataStore.data.map { it.toSettings() }.distinctUntilChanged()
+    private var decoded: Pair<Preferences, AppSettings>? = null
 
-    val diagnostics: Flow<SyncDiagnostics> = dataStore.data.map { it.toDiagnostics() }.distinctUntilChanged()
+    // DataStore snapshots are immutable. Reuse an identical snapshot across the activity, VM and
+    // publishers, but always read DataStore first: a new subscriber must never replay old settings.
+    @Synchronized
+    private fun settingsFor(prefs: Preferences): AppSettings {
+        decoded?.let { if (it.first === prefs) return it.second }
+        return prefs.toSettings().also { decoded = prefs to it }
+    }
+
+    val settings: Flow<AppSettings> = dataStore.data.map(::settingsFor).distinctUntilChanged().flowOn(computation)
+
+    val diagnostics: Flow<SyncDiagnostics> = dataStore.data.map { it.toDiagnostics() }.distinctUntilChanged().flowOn(computation)
 
     /** Last observed OS eligibility, not a display preference: it must not repaint widgets. */
     internal val statusIconEligibility: Flow<Boolean?> = dataStore.data

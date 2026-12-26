@@ -41,9 +41,6 @@ class XaiProvider(
 
     override val providerId = ProviderId.XAI
 
-    /** xAI has no reset-credit facility; the app does not invent one. */
-    override val supportsResetCredits = false
-
     /**
      * Accepts an endpoint only if it is an https URL on x.ai or a subdomain of it, and returns
      * it unchanged so callers can use the result directly.

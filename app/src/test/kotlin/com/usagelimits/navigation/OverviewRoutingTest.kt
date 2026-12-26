@@ -99,6 +99,7 @@ class OverviewRoutingTest {
     private lateinit var container: AppContainer
     private lateinit var accountReads: ControlledAccountReads
     private var controlAccountReads = false
+    private var registries = 0
     private val signInBegins = java.util.concurrent.atomic.AtomicInteger()
     private val loginChallenge: LoginChallenge = LoginChallenge.ApiKey("https://example.test", "Synthetic key")
     private lateinit var initialSettings: com.usagelimits.core.settings.AppSettings
@@ -128,8 +129,10 @@ class OverviewRoutingTest {
                 UsageRepository(if (controlAccountReads) accountReads else database.accountDao(), database.usageSnapshotDao(), transactions = transactions)
             }
             override val credentialStore = MemoryCredentialStore()
-            override val providerRegistry = ProviderRegistry(listOf(ProviderId.CODEX, ProviderId.ZAI, ProviderId.OPENCODE)
-                .associateWith { provider(it) })
+            override val providerRegistry by lazy {
+                registries++
+                ProviderRegistry(listOf(ProviderId.CODEX, ProviderId.ZAI, ProviderId.OPENCODE).associateWith { provider(it) })
+            }
             override val publication: Publication = object : Publication {
                 override suspend fun cacheMoved() = Unit
                 override suspend fun presentationChanged() { presentations.incrementAndGet() }
@@ -220,6 +223,8 @@ class OverviewRoutingTest {
         showShell()
         compose.waitDrained { shown("Remove account") }
         assertEquals("the request is consumed once", null, request)
+        assertTrue("cached Codex detail still offers reset credits", shown("Reset credits"))
+        assertEquals("cached detail does not build the provider registry", 0, registries)
     }
 
     @Test fun `a warm link opens the account over a filter that hides it, and back keeps that filter`() {

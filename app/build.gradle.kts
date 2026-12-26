@@ -88,6 +88,14 @@ android {
             signingConfig = if (releaseSigningConfigured) signingConfigs.getByName("release")
                 else signingConfigs.getByName("debug")
         }
+        create("perf") {
+            initWith(getByName("release"))
+            // Install over debug without losing the account database, Keystore or placed widgets.
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            matchingFallbacks += "release"
+        }
     }
 
     compileOptions {

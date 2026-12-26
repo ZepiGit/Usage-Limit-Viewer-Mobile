@@ -615,9 +615,7 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
             composable(Destination.AccountDetail.route) { entry ->
                 val accountId = entry.arguments?.getString("accountId")
                 val usage = state.accounts.firstOrNull { it.account.localId == accountId }
-                val supportsCredits = usage?.account?.provider
-                    ?.let { container.providerRegistry.forId(it)?.supportsResetCredits }
-                    ?: false
+                val supportsCredits = usage?.account?.provider?.supportsResetCredits == true
 
                 AccountDetailScreen(
                     usage = usage,

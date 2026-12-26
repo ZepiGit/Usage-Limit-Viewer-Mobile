@@ -73,12 +73,12 @@ class AccountStorageRecoveryTest {
         accounts = ControlledAccountReads(db.accountDao())
         snapshots = ControlledSnapshotReads(db.usageSnapshotDao())
         container = object : AppContainer(app) {
-            override val repository = UsageRepository(accounts, snapshots, transactions = RoomTransactionRunner(db))
+            override val repository = UsageRepository(accounts, snapshots, transactions = RoomTransactionRunner(db), computation = dispatcher)
             override val creditRepository = CreditRepository(object : CreditDao by db.creditDao() {
                 override fun observeAccounts() = flow {
                     for (read in creditReads) emit(read.getOrThrow())
                 }
-            }, transactions = RoomTransactionRunner(db))
+            }, transactions = RoomTransactionRunner(db), computation = dispatcher)
         }
         savedDisplay = runBlocking { container.settingsStore.settings.first().percentDisplay }
         vm = UsageViewModel(container, app, viewModelScope)

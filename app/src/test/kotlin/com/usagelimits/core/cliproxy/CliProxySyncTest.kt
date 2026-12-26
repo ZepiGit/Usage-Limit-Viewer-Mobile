@@ -585,7 +585,9 @@ class CliProxySyncTest {
         app.direct.profile = ProviderProfile("uuid-one", "ada@example.test", null, "Pro", mapOf("workspace" to "org-one"))
         app.server.add("a", organization = "org-one")
         app.server.add("b", organization = "org-two")
+        val caller = Thread.currentThread()
         app.connect()
+        assertNotEquals("parse the profile away from the settings caller", caller, checkNotNull(app.direct.profileThread))
         val (direct, synced) = app.repository.accounts().partition { !it.isCliProxy }
         assertEquals("org-one", direct.single { it.localId == own.localId }.attributes["workspace"])
         assertEquals("org-two", synced.single().attributes["workspace"])

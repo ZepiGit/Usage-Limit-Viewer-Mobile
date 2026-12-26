@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface AddCreditState {
     data object Idle : AddCreditState
@@ -52,11 +54,14 @@ class AddCreditViewModel(
         _state.value = AddCreditState.Validating
         viewModelScope.launch {
             _state.value = try {
-                val account = container.creditAccounts.add(
-                    provider = provider, key = key, label = label, region = region, teamId = teamId,
-                    lowThreshold = (threshold as? ThresholdInput.Value)?.amount,
-                )
-                container.publication.cacheMoved()
+                val account = withContext(Dispatchers.Default) {
+                    val account = container.creditAccounts.add(
+                        provider = provider, key = key, label = label, region = region, teamId = teamId,
+                        lowThreshold = (threshold as? ThresholdInput.Value)?.amount,
+                    )
+                    container.publication.cacheMoved()
+                    account
+                }
                 AddCreditState.Added(account.label)
             } catch (e: CancellationException) {
                 throw e

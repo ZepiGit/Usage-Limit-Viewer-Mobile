@@ -233,6 +233,14 @@ class UsageViewModel internal constructor(
         }
     }
 
+    // One dispatcher boundary around the entire pass, including the comparison and its
+    // non-cancellable final publication. No dispatch gap between an early publish and its record.
+    private suspend fun <T> manualRefresh(pass: suspend (publish: suspend () -> Unit) -> T): T =
+        withContext(Dispatchers.Default) {
+            SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
+            SyncWorker.publishingPass(container, SyncWorker.cachedState(container), pass)
+        }
+
     fun refresh() {
         if (state.value.accountStorageUnreadable) {
             retryAccountStorage()
@@ -242,20 +250,17 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             refreshing.value = true
             try {
-                SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                SyncWorker.publishingPass(container, SyncWorker.cachedState(container)) { publish ->
-                    val (server, outcomes) = container.fullSync.all(publish = publish)
-                        .partition { it.accountId == CliProxySync.SERVER_ID }
-                    val failures = outcomes.count { !it.success }
-                    val notStored = server.firstOrNull { it.accountsNotStored }
-                    transientMessage.value = when {
-                        notStored != null -> serverFailure(notStored)
-                        failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
-                        outcomes.isEmpty() -> null
-                        failures == 0 -> null
-                        failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
-                        else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
-                    }
+                val results = manualRefresh { publish -> container.fullSync.all(publish = publish) }
+                val (server, outcomes) = results.partition { it.accountId == CliProxySync.SERVER_ID }
+                val failures = outcomes.count { !it.success }
+                val notStored = server.firstOrNull { it.accountsNotStored }
+                transientMessage.value = when {
+                    notStored != null -> serverFailure(notStored)
+                    failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
+                    outcomes.isEmpty() -> null
+                    failures == 0 -> null
+                    failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
+                    else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -284,11 +289,8 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             refreshing.value = true
             try {
-                SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                SyncWorker.publishingPass(container, SyncWorker.cachedState(container)) { publish ->
-                    val outcome = container.fullSync.account(accountId, publish)
-                    if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
-                }
+                val outcome = manualRefresh { publish -> container.fullSync.account(accountId, publish) }
+                if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -313,21 +315,22 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             _resetCreditInFlight.value = accountId
             try {
-                val account = container.repository.account(accountId) ?: return@launch
-                // It has no sign-in in the app to spend a credit with.
-                if (account.isCliProxy) return@launch
-                val provider = container.providerRegistry.forId(account.provider) ?: return@launch
-                if (!provider.supportsResetCredits) return@launch
+                val outcome = withContext(Dispatchers.Default) {
+                    val account = container.repository.account(accountId) ?: return@withContext null
+                    // It has no sign-in in the app to spend a credit with.
+                    if (account.isCliProxy) return@withContext null
+                    val provider = container.providerRegistry.forId(account.provider) ?: return@withContext null
+                    if (!account.provider.supportsResetCredits) return@withContext null
 
-                val credentials = container.syncEngine.validCredentials(account)
-                provider.consumeResetCredit(account, credentials)
+                    val credentials = container.syncEngine.validCredentials(account)
+                    provider.consumeResetCredit(account, credentials)
 
-                // The spend has HAPPENED at the provider from here on. The follow-up sync is
-                // what makes it visible, and it can fail on its own — and when it does, the
-                // message must not say "applied" over a card still showing the pre-spend quota
-                // and an unspent-looking credit, or the user will try again.
-                val outcome = container.syncEngine.syncAccount(account)
-                container.publication.cacheMoved()
+                    // The spend has HAPPENED at the provider from here on. The follow-up sync is
+                    // what makes it visible, and it can fail on its own — and when it does, the
+                    // message must not say "applied" over a card still showing the pre-spend quota
+                    // and an unspent-looking credit, or the user will try again.
+                    container.syncEngine.syncAccount(account).also { container.publication.cacheMoved() }
+                } ?: return@launch
                 transientMessage.value = if (outcome.success) {
                     appContext.getString(R.string.message_reset_applied)
                 } else {

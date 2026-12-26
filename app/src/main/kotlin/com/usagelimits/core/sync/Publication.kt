@@ -10,7 +10,12 @@ import com.usagelimits.statusicon.StatusIconPublisher
 import com.usagelimits.widget.WidgetPresentationWorker
 import com.usagelimits.widget.WidgetUpdater
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The two events that change what the app publishes outside its own screens.
@@ -55,6 +60,7 @@ internal class OutOfAppPublication(
      */
     private val publishStatusIcons: suspend (restoreDismissed: Boolean) -> Unit,
     private val publishAlerts: suspend () -> Unit,
+    private val computation: CoroutineDispatcher = Dispatchers.Default,
 ) : Publication {
     constructor(
         context: Context,
@@ -85,14 +91,23 @@ internal class OutOfAppPublication(
         },
     )
 
-    override suspend fun cacheMoved() {
+    // Queue before dispatching: the pool may otherwise start a later publication first.
+    private val sequence = Mutex()
+
+    private suspend fun inOrder(publish: suspend () -> Unit) = sequence.withLock {
+        withContext(computation) { publish() }
+    }
+
+    override suspend fun cacheMoved() = inOrder {
         publishPresentation(cacheMoved = true)
         bestEffort("alerts", publishAlerts)
     }
 
-    override suspend fun presentationChanged() = publishPresentation(cacheMoved = false)
+    override suspend fun presentationChanged() = inOrder { publishPresentation(cacheMoved = false) }
 
-    override suspend fun notificationsAllowedAgain() = bestEffort("status icons") { publishStatusIcons(true) }
+    override suspend fun notificationsAllowedAgain() = inOrder {
+        bestEffort("status icons") { publishStatusIcons(true) }
+    }
 
     private suspend fun publishPresentation(cacheMoved: Boolean) {
         bestEffort("repaint", repaint)

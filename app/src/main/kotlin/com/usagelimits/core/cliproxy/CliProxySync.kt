@@ -20,6 +20,7 @@ import com.usagelimits.providers.claude.ClaudeUsageParser
 import com.usagelimits.providers.codex.CodexProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -381,7 +382,8 @@ internal class CliProxySync(
     ): CliProxyConnectResult? {
         val pass = contained("starting a pass") { newPass(trigger, requests) } ?: return null
         try {
-            contained("a pass") { pass.execute(listed) }
+            // Settings starts on Main. Acquire the pass lock first and keep the final publish on cancellation.
+            withContext(Dispatchers.Default) { contained("a pass") { pass.execute(listed) } }
         } finally {
             if (pass.wrote) withContext(NonCancellable) { publish() }
         }
