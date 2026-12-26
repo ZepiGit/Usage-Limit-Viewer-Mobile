@@ -224,11 +224,16 @@ enum CliProxySignIn {
             // one account can have been stored under the other of the two.
             let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
             let subjects = renamed.map(CliProxySubject.init(row:))
-            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID, .restoredAddress])[0] {
-                return renamed[match]
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID])[0] { return renamed[match] }
+            // The id says more than an address, so an unsigned row leaves the sign-in to the synced one
+            // the last step finds.
+            let idIsSynced = CliProxySubject.match([signIn], syncedSubjects, tiers: [.stableID])[0] != nil
+            func rowByAddress(_ tier: CliProxyTier) -> CliProxyRow? {
+                guard let match = CliProxySubject.match([signIn], subjects, tiers: [tier])[0] else { return nil }
+                return idIsSynced && renamed[match].kind == .unsigned ? nil : renamed[match]
             }
-            if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0],
-               !isInDoubt(renamed[match]) { return renamed[match] }
+            if let row = rowByAddress(.restoredAddress) { return row }
+            if let row = rowByAddress(.email), !isInDoubt(row) { return row }
         }
 
         let partner = CliProxySubject.match([signIn], syncedSubjects, tiers: tiers)[0]

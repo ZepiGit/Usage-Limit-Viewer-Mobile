@@ -228,8 +228,14 @@ internal object CliProxySignIn {
             val underAddress = stored.filter { isAddress(externalId) || isAddress(it.externalId) }
             val subjects = underAddress.map(::subjectOf)
             fun match(tier: CliProxyTier) = matchSubjects(listOf(signIn), subjects, listOf(tier)).single()
-            (match(CliProxyTier.STABLE_ID) ?: match(CliProxyTier.RESTORED_ADDRESS))?.let { return underAddress[it] }
-            match(CliProxyTier.EMAIL)?.let { unlessInDoubt(underAddress[it]) }?.let { return it }
+            match(CliProxyTier.STABLE_ID)?.let { return underAddress[it] }
+            // The id says more than an address, so an unsigned row leaves the sign-in to the synced one (e) finds.
+            val idIsSynced =
+                matchSubjects(listOf(signIn), synced.map(::subjectOf), listOf(CliProxyTier.STABLE_ID)).single() != null
+            fun rowByAddress(tier: CliProxyTier) = match(tier)?.let(underAddress::get)
+                ?.takeUnless { idIsSynced && it.kind == CliProxyRowKind.UNSIGNED }
+            rowByAddress(CliProxyTier.RESTORED_ADDRESS)?.let { return it }
+            rowByAddress(CliProxyTier.EMAIL)?.let(::unlessInDoubt)?.let { return it }
         }
         // (e)
         val tiers = if (doubt) CliProxyTier.MATCH - CliProxyTier.EMAIL else CliProxyTier.MATCH
