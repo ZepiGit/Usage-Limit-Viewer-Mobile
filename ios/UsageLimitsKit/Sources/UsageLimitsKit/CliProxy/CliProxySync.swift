@@ -652,9 +652,9 @@ actor CliProxySync: CliProxyService {
             shown.filter { ($0.group.unconfirmed || $0.group.unresolved) && !$0.group.needsSignIn }.map { $0.id })
         // Nothing else ends an old hint while a rate-limit pause holds back the usage.
         let signedIn = seen.subtracting(needsSignIn).subtracting(uncertain)
-        // Visible accounts this list says nothing certain about keep what was known.
-        let hidden = Set(plan.hiddenRowIDs)
-        let unsettled = Set(stored.values.filter(\.isCliProxy).map(\.id)).subtracting(seen).subtracting(hidden)
+        // Accounts this list says nothing certain about keep what was known. So do hidden ones: a file
+        // that comes back does not always say at once whose it is.
+        let unsettled = Set(stored.values.filter(\.isCliProxy).map(\.id)).subtracting(seen)
         let unsupported = Dictionary(grouping: listing.unsupported.filter(\.enabled), by: { CliProxyText($0.type) })
             .map { CliProxyServerState.Unsupported(type: $0.key.text, count: $0.value.count) }
             .sorted { CliProxyText.precedes($0.type, $1.type) }

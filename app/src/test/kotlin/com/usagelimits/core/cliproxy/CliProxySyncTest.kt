@@ -1316,6 +1316,29 @@ class CliProxySyncTest {
         assertEquals("identified", listOf(Status.SYNCED), app.statuses())
     }
 
+    @Test fun `a needed sign-in is still known when a hidden account comes back unidentified`() = run { app ->
+        app.server.add(needsSignIn = true)
+        val identity = app.server.identities.getValue("index-a")
+        app.server.identities.clear()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+
+        app.server.files = listOf(app.server.entry("a", disabled = true, needsSignIn = true))
+        app.pass()
+        assertEquals(listOf(Status.HIDDEN), app.statuses())
+
+        app.server.files = listOf(app.server.entry("a"))
+        app.server.usageAnswer = app.server.delivered(500, "")
+        app.pass()
+        assertEquals("the same account is back", listOf(id), app.repository.accounts().map { it.localId })
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, app.repository.snapshot(id)!!.connectionStatus)
+        assertEquals("settings say the same", listOf(Status.NEEDS_SIGN_IN), app.statuses())
+
+        app.server.identities["index-a"] = identity
+        app.pass()
+        assertEquals("identified", listOf(Status.SYNCED), app.statuses())
+    }
+
     @Test fun `a refused identity request says nothing about the sign-in`() = run { app ->
         app.server.add(writtenAt = "one")
         app.connect()

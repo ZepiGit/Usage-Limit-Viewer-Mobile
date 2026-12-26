@@ -650,6 +650,16 @@ internal class CliProxySubject(
     private fun differ(a: String?, b: String?) = a != null && b != null && a != b
 }
 
+/**
+ * Whether the digest in [externalId] only repeats its address. A Claude sign-in without an
+ * organization is stored that way when the plain address is taken, so it names no organization.
+ */
+internal fun isDigestOfItsAddress(provider: ProviderId, externalId: String): Boolean {
+    val plain = externalId.substringBefore('/')
+    if (provider != ProviderId.CLAUDE || '@' !in plain || plain.length == externalId.length) return false
+    return comparedEmail(plain)?.let(::shortDigest) == externalId.substring(plain.length + 1)
+}
+
 /** A row with what its external id and label say about it (rowRule, unsignedRule). */
 internal fun subjectOf(row: CliProxyRow): CliProxySubject {
     if (row.kind == CliProxyRowKind.SYNCED) {
@@ -666,7 +676,11 @@ internal fun subjectOf(row: CliProxyRow): CliProxySubject {
             row.identity
         },
         credentialIds = row.credentialIds,
-        hintedDigest = if (unsigned && slash >= 0) row.externalId.substring(slash + 1) else null,
+        hintedDigest = if (unsigned && slash >= 0 && !isDigestOfItsAddress(row.identity.provider, row.externalId)) {
+            row.externalId.substring(slash + 1)
+        } else {
+            null
+        },
         hintedMask = if (unsigned) maskIn(row.label) else null,
         project = row.project,
     )

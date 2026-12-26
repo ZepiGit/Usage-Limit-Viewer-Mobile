@@ -105,7 +105,8 @@ enum CliProxySignIn {
         // An account with a digest says which organization or member it is, so one without must
         // not take its row first.
         let open = backups.indices.filter { targets[$0] == nil }
-        for index in open.filter({ subjects[$0].hintedDigest != nil }) + open.filter({ subjects[$0].hintedDigest == nil }) {
+        func hasDigest(_ index: Int) -> Bool { CliProxyExternalID(backups[index].externalID).digest != nil }
+        for index in open.filter(hasDigest) + open.filter({ !hasDigest($0) }) {
             place(index, in: relative(of: subjects[index], rows: candidates(index)))
             if targets[index] == nil {
                 // Every row counts here, also one that another account got.
@@ -162,7 +163,7 @@ enum CliProxySignIn {
     /// Whether the external ids name two organizations, where the row itself does not know its own.
     private static func hasAnotherDigest(_ row: CliProxyRow, than backup: CliProxySubject) -> Bool {
         guard row.identity.workspace == nil, let wanted = backup.hintedDigest,
-              let digest = CliProxyExternalID(row.externalID).digest else { return false }
+              let digest = CliProxyExternalID(row.externalID).hint(for: row.identity.provider) else { return false }
         return CliProxyText(digest) != wanted
     }
 
@@ -179,13 +180,14 @@ enum CliProxySignIn {
         let synced = rows.filter { $0.kind == .synced }
         let syncedSubjects = synced.map(CliProxySubject.init(row:))
         var tiers = CliProxyTier.match
-        /// DOUBT, for a stored row that only the address found. A synced account with this address that
-        /// is another one could have signed in as well, and then the address decides nothing.
+        /// DOUBT, for a stored row that only the address found. Any other account with this address that
+        /// is not the same one could have signed in as well, and then the address decides nothing.
         func isInDoubt(_ row: CliProxyRow) -> Bool {
             guard signIn.identity.provider != .codex, row.kind != .synced else { return false }
             let subject = CliProxySubject(row: row)
-            guard syncedSubjects.contains(where: {
-                signIn.matches($0, in: [.email]) && $0.conflicts(with: subject)
+            guard rows.contains(where: {
+                let other = CliProxySubject(row: $0)
+                return other.id != subject.id && signIn.matches(other, in: [.email]) && other.conflicts(with: subject)
             }) else { return false }
             tiers = [.key, .stableID, .credential]
             return true

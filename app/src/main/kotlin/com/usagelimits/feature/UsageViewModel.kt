@@ -202,7 +202,7 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                publishingRefresh { publish ->
+                SyncWorker.publishingPass(container, SyncWorker.cachedState(container)) { publish ->
                     val (server, outcomes) = container.fullSync.all(publish = publish)
                         .partition { it.accountId == CliProxySync.SERVER_ID }
                     val failures = outcomes.count { !it.success }
@@ -229,29 +229,6 @@ class UsageViewModel internal constructor(
         }
     }
 
-    /**
-     * Runs [refresh] and publishes. If it is interrupted, for example because the screen is gone, it can
-     * have stored something since it last published, such as accounts the server's list hides; without
-     * that nothing is published then.
-     */
-    private suspend fun publishingRefresh(refresh: suspend (publish: suspend () -> Unit) -> Unit) {
-        suspend fun cached() = container.repository.accountUsageOnce() to container.creditRepository.entriesOnce()
-        var published = cached()
-        var finished = false
-        SyncWorker.publishingEvenIfCancelled(
-            sync = {
-                refresh {
-                    // Read first, so that whatever is stored during the publication counts as new.
-                    val current = cached()
-                    container.publication.cacheMoved()
-                    published = current
-                }
-                finished = true
-            },
-            publish = { if (finished || cached() != published) container.publication.cacheMoved() },
-        )
-    }
-
     /** A failure of the CLIProxyAPI server itself, which no account shows. */
     private fun serverFailure(outcome: SyncOutcome): String =
         outcome.message?.let { storedMessageText(appContext.resources, it) }
@@ -267,7 +244,7 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                publishingRefresh { publish ->
+                SyncWorker.publishingPass(container, SyncWorker.cachedState(container)) { publish ->
                     val outcome = container.fullSync.account(accountId, publish)
                     if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
                 }

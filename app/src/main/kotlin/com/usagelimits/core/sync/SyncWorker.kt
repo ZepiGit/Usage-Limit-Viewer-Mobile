@@ -22,6 +22,7 @@ import androidx.work.workDataOf
 import com.usagelimits.UsageLimitsApp
 import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.settings.AppSettings
 import kotlinx.coroutines.CancellationException
@@ -108,15 +109,12 @@ class SyncWorker(
         if (manual) reconcileForManualRefresh(applicationContext, container.settingsStore.settings)
         container.settingsStore.recordSyncAttempt(now)
 
-        return publishingEvenIfCancelled(
-            sync = {
-                // Credit accounts and the CLIProxyAPI server ride the same pass. Each is isolated, so
-                // a bad key costs one line.
-                container.fullSync.all(automatic = !manual) { container.publication.cacheMoved() }
-                    .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
-            },
-            publish = { container.publication.cacheMoved() },
-        )
+        return publishingPass(container, publishedState = null) { publish ->
+            // Credit accounts and the CLIProxyAPI server ride the same pass. Each is isolated, so
+            // a bad key costs one line.
+            container.fullSync.all(automatic = !manual, publish = publish)
+                .also { container.settingsStore.recordSyncFinished(System.currentTimeMillis()) }
+        }
     }
 
     companion object {
@@ -171,6 +169,41 @@ class SyncWorker(
             sync()
         } finally {
             withContext(NonCancellable) { publish() }
+        }
+
+        /** Everything a pass stores that is shown outside the app. */
+        internal suspend fun cachedState(container: AppContainer): Pair<List<AccountUsage>, List<CreditEntry>> =
+            container.repository.accountUsageOnce() to container.creditRepository.entriesOnce()
+
+        /**
+         * Runs [pass] and publishes. If it is interrupted, for example because the screen is gone or
+         * the system stops the worker, it publishes only when the stored state differs from the one it
+         * last published, for example because the server's list hides accounts. Until its first
+         * publication [publishedState] counts as that one; with null an interrupted pass that has not
+         * published yet always does.
+         */
+        internal suspend fun <T> publishingPass(
+            container: AppContainer,
+            publishedState: Pair<List<AccountUsage>, List<CreditEntry>>?,
+            pass: suspend (publish: suspend () -> Unit) -> T,
+        ): T {
+            var published = publishedState
+            var finished = false
+            return publishingEvenIfCancelled(
+                sync = {
+                    pass {
+                        // Read first, so that whatever is stored during the publication counts as new.
+                        val current = cachedState(container)
+                        container.publication.cacheMoved()
+                        published = current
+                    }.also { finished = true }
+                },
+                publish = {
+                    if (finished || published == null || cachedState(container) != published) {
+                        container.publication.cacheMoved()
+                    }
+                },
+            )
         }
 
         /**

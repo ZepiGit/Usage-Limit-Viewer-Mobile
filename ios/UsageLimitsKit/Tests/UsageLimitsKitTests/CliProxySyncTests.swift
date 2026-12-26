@@ -510,8 +510,7 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(repaired, [.synced])
     }
 
-    /// Take the rows for `signedIn` in `reconcile` from the stored `needsSignInRowIDs`: that mark is
-    /// gone after the account was hidden, and the hint stays.
+    /// Break `signedIn` in `AccountRepository.merge`: the account comes back with the old hint.
     func testAnAccountRepairedWhileItWasHiddenAsksForNoSignIn() async throws {
         let app = try await connected()
         await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }])
@@ -526,6 +525,32 @@ final class CliProxySyncTests: XCTestCase {
         let back = try await app.refresh()
         XCTAssertEqual(back.map(\.account.id), needed.map(\.account.id))
         XCTAssertEqual(back.first?.snapshot?.connectionStatus, .unknown)
+    }
+
+    /// Take the hidden rows out of `unsettled` in `reconcile`: Settings says synced, while the account
+    /// still asks for the sign-in.
+    func testANeededSignInIsRememberedWhileTheAccountIsHidden() async throws {
+        let needy = ServerFile.one.with { $0.needsSignIn = true }
+        let app = try await connected([needy])
+        func statuses() async -> [CliProxyAccountEntry.Status] { await app.cliProxy.state().accounts.map(\.status) }
+        await world.set(files: [needy.with { $0.disabled = true }])
+        let none = try await app.refresh()
+        XCTAssertEqual(none.count, 0)
+        let hidden = await statuses()
+        XCTAssertEqual(hidden, [.hidden])
+
+        await world.set(files: [.one])
+        await world.fail(profiles: ["one.json"])
+        await world.fail(usages: ["one.json"])
+        let back = try await app.refresh()
+        XCTAssertEqual(back.map { $0.snapshot?.connectionStatus }, [.reconnectRequired])
+        let marked = await statuses()
+        XCTAssertEqual(marked, [.needsSignIn])
+
+        await world.fail(profiles: [])
+        _ = try await app.refresh()
+        let identified = await statuses()
+        XCTAssertEqual(identified, [.synced])
     }
 
     func testARefreshAfterASignInReadsAccountsInARateLimitPause() async throws {
@@ -1652,6 +1677,30 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
+    /// Look only at synced rows in `isInDoubt`: the sign-in, which can be that of the second account,
+    /// replaces the credential of the first.
+    func testASignInThatCouldBeAnotherDirectAccountReplacesNoCredential() async throws {
+        let app = app()
+        var known: [ProviderAccount] = []
+        for (stableID, organization) in [("", "org-one"), ("uuid-two", "org-two")] {
+            await world.set(direct: ServerFile.one.with { ($0.stableID, $0.organization) = (stableID, organization) })
+            let account = try await signIn(app)
+            try await vault.save(OAuthCredentials(accessToken: organization), reference: account.credentialReference)
+            known.append(account)
+        }
+        XCTAssertEqual(known.map(\.externalAccountID), ["ada@example.test", "uuid-two"])
+
+        await world.set(direct: ServerFile.one.with { ($0.stableID, $0.organization) = ("", "") })
+        let third = try await signIn(app)
+        for (account, token) in zip(known, ["org-one", "org-two"]) {
+            let kept = try await vault.load(reference: account.credentialReference)
+            XCTAssertEqual(kept?.accessToken, token)
+        }
+        let left = await ids(app)
+        XCTAssertEqual(left.sorted(), (known.map(\.id) + [third.id]).sorted())
+        XCTAssertEqual(left.count, 3)
+    }
+
     /// Break the address step in `CliProxySignIn.find`: the second sign-in makes a second entry.
     func testAnIDThatAppearsOrIsMissingMakesNoSecondEntry() async throws {
         let named = ServerFile.one
@@ -2605,11 +2654,13 @@ final class CliProxySyncTests: XCTestCase {
         )] = [
             (.claude, address, ["stableId": "uuid-one"], "uuid-one", ["local"]),
             (.claude, "uuid-one", [:], address, ["local"]),
+            // The digest is that of the address itself, so it names no other organization.
+            (.claude, "uuid-one", ["workspace": "org-one"], address + "/" + CreditAccount.shortDigest(address), ["local"]),
             // No server syncs these, so only the whole external id counts, as in their sign-in.
             (.devin, "user-one", [:], address, ["devin:" + address, "local"]), (.devin, address, [:], address, ["local"]),
         ]
         for (provider, external, attributes, backup, expected) in cases {
-            let name = "\(provider.rawValue), \(external)"
+            let name = "\(provider.rawValue), \(external), \(backup)"
             let app = app()
             try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "local")
             func account(_ id: String, _ external: String, _ attributes: [String: String] = [:]) -> ProviderAccount {

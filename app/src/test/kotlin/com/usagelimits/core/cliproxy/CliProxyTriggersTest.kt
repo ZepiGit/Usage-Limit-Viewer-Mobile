@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.usagelimits.UsageLimitsApp
 import com.usagelimits.core.auth.OAuthCredentials
@@ -26,10 +27,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -253,6 +256,35 @@ class CliProxyTriggersTest {
                 scope.join()
                 assertEquals("the reading is stored", 1, container.repository.snapshot(own.localId)!!.windows.size)
                 assertEquals(earlier + 1, publications.value)
+            }
+        } finally {
+            server.releaseAll()
+        }
+    }
+
+    @Test fun `stopping the worker after the direct reading was published publishes nothing more`() =
+        assertEquals(1, publicationsOfStoppedWorker {})
+
+    @Test fun `stopping the worker publishes what was stored since the direct reading was published`() =
+        assertEquals(2, publicationsOfStoppedWorker {
+            container.repository.upsertFromLogin(ProviderId.CLAUDE, "uuid-three", null, "Later", null, emptyMap())
+        })
+
+    /** Stops the worker while the server still holds its list; [meanwhile] runs after the early publication. */
+    private fun publicationsOfStoppedWorker(meanwhile: suspend () -> Unit): Int = runBlocking {
+        val own = signedIn()
+        server.held = ScriptedServer.LIST
+        try {
+            withTimeout(10_000) {
+                val earlier = publications.value
+                val worker = TestListenableWorkerBuilder<SyncWorker>(app).build()
+                val pass = launch { worker.doWork() }
+                server.arrived.receive()
+                publications.first { it > earlier }
+                meanwhile()
+                pass.cancelAndJoin()
+                assertEquals("the reading is stored", 1, container.repository.snapshot(own.localId)!!.windows.size)
+                publications.value - earlier
             }
         } finally {
             server.releaseAll()

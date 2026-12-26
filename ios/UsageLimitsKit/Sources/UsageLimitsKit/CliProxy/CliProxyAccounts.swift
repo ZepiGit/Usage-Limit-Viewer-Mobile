@@ -538,6 +538,15 @@ struct CliProxyExternalID: Sendable {
         plain = String(scalars[..<slash])
         digest = String(scalars[scalars.index(after: slash)...])
     }
+
+    /// The digest as far as it says something about the account. A Claude sign-in that names no
+    /// organization is stored under its address with the digest of that same address when the plain
+    /// address is taken, and that digest names no organization.
+    func hint(for provider: ProviderID) -> String? {
+        if provider == .claude, plain.unicodeScalars.contains("@"), let address = CliProxyText.email(plain),
+           digest == CreditAccount.shortDigest(address.text) { return nil }
+        return digest
+    }
 }
 
 /// KEY. An unknown workspace is part of it, so two keys without one are equal.
@@ -619,7 +628,7 @@ struct CliProxySubject: Sendable {
         let isUnsigned = row.kind == .unsigned
         self.init(
             id: row.id, identity: identity, credentialIDs: row.credentialIDs,
-            hintedDigest: isUnsigned ? external.digest : nil,
+            hintedDigest: isUnsigned ? external.hint(for: identity.provider) : nil,
             hintedMask: isUnsigned ? row.label.flatMap(Self.mask(label:)) : nil, project: row.project)
     }
 

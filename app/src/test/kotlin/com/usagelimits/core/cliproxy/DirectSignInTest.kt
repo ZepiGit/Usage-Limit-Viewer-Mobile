@@ -579,6 +579,28 @@ class DirectSignInTest {
         assertEquals("first-token", app.credentials.items.getValue(ada.credentialReference).accessToken)
     }
 
+    @Test fun `a sign-in that could be one of two direct accounts changes neither`() = run { app ->
+        suspend fun signInWithoutId(token: String, organization: String?) = app.signIn.store(
+            ProviderId.CLAUDE,
+            ProviderProfile(
+                "ada@example.test", "ada@example.test", null, "Pro",
+                organization?.let { mapOf("workspace" to it) }.orEmpty(),
+            ),
+            OAuthCredentials(token, null, null, null),
+        )
+        val first = signInWithoutId("first-token", "org-one")
+        val second = app.signIn(account = "uuid-two", organization = "org-two")
+        val before = app.repository.allAccounts()
+        assertEquals(2, before.size)
+
+        val new = signInWithoutId("new-token", null)
+
+        assertEquals("first-token", app.credentials.items.getValue(first.credentialReference).accessToken)
+        assertEquals("direct-token", app.credentials.items.getValue(second.credentialReference).accessToken)
+        assertFalse("a third entry", new.localId in before.map { it.localId })
+        assertEquals(before, app.repository.allAccounts().filter { it.localId != new.localId })
+    }
+
     @Test fun `a restore of a provider no server syncs compares the whole external id only`() = run { app ->
         val own = app.signIn.store(
             ProviderId.DEVIN, ProviderProfile("user-one", "ada@example.test", null, null),
