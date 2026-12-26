@@ -175,7 +175,7 @@ class OverviewOrderingTest {
         compose.onNodeWithText("Needs attention").assertDoesNotExist()
     }
 
-    private fun handle(id: String) = compose.onNodeWithContentDescription("Move $id")
+    private fun handle(id: String) = compose.onNodeWithContentDescription("Move OpenAI Codex ${id.first()}***@example.invalid")
 
     private fun step(id: String, action: String) {
         val move = handle(id).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == action }

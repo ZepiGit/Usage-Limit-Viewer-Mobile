@@ -15,6 +15,7 @@ import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.AccountDao
 import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.RoomTransactionRunner
+import com.usagelimits.core.database.TransactionRunner
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.ProviderId
@@ -61,8 +62,10 @@ class UsageViewModelStorageFailureTest {
     private var accountListReadFails = false
     private var accountReadFails = false
     private var settingsWriteFails = false
+    private var beforeCommit: suspend () -> Unit = {}
     private var deleteFails = false
     private var presentationChanges = 0
+    private var recordPublication: suspend () -> Unit = {}
     private var publicationGate: CompletableDeferred<Unit>? = null
     private val firstPublication = CompletableDeferred<Unit>()
     private lateinit var container: AppContainer
@@ -109,10 +112,17 @@ class UsageViewModelStorageFailureTest {
                     transactions = RoomTransactionRunner(database),
                 )
             }
+            override val transactions = object : TransactionRunner {
+                private val room by lazy { RoomTransactionRunner(database) }
+                override suspend fun <T> inTransaction(block: suspend () -> T): T = room.inTransaction {
+                    block().also { beforeCommit() }
+                }
+            }
             override val settingsStore = SettingsStore(settingsData)
             override val publication = object : Publication {
                 override suspend fun cacheMoved() {}
                 override suspend fun presentationChanged() {
+                    recordPublication()
                     presentationChanges++
                     firstPublication.complete(Unit)
                     publicationGate?.await()
@@ -143,6 +153,44 @@ class UsageViewModelStorageFailureTest {
         assertEquals(ids, container.repository.accounts().map { it.localId })
         assertFalse(container.settingsStore.settings.first().accountsManuallyOrdered)
         assertEquals(0, presentationChanges)
+    }
+
+    @Test fun `a failed order commit restores automatic order and reports the failure`() = runBlocking {
+        val ids = listOf("first", "second").map {
+            container.repository.upsertFromLogin(ProviderId.CODEX, it, null, null, null, emptyMap()).localId
+        }
+        beforeCommit = { throw IOException("fixture commit failure") }
+        vm.reorderAccounts(ids.reversed())
+        assertEquals(app.getString(R.string.message_order_save_failed), message())
+        assertEquals(ids, container.repository.accounts().map { it.localId })
+        assertFalse("manual order was switched on without a committed order",
+            container.settingsStore.settings.first().accountsManuallyOrdered)
+        assertEquals(0, presentationChanges)
+    }
+
+    @Test fun `clearing the view model still commits and publishes both queued drops in order`() = runBlocking {
+        val ids = listOf("one", "two", "three").map {
+            container.repository.upsertFromLogin(ProviderId.CODEX, it, null, null, null, emptyMap()).localId
+        }
+        val first = ids.reversed()
+        val last = listOf(ids[1], ids[2], ids[0])
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val scope = vm.viewModelScope.coroutineContext[Job]!!
+        val publishedOrders = mutableListOf<List<String>>()
+        recordPublication = { publishedOrders += container.repository.accounts().map { it.localId } }
+        beforeCommit = { started.complete(Unit); gate.await() }
+        try {
+            vm.reorderAccounts(first)
+            withTimeout(5_000) { started.await() }
+            vm.reorderAccounts(last)
+            viewModels.clear()
+        } finally {
+            gate.complete(Unit)
+        }
+        withTimeout(5_000) { scope.join() }
+        assertEquals(listOf(first, last), publishedOrders)
+        assertEquals(last, container.repository.accounts().map { it.localId })
     }
 
     @Test fun `drops and automatic mode publish in sequence and automatic keeps the last order`() = runBlocking {

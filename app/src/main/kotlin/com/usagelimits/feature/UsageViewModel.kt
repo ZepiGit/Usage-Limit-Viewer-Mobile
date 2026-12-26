@@ -46,6 +46,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -207,29 +208,40 @@ class UsageViewModel internal constructor(
 
     private fun saveOrder(ids: List<String>?) {
         val request = ++latestOrder
-        viewModelScope.launch {
-            orderMutex.withLock {
-                try {
-                    if (ids == null) {
-                        container.settingsStore.setAccountsManuallyOrdered(false)
-                    } else {
-                        // As on backup restore, a failed preference edit must roll back the Room writes.
-                        container.transactions.inTransaction {
-                            container.repository.reorderAccounts(ids)
-                            if (!container.settingsStore.settings.first().accountsManuallyOrdered) {
-                                container.settingsStore.setAccountsManuallyOrdered(true)
-                            }
-                        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Leaving the screen must not cancel a queued drop or its widget update.
+            withContext(NonCancellable) {
+                orderMutex.withLock {
+                    try {
+                        if (ids == null) container.settingsStore.setAccountsManuallyOrdered(false)
+                        else storeManualOrder(ids)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (latestOrder == request) orderFailure.value = request
+                        transientMessage.value = appContext.getString(R.string.message_order_save_failed)
+                        return@withLock
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    if (latestOrder == request) orderFailure.value = request
-                    transientMessage.value = appContext.getString(R.string.message_order_save_failed)
-                    return@withLock
+                    container.publication.presentationChanged()
                 }
-                container.publication.presentationChanged()
             }
+        }
+    }
+
+    private suspend fun storeManualOrder(ids: List<String>) {
+        var enabledManualOrder = false
+        try {
+            container.transactions.inTransaction {
+                container.repository.reorderAccounts(ids)
+                if (!container.settingsStore.settings.first().accountsManuallyOrdered) {
+                    container.settingsStore.setAccountsManuallyOrdered(true)
+                    enabledManualOrder = true
+                }
+            }
+        } catch (error: Exception) {
+            // Room can fail to commit after DataStore has already saved the preference.
+            if (enabledManualOrder) container.settingsStore.setAccountsManuallyOrdered(false)
+            throw error
         }
     }
 

@@ -43,7 +43,7 @@ Use a unique passphrase (12–256 UTF-8 bytes, not just whitespace). The app enc
 Restore only a trusted file. Review the counts before confirming. Restore keeps existing accounts and sign-ins but replaces settings, alert rules, pins, matching credit labels and thresholds, and matching layouts. For added accounts, sign in again or enter the original key with the same region and team.
 
 - **Android:** Existing accounts keep their order. Place the same widget types before restoring. Layouts apply in placement order within each type. Android controls size and position. Restore turns off lock-screen display of pinned balances.
-- **iOS:** Accounts in the backup appear first, in backup order. Add widgets yourself. Restore can change which credit account appears on an existing Lock Screen widget.
+- **iOS:** If the backup uses automatic order, its accounts come first in the stored list, in backup order. Overview still ranks them automatically. If the backup uses manual order, hidden accounts and accounts outside the backup keep their places. Restore makes room at the end for new accounts and fills the available places in backup order. In this case, if fewer than two visible accounts are restored, the device keeps its previous choice of automatic or manual order. Add widgets yourself. Restore can change which credit account appears on an existing Lock Screen widget.
 
 ## Authentication and transport
 

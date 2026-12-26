@@ -197,8 +197,9 @@ fun OverviewScreen(
 
     val dials = state.settings.overviewLayout == OverviewLayout.DIALS
     val hasAccounts = state.loaded && state.accounts.isNotEmpty()
-    val canArrange = isCurrentDestination && state.loaded && !state.accountStorageUnreadable && state.accounts.size >= 2
-    var arrangement by remember(canArrange, state.orderFailure) { mutableStateOf<OverviewArrangement?>(null) }
+    val canArrange = state.loaded && !state.accountStorageUnreadable && state.accounts.size >= 2
+    // End the session on exit, but keep the actions row in the saved list's index count.
+    var arrangement by remember(canArrange, isCurrentDestination, state.orderFailure) { mutableStateOf<OverviewArrangement?>(null) }
     var pending by remember(state.orderFailure) { mutableStateOf<List<String>?>(null) }
     var switchingToAutomatic by remember(state.orderFailure) { mutableStateOf(false) }
     val session = arrangement

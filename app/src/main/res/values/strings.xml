@@ -650,7 +650,7 @@
     <string name="update_action_close">Close</string>
 
     <string name="whats_new_title" translatable="false">What’s new in %1$s</string>
-    <string name="whats_new_sync" translatable="false">CLIProxyAPI sync: connect your server once and all supported accounts appear automatically.</string>
+    <string name="whats_new_sync" translatable="false">CLIProxyAPI sync: connect your server once and all enabled, supported accounts appear automatically.</string>
     <string name="whats_new_connect" translatable="false">On Overview, tap Sync CLIProxyAPI below Add account.</string>
     <string name="whats_new_reorder" translatable="false">To put your accounts in your own order, tap Reorder on Overview.</string>
     <string name="whats_new_scroll" translatable="false">Overview scrolls more smoothly.</string>

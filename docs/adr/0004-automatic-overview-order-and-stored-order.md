@@ -30,6 +30,10 @@ preference. Done without a move changes nothing. A filter only drops rows. Readi
 expired sign-ins never move a manually arranged account. Automatic order switches the preference
 off without changing the stored list.
 
+If you dragged accounts into order in 0.4.1 or earlier, that arrangement applies again after
+this update. Starting with 0.5.0, Overview ignored the preference but kept both it and the
+stored order. Choose **Reorder → Automatic order** to switch it off.
+
 New accounts go last. Reconnecting keeps an account's place. When CLIProxyAPI hides an account,
 it keeps its slot in the full stored list and visible accounts fill the remaining slots. Pins,
 Provider scope, the iOS App Group account list and the stored-order ties in Closest resets and

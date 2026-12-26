@@ -15,6 +15,7 @@ import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.RoomTransactionRunner
+import com.usagelimits.core.database.TransactionRunner
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.settings.SettingsStore
@@ -56,7 +57,7 @@ open class AppContainer(context: Context) {
     protected val database: UsageLimitsDatabase by lazy { UsageLimitsDatabase.build(appContext) }
 
     /** One runner for everything that must serialise against the database's other writers. */
-    val transactions by lazy { RoomTransactionRunner(database) }
+    open val transactions: TransactionRunner by lazy { RoomTransactionRunner(database) }
 
     open val repository: UsageRepository by lazy {
         UsageRepository(

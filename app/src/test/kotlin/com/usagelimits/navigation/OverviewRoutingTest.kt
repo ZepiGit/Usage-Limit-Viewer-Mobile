@@ -6,7 +6,10 @@ import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -78,7 +81,7 @@ import org.robolectric.shadows.ShadowLooper
 /**
  * The app shell with the real Room store and view model: three tabs, account links that resolve
  * cold and warm, an unavailable account with a way back, removal, and the filter that goes back to
- * All when another tab is chosen. Motion is off so each step lands on its frame.
+ * All when another tab is chosen. Only scroll restoration needs the outgoing screen to animate.
  *
  * The publication is a recorder that says when it was asked to publish, so a removal is awaited
  * to its end (the account row gone, then its pin released and the presentation published). The
@@ -183,10 +186,10 @@ class OverviewRoutingTest {
                 connectionStatus = if (expired) ConnectionStatus.RECONNECT_REQUIRED else ConnectionStatus.CONNECTED))
         }
 
-    private fun showShell(now: () -> Long = System::currentTimeMillis) {
+    private fun showShell(motion: Boolean = false, now: () -> Long = System::currentTimeMillis) {
         compose.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(LocalViewModelStoreOwner provides owner, LocalMotionEnabled provides false) {
-                UsageLimitsTheme {
+            UsageLimitsTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalViewModelStoreOwner provides owner, LocalMotionEnabled provides motion) {
                     UsageLimitsNavigation(container, WindowSizeClass.calculateFromSize(DpSize(393.dp, 800.dp)),
                         request = request, onRequestHandled = { handled -> if (request === handled) request = null },
                         now = now)
@@ -215,6 +218,37 @@ class OverviewRoutingTest {
             compose.onAllNodes(hasText(it) and tab).fetchSemanticsNodes().size == 1
         })
         assertEquals(0, compose.onAllNodes(hasText("Accounts") and tab).fetchSemanticsNodes().size)
+    }
+
+    @Test fun `a scrolled Overview keeps its first account and offset after opening an account`() =
+        checkScrollReturn(viaTab = false)
+
+    @Test fun `a scrolled Overview keeps its first account and offset after switching tabs`() =
+        checkScrollReturn(viaTab = true)
+
+    private fun checkScrollReturn(viaTab: Boolean) {
+        runBlocking { for (index in 1..22) account("Account $index", index.toDouble()) }
+        // Overview must get a frame to recompose on the way out before its list state is saved.
+        showShell(motion = true)
+        compose.waitDrained { shown("Reorder") }
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToIndex(7)
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 70f) }
+        fun firstRow() = compose.onAllNodesWithText("Account ", substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().filter { it.boundsInRoot.height > 0 }.minBy { it.positionInRoot.y }
+            .let { it.config[SemanticsProperties.Text].single().text to it.positionInRoot.y }
+        val before = firstRow()
+        if (viaTab) {
+            compose.onNode(hasText("Settings") and tab).performClick()
+            compose.waitDrained { shown("Appearance") }
+            compose.onNode(hasText("Overview") and tab).performClick()
+        } else {
+            compose.onNodeWithText(before.first).performClick()
+            compose.waitDrained { shown("Remove account") }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        }
+        compose.waitForIdle()
+        assertEquals(before, firstRow())
     }
 
     @Test fun `a cold link waits for the store and opens the account's detail`() {

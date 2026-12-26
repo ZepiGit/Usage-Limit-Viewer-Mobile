@@ -30,7 +30,7 @@ class WhatsNewDialogTest {
     private fun assertEnglishDialog() {
         compose.onNodeWithText("What’s new in 0.7.0").assertIsDisplayed()
         for (highlight in listOf(
-            "CLIProxyAPI sync: connect your server once and all supported accounts appear automatically.",
+            "CLIProxyAPI sync: connect your server once and all enabled, supported accounts appear automatically.",
             "On Overview, tap Sync CLIProxyAPI below Add account.",
             "To put your accounts in your own order, tap Reorder on Overview.",
             "Overview scrolls more smoothly.",

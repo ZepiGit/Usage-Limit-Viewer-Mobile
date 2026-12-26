@@ -105,11 +105,13 @@ internal fun LazyListScope.arrangeAccounts(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val provider = account.provider.displayName
+                val identity = account.maskedEmail ?: account.label
                 Column(Modifier.weight(1f)) {
-                    Text(account.provider.displayName, style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
-                    Text(account.maskedEmail ?: account.label, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+                    Text(provider, style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
+                    Text(identity, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
                 }
-                val name = stringResource(R.string.overview_move_account, account.label)
+                val name = stringResource(R.string.overview_move_account, "$provider $identity")
                 val up = stringResource(R.string.overview_move_up)
                 val down = stringResource(R.string.overview_move_down)
                 Box(
