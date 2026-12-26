@@ -37,7 +37,7 @@ class WidgetSelectionContractTest {
     @Test fun `closest resets sorts future timestamps independent of remaining quota`() {
         val accounts = listOf(account("empty-later", 100.0, now + 9000), account("full-soon", 0.0, now + 1000),
             account("past", 90.0, now - 1), account("unknown", 10.0, null))
-        val result = WidgetDataBuilder.build(accounts, now, WidgetScope.CLOSEST_RESETS, null, null)
+        val result = WidgetDataBuilder.build(accounts, now, WidgetScope.CLOSEST_RESETS, null, null, accountsManuallyOrdered = false)
         assertEquals(listOf("full-soon", "empty-later", "past", "unknown"), result.accounts.map { it.accountId })
         assertEquals(now + 1000, result.nextResetAt)
         // A persisted scope name keeps its selection and ordering semantics.
@@ -50,10 +50,10 @@ class WidgetSelectionContractTest {
         // with "full-soon" instead, a saved MOST_CRITICAL row was silently reinterpreted as
         // CLOSEST_RESETS and the user saw their widget start watching a different account.
         val accounts = listOf(account("empty", 100.0, now + 9000), account("full-soon", 0.0, now + 1000))
-        val critical = WidgetDataBuilder.build(accounts, now, WidgetScope.fromName("MOST_CRITICAL"), null, null)
+        val critical = WidgetDataBuilder.build(accounts, now, WidgetScope.fromName("MOST_CRITICAL"), null, null, accountsManuallyOrdered = false)
         assertEquals("empty", critical.accounts.first().accountId)
         // The explicit closest-resets choice really is a different policy, not the same one.
-        val resets = WidgetDataBuilder.build(accounts, now, WidgetScope.CLOSEST_RESETS, null, null)
+        val resets = WidgetDataBuilder.build(accounts, now, WidgetScope.CLOSEST_RESETS, null, null, accountsManuallyOrdered = false)
         assertEquals("full-soon", resets.accounts.first().accountId)
     }
 
@@ -61,7 +61,7 @@ class WidgetSelectionContractTest {
         // The selected account must stay selected when some OTHER account's reset ordering
         // changes — an exact choice never falls back to another account.
         val accounts = listOf(account("selected", 30.0, now + 9000), account("other", 10.0, now + 1000))
-        val snapshot = WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "selected", null)
+        val snapshot = WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "selected", null, accountsManuallyOrdered = false)
         assertEquals(listOf("selected"), snapshot.accounts.map { it.accountId })
     }
 
@@ -69,21 +69,21 @@ class WidgetSelectionContractTest {
         val accounts = listOf(account("c", 0.0, null), account("a", 100.0, null), account("b", 20.0, null))
         // Stored order c, a, b; both rank a (exhausted), b (80 left), c (100 left).
         assertEquals(listOf("a", "b", "c"), UsageUiState(accounts).overviewAccountsAt(now).map { it.account.localId })
-        assertEquals(listOf("a", "b", "c"), WidgetDataBuilder.build(accounts, now, WidgetScope.ALL_ACCOUNTS, null, null).accounts.map { it.accountId })
+        assertEquals(listOf("a", "b", "c"), WidgetDataBuilder.build(accounts, now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false).accounts.map { it.accountId })
         assertEquals("Provider scope keeps the stored order", listOf("c", "a", "b"),
-            WidgetDataBuilder.build(accounts, now, WidgetScope.PROVIDER, null, ProviderId.CODEX.id).accounts.map { it.accountId })
+            WidgetDataBuilder.build(accounts, now, WidgetScope.PROVIDER, null, ProviderId.CODEX.id, accountsManuallyOrdered = false).accounts.map { it.accountId })
         assertEquals(listOf("b", "c"), WidgetDataBuilder.build(accounts, now, WidgetScope.CUSTOM, null, null,
-            customAccountIds = listOf("b", "deleted", "b", "c")).accounts.map { it.accountId })
-        assertTrue(WidgetDataBuilder.build(accounts, now, WidgetScope.CUSTOM, null, null).accounts.isEmpty())
+            customAccountIds = listOf("b", "deleted", "b", "c"), accountsManuallyOrdered = false).accounts.map { it.accountId })
+        assertTrue(WidgetDataBuilder.build(accounts, now, WidgetScope.CUSTOM, null, null, accountsManuallyOrdered = false).accounts.isEmpty())
     }
 
     @Test fun `one account remains exact even when a different account is exhausted`() {
         val accounts = listOf(account("empty", 100.0, now + 100), account("selected", 30.0, now + 200))
-        val snapshot = WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "selected", null)
+        val snapshot = WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "selected", null, accountsManuallyOrdered = false)
         assertEquals(1, snapshot.accountCount)
         assertEquals("selected", snapshot.accounts.single().accountId)
         assertEquals(70.0, snapshot.summaryLineShort!!.remainingPercent!!, 0.01)
-        assertTrue(WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "deleted", null).accounts.isEmpty())
+        assertTrue(WidgetDataBuilder.build(accounts, now, WidgetScope.ACCOUNT, "deleted", null, accountsManuallyOrdered = false).accounts.isEmpty())
     }
 
     @Test fun `ring layouts change columns and preserve the requested compact capacities`() {

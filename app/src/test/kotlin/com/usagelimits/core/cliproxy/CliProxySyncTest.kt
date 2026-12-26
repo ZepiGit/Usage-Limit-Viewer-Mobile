@@ -879,6 +879,7 @@ class CliProxySyncTest {
         app.settings.setStatusIconsEnabled(true)
         suspend fun widget() = WidgetDataBuilder.build(
             app.repository.observeAccountUsage().first(), app.now, WidgetScope.ACCOUNT, id, null,
+            accountsManuallyOrdered = false,
         ).accounts.map { it.accountId }
 
         val files = app.server.files

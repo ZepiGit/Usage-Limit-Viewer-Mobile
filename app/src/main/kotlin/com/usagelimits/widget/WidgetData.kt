@@ -3,7 +3,7 @@ package com.usagelimits.widget
 import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.model.title
 import com.usagelimits.core.database.AccountUsage
-import com.usagelimits.core.database.inOverviewOrder
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.ReadingValidity
@@ -185,14 +185,15 @@ object WidgetDataBuilder {
         staleAfterMs: Long = Severity.STALE_AFTER_MS,
         customAccountIds: List<String> = emptyList(),
         providerIcons: Map<String, String> = emptyMap(),
+        accountsManuallyOrdered: Boolean,
     ): WidgetSnapshot {
         val selected = when (scope) {
             WidgetScope.ACCOUNT -> all.filter { it.account.localId == accountId }
             WidgetScope.PROVIDER -> all.filter { it.account.provider.id == providerId }
             WidgetScope.CUSTOM -> customAccountIds.distinct().mapNotNull { id -> all.firstOrNull { it.account.localId == id } }
-            // Overview's automatic order at render time, before the layout trims to its slots.
+            // Overview's selected order at render time, before the layout trims to its slots.
             // Every other scope keeps the stored order or its saved ids (ADR 0004).
-            WidgetScope.ALL_ACCOUNTS -> all.inOverviewOrder(nowMs)
+            WidgetScope.ALL_ACCOUNTS -> all.overviewOrder(accountsManuallyOrdered, nowMs)
             WidgetScope.MOST_CRITICAL, WidgetScope.CLOSEST_RESETS -> all
         }
 

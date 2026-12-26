@@ -91,7 +91,7 @@ class MostCriticalOrderVectorsTest {
     fun `the Most Critical widget shows every vector in the expected order`() {
         for (vector in parse(file.readText())) {
             val accounts = vector.accounts.map(Account::toUsage)
-            val shown = WidgetDataBuilder.build(accounts, vector.now, WidgetScope.MOST_CRITICAL, null, null)
+            val shown = WidgetDataBuilder.build(accounts, vector.now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
             assertEquals(vector.name, vector.expected, shown.accounts.map { it.accountId })
         }
     }

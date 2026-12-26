@@ -123,7 +123,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     catch (_: Exception) { error = getString(R.string.widget_config_load_failed) }
                 }
                 if (loaded) WidgetConfigScreen(accounts, initial, kind, saving, error, settings.percentDisplay,
-                    settings.syncIntervalMinutes, hiddenAccountIds = hidden,
+                    settings.syncIntervalMinutes, accountsManuallyOrdered = settings.accountsManuallyOrdered, hiddenAccountIds = hidden,
                     onCancel = { finish() }, onSave = { scope, accountId, providerId, style, custom ->
                         if (!saving) {
                             saving = true
@@ -168,6 +168,7 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     percentDisplay: PercentDisplay,
     // Required so the preview ages a reading at the placed widget's threshold, not the default hour.
     syncIntervalMinutes: Int,
+    accountsManuallyOrdered: Boolean,
     // The instant the preview ages readings against; a parameter so a test can fix it.
     nowMs: Long = System.currentTimeMillis(),
     // Accounts a CLIProxyAPI server hides: not offered, but a widget that names one keeps it.
@@ -205,7 +206,8 @@ internal fun WidgetConfigScreen(accounts: List<AccountUsage>, initial: WidgetCon
     val scope = WidgetScope.fromName(scopeName)
     val preview = WidgetDataBuilder.build(accounts, nowMs, scope, accountId, providerId,
         Severity.staleAfterMs(syncIntervalMinutes),
-        customAccountIds = currentOrder.filter { it in selected }, providerIcons = LocalProviderIcons.current)
+        customAccountIds = currentOrder.filter { it in selected }, providerIcons = LocalProviderIcons.current,
+        accountsManuallyOrdered = accountsManuallyOrdered)
     val customIds = withHiddenIds(currentOrder.filter { it in selected }, savedIds, hiddenAccountIds)
     val valid = when (scope) {
         WidgetScope.ACCOUNT -> accounts.any { it.account.localId == accountId } || accountId in hiddenAccountIds

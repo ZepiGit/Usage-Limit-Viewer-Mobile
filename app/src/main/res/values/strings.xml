@@ -193,6 +193,13 @@
 
     <!-- Overview screen and account cards (feature/overview/OverviewScreen.kt). -->
     <string name="overview_add_account">Add account</string>
+    <string name="overview_reorder">Reorder</string>
+    <string name="overview_automatic_order">Automatic order</string>
+    <string name="overview_sync_cliproxy">Sync CLIProxyAPI</string>
+    <string name="overview_move_account">Move %1$s</string>
+    <string name="overview_move_up">Move up</string>
+    <string name="overview_move_down">Move down</string>
+    <string name="message_order_save_failed">Could not save account order. Try again.</string>
     <string name="overview_section_credits">Credits</string>
     <string name="overview_no_credits">No prepaid balances tracked.</string>
     <string name="overview_add_credit">Add credit balance</string>

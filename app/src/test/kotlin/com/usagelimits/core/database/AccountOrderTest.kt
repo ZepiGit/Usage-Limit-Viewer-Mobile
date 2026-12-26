@@ -25,7 +25,7 @@ class AccountOrderTest {
         val writes = mutableListOf<Pair<String, Int>>()
 
         override fun observeAll(): Flow<List<AccountEntity>> = flowOf(rows.values.toList())
-        override suspend fun getAll(): List<AccountEntity> = rows.values.toList()
+        override suspend fun getAll(): List<AccountEntity> = rows.values.sortedBy { it.sortOrder }
         override suspend fun getById(localId: String) = rows[localId]
         override suspend fun getByExternalId(provider: String, externalAccountId: String) =
             rows.values.firstOrNull {
@@ -89,7 +89,7 @@ class AccountOrderTest {
     }
 
     @Test
-    fun `an account the caller did not mention keeps its place`() {
+    fun `an account the caller did not mention stays last`() {
         // Connected on another screen while the overview was open. Renumbering it to 0 would
         // move a card the user never touched.
         val rows = linkedMapOf("A" to row("A", 0), "B" to row("B", 1), "late" to row("late", 9))
@@ -98,7 +98,28 @@ class AccountOrderTest {
 
         runBlocking { repository.reorderAccounts(listOf("B", "A")) }
 
-        assertEquals(9, rows["late"]!!.sortOrder)
+        assertEquals(listOf("B", "A", "late"), runBlocking { repository.accounts().map { it.localId } })
+    }
+
+    @Test
+    fun `a drop during sync keeps hidden slots and drops stale ids without losing a new account`() = runBlocking {
+        val rows = listOf("a", "hidden", "b", "also-hidden", "c", "new").mapIndexed { i, id -> row(id, i) }
+            .associateByTo(linkedMapOf()) { it.localId }
+        val repository = UsageRepository(OrderingAccountDao(rows), NoSnapshotDao())
+        val hidden = listOf("hidden", "also-hidden")
+        for (id in hidden) {
+            val account = checkNotNull(repository.account(id))
+            repository.saveAccount(account.copy(attributes = mapOf("source" to "cliproxy", "cliproxyHidden" to "true")))
+        }
+        repository.reorderAccounts(listOf("gone", "c", "hidden", "a", "c", "b"))
+        assertEquals(listOf("c", "a", "b", "new"), repository.accounts().map { it.localId })
+        for (account in repository.allAccounts().filter { it.localId in hidden }) {
+            repository.saveAccount(account.copy(attributes = mapOf("source" to "cliproxy")))
+        }
+        assertEquals(listOf("c", "hidden", "a", "also-hidden", "b", "new"), repository.accounts().map { it.localId })
+        // Both returned after the gesture ended but before its write got the Room transaction.
+        repository.reorderAccounts(listOf("b", "c", "a", "new"))
+        assertEquals(listOf("b", "hidden", "c", "also-hidden", "a", "new"), repository.accounts().map { it.localId })
     }
 
     @Test

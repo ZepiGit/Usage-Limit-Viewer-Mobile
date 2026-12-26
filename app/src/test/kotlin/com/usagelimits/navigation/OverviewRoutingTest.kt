@@ -462,6 +462,17 @@ class OverviewRoutingTest {
         compose.waitDrained { shown(openSettings) }
     }
 
+    @Test fun `Overview opens the server page and back returns to Overview`() {
+        showShell()
+        val sync = app.getString(R.string.overview_sync_cliproxy)
+        compose.waitDrained { shown(sync) }
+        compose.onNodeWithText(sync).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitDrained { shown(sync) }
+        assertEquals(true, shown(app.getString(R.string.overview_add_account)))
+    }
+
     @Test fun `Settings opens the CLIProxyAPI page`() {
         showShell()
         compose.waitDrained { compose.onAllNodes(tab).fetchSemanticsNodes().size == 3 }

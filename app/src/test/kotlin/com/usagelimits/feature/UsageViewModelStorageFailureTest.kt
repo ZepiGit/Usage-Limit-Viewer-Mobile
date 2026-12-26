@@ -21,7 +21,10 @@ import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.core.sync.resetTestWorkManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -60,6 +63,8 @@ class UsageViewModelStorageFailureTest {
     private var settingsWriteFails = false
     private var deleteFails = false
     private var presentationChanges = 0
+    private var publicationGate: CompletableDeferred<Unit>? = null
+    private val firstPublication = CompletableDeferred<Unit>()
     private lateinit var container: AppContainer
     private lateinit var vm: UsageViewModel
 
@@ -107,7 +112,11 @@ class UsageViewModelStorageFailureTest {
             override val settingsStore = SettingsStore(settingsData)
             override val publication = object : Publication {
                 override suspend fun cacheMoved() {}
-                override suspend fun presentationChanged() { presentationChanges++ }
+                override suspend fun presentationChanged() {
+                    presentationChanges++
+                    firstPublication.complete(Unit)
+                    publicationGate?.await()
+                }
                 override suspend fun notificationsAllowedAgain() {}
             }
         }
@@ -122,6 +131,43 @@ class UsageViewModelStorageFailureTest {
         ShadowLooper.idleMainLooper()
         resetTestWorkManager()
         Dispatchers.resetMain()
+    }
+
+    @Test fun `a failed order preference write rolls back the rows and reports the failure`() = runBlocking {
+        val ids = listOf("first", "second").map {
+            container.repository.upsertFromLogin(ProviderId.CODEX, it, null, null, null, emptyMap()).localId
+        }
+        settingsWriteFails = true
+        vm.reorderAccounts(ids.reversed())
+        assertEquals(app.getString(R.string.message_order_save_failed), message())
+        assertEquals(ids, container.repository.accounts().map { it.localId })
+        assertFalse(container.settingsStore.settings.first().accountsManuallyOrdered)
+        assertEquals(0, presentationChanges)
+    }
+
+    @Test fun `drops and automatic mode publish in sequence and automatic keeps the last order`() = runBlocking {
+        val ids = listOf("one", "two", "three").map {
+            container.repository.upsertFromLogin(ProviderId.CODEX, it, null, null, null, emptyMap()).localId
+        }
+        val scope = vm.viewModelScope.coroutineContext[Job]!!
+        val background = scope.children.toSet()
+        val gate = CompletableDeferred<Unit>()
+        publicationGate = gate
+        try {
+            vm.reorderAccounts(ids.reversed())
+            withTimeout(5_000) { firstPublication.await() }
+            vm.reorderAccounts(listOf(ids[1], ids[2], ids[0]))
+            vm.setAutomaticAccountOrder()
+            assertEquals(ids.reversed(), container.repository.accounts().map { it.localId })
+            assertEquals(true, container.settingsStore.settings.first().accountsManuallyOrdered)
+            assertEquals(1, presentationChanges)
+        } finally {
+            gate.complete(Unit)
+        }
+        withTimeout(5_000) { scope.children.filterNot { it in background }.toList().joinAll() }
+        assertEquals(listOf(ids[1], ids[2], ids[0]), container.repository.accounts().map { it.localId })
+        assertFalse(container.settingsStore.settings.first().accountsManuallyOrdered)
+        assertEquals(3, presentationChanges)
     }
 
     private suspend fun message() = withTimeoutOrNull(5_000) { vm.state.first { it.message != null } }?.message

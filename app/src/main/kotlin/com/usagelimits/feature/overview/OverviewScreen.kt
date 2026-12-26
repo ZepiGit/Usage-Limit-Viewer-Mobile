@@ -43,11 +43,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +86,7 @@ import com.usagelimits.R
 import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.PercentDisplay
@@ -137,6 +140,7 @@ import com.usagelimits.ui.theme.UsageType
 import com.usagelimits.ui.theme.itemMotion
 import java.time.ZoneId
 import java.util.Locale
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /** The gap between Overview's blocks; the List rows inside one card touch. */
 internal val BlockGap = 12.dp
@@ -167,6 +171,9 @@ fun OverviewScreen(
     onManageCredits: (() -> Unit)? = null,
     isCurrentDestination: Boolean = true,
     onRetryStorage: () -> Unit = onRefresh,
+    onReorder: (List<String>) -> Unit = {},
+    onAutomaticOrder: () -> Unit = {},
+    onSyncCliProxy: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val compactCredits = state.settings.showCompactCredits(state.credits)
@@ -183,17 +190,34 @@ fun OverviewScreen(
     val listMotion = if (contentShown) UsageMotion.current else UsageMotion.Reduced
 
     val dials = state.settings.overviewLayout == OverviewLayout.DIALS
-    val activeFilter = if (dials) OverviewFilter.ALL else filter
-    val projection = remember(state.accounts, activeFilter, nowMs, zone, state.staleAfterMs) {
-        state.accounts.overviewAt(activeFilter, nowMs, zone, state.staleAfterMs)
-    }
     val hasAccounts = state.loaded && state.accounts.isNotEmpty()
-    val lines = if (dials) emptyMap() else listWindowLines(projection.entries, state, nowMs, zone)
-    val columns = if (dials) null else rememberGridColumns(lines.values)
+    val canArrange = isCurrentDestination && state.loaded && !state.accountStorageUnreadable && state.accounts.size >= 2
+    var arrangement by remember(canArrange, state.orderFailure) { mutableStateOf<OverviewArrangement?>(null) }
+    var pending by remember(state.orderFailure) { mutableStateOf<List<String>?>(null) }
+    var switchingToAutomatic by remember(state.orderFailure) { mutableStateOf(false) }
+    val session = arrangement
+    val save by rememberUpdatedState(onReorder)
+    val manual = state.settings.accountsManuallyOrdered && !switchingToAutomatic
+    val activeFilter = if (dials || session != null) OverviewFilter.ALL else filter
+    val ordered = remember(state.accounts, pending) { pending?.let(state.accounts::arrangedBy) ?: state.accounts }
+    val projection = remember(ordered, activeFilter, nowMs, zone, state.staleAfterMs, manual, pending != null) {
+        ordered.overviewAt(activeFilter, nowMs, zone, state.staleAfterMs, manual || pending != null)
+    }
+    LaunchedEffect(state.accounts, session, state.settings.accountsManuallyOrdered, pending, switchingToAutomatic) {
+        session?.sync(state.accounts)
+        if (manual && ordered == state.accounts) pending = null
+        if (!state.settings.accountsManuallyOrdered) switchingToAutomatic = false
+    }
+    val reorderState = if (session != null) rememberReorderableLazyListState(listState) { from, to ->
+        session.cross(from.key.toString(), to.key.toString())
+    } else null
+    val showList = !dials && session == null
+    val lines = if (showList) listWindowLines(projection.entries, state, nowMs, zone) else emptyMap()
+    val columns = if (showList) rememberGridColumns(lines.values) else null
 
     BoxWithConstraints(modifier.fillMaxSize().background(UsageColors.Ground)) {
         val contentWidth = maxWidth - 32.dp
-        val grid = if (dials) adaptiveGrid(contentWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap) else null
+        val grid = if (dials && session == null) adaptiveGrid(contentWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap) else null
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -202,6 +226,35 @@ fun OverviewScreen(
             item(key = "header") {
                 OverviewHeader(state, projection, nowMs, zone, contentWidth, showModeChip = hasAccounts,
                     onRefresh = onRefresh, onPercentDisplayChange = onPercentDisplayChange)
+            }
+            if (canArrange) {
+                item(key = "reorder-actions") {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (session == null) {
+                            TextAction(stringResource(R.string.overview_reorder), {
+                                val initial = if (activeFilter == OverviewFilter.ALL) projection.entries.map { it.usage }
+                                    else ordered.overviewOrder(manual || pending != null, nowMs)
+                                onFilterChange(OverviewFilter.ALL)
+                                arrangement = OverviewArrangement(initial) { ids ->
+                                    pending = ids
+                                    save(ids)
+                                }
+                            }, color = UsageColors.Muted)
+                        } else {
+                            if (manual) TextAction(stringResource(R.string.overview_automatic_order), {
+                                pending = null
+                                switchingToAutomatic = true
+                                arrangement = null
+                                onAutomaticOrder()
+                            }, color = UsageColors.Muted)
+                            TextAction(stringResource(R.string.action_done), { arrangement = null })
+                        }
+                    }
+                }
+            }
+            if (session != null && reorderState != null) {
+                arrangeAccounts(session, reorderState, listMotion)
+                return@LazyColumn
             }
 
             // Until the first emission `accounts` is empty only because nothing has arrived, so the
@@ -227,7 +280,7 @@ fun OverviewScreen(
             if (state.accounts.isEmpty()) {
                 if (!state.accountStorageUnreadable) {
                     item(key = "empty") {
-                        EmptyOverview(onAddAccount, onAddCredit, itemMotion(listMotion).padding(top = BlockGap),
+                        EmptyOverview(onAddAccount, onAddCredit, onSyncCliProxy, itemMotion(listMotion).padding(top = BlockGap),
                             hasCredits = state.credits.isNotEmpty(),
                             showAddCredit = !state.settings.overviewShowCredits || (compactCredits && !creditsExpanded))
                     }
@@ -250,6 +303,13 @@ fun OverviewScreen(
                         leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
                 }
             }
+            if (hasAccounts) {
+                item(key = "sync-cliproxy") {
+                    OutlineButton(stringResource(R.string.overview_sync_cliproxy), onSyncCliProxy,
+                        itemMotion(listMotion).padding(top = BlockGap).fillMaxWidth(),
+                        leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
+                }
+            }
 
             if (state.settings.overviewShowCredits && !state.settings.creditsFirst) credits()
             if (dials && hasAccounts) {
@@ -267,7 +327,7 @@ internal fun OverviewLayoutPreview(
     accounts: List<AccountUsage>, credits: List<CreditEntry>, settings: AppSettings, nowMs: Long, zone: ZoneId,
 ) {
     val state = UsageUiState(accounts = accounts, settings = settings)
-    val entries = accounts.overviewAt(OverviewFilter.ALL, nowMs, zone, state.staleAfterMs).entries
+    val entries = accounts.overviewAt(OverviewFilter.ALL, nowMs, zone, state.staleAfterMs, settings.accountsManuallyOrdered).entries
     if (settings.creditsFirst) OverviewCreditsPreview(credits, settings, nowMs, state.staleAfterMs)
     if (settings.overviewLayout == OverviewLayout.DIALS) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -997,6 +1057,7 @@ internal fun windowLabel(window: UsageWindow): String {
 private fun EmptyOverview(
     onAddAccount: () -> Unit,
     onAddCredit: () -> Unit,
+    onSyncCliProxy: () -> Unit,
     modifier: Modifier,
     hasCredits: Boolean,
     showAddCredit: Boolean,
@@ -1015,6 +1076,8 @@ private fun EmptyOverview(
             stringResource(R.string.overview_add_account), onAddAccount, Modifier.fillMaxWidth(),
             leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) },
         )
+        InkButton(stringResource(R.string.overview_sync_cliproxy), onSyncCliProxy, Modifier.fillMaxWidth(),
+            leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
         if (showAddCredit) {
             OutlineButton(stringResource(R.string.overview_track_credit), onAddCredit, Modifier.fillMaxWidth())
         }

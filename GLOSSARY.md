@@ -60,6 +60,9 @@ _Avoid_: Reset pending, expired window
 The choice between **List**, which shows every usage window, and **Dials**, which shows one headline ring per account. This is separate from the display mode.
 _Avoid_: Display mode for List/Dials
 
+**Overview order**:
+The order shared by List, Dials and the All accounts widget. **Automatic order** ranks expired sign-ins first, then lower remaining allowance within each group. **Reorder** lets the person choose the stored account order instead. Pins always follow the stored order.
+
 **Needs attention**:
 The Overview List filter for expired sign-ins only. Low or exhausted allowance does not qualify.
 _Avoid_: Critical accounts, low accounts

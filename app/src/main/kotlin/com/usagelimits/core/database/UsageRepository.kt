@@ -50,9 +50,19 @@ data class AccountUsage(
 /** A failed cache read keeps the last readable accounts until an explicit retry succeeds. */
 data class AccountUsageRead(val accounts: List<AccountUsage>, val unreadable: Boolean = false)
 
-/** Overview's automatic order (ADR 0004); see [com.usagelimits.core.model.inOverviewOrder]. */
-fun List<AccountUsage>.inOverviewOrder(nowMs: Long): List<AccountUsage> =
-    inOverviewOrder(nowMs, AccountUsage::account, AccountUsage::snapshot)
+/** Only ids shared by the draft and the visible rows can trade slots. New and returning rows stay put. */
+internal inline fun <T : Any> List<T>.arrangedBy(ids: List<String>, visibleId: (T) -> String?): List<T> {
+    val available = HashMap<String, Int>(size)
+    forEachIndexed { index, row -> visibleId(row)?.let { available[it] = index } }
+    val slots = BooleanArray(size)
+    val moved = ids.mapNotNull { id -> available.remove(id)?.also { slots[it] = true } }
+    var next = 0
+    return mapIndexed { index, row -> if (slots[index]) get(moved[next++]) else row }
+}
+
+/** Room already supplies the stored order. Only automatic mode ranks by reading (ADR 0004). */
+fun List<AccountUsage>.overviewOrder(manuallyOrdered: Boolean, nowMs: Long): List<AccountUsage> =
+    if (manuallyOrdered) this else inOverviewOrder(nowMs, AccountUsage::account, AccountUsage::snapshot)
 
 /**
  * Runs a block with the database's write serialisation held for its whole duration.
@@ -167,7 +177,7 @@ class UsageRepository(
 
     suspend fun accounts(): List<ProviderAccount> = allAccounts().filterNot { it.isCliProxyHidden }
 
-    /** Hidden accounts too: only for matching accounts, pins and restoring a backup. */
+    /** Hidden accounts too, for matching accounts, pins and restoring a backup. */
     suspend fun allAccounts(): List<ProviderAccount> = accountDao.getAll().mapNotNull { it.toDomain() }
 
     /** [allAccounts], observed. */
@@ -294,18 +304,15 @@ class UsageRepository(
         )
     }
 
-    /**
-     * Writes the order the user dragged the accounts into.
-     *
-     * The whole list is renumbered in one transaction rather than swapping two rows, because a
-     * partial write leaves an order that is neither the old one nor the new one — and the list
-     * is short enough that renumbering it costs nothing.
-     *
-     * Ids the caller does not know about are left alone: an account added on another screen
-     * while this one was open keeps whatever place it had rather than being renumbered to 0.
-     */
+    /** Reconcile a drop against the rows present at commit, not those seen when the drag began. */
     suspend fun reorderAccounts(idsInOrder: List<String>) = transactions.inTransaction {
-        idsInOrder.forEachIndexed { index, id -> accountDao.setSortOrder(id, index) }
+        val stored = accountDao.getAll()
+        val ordered = stored.arrangedBy(idsInOrder) { row ->
+            row.localId.takeUnless { row.toDomain()?.isCliProxyHidden == true }
+        }
+        ordered.forEachIndexed { index, row ->
+            if (row.sortOrder != index) accountDao.setSortOrder(row.localId, index)
+        }
     }
 
     /**

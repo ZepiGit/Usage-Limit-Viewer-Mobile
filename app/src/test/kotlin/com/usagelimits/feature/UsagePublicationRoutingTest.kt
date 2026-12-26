@@ -181,8 +181,7 @@ class UsagePublicationRoutingTest {
     }
 
     /**
-     * Overview has no writer of its own any more (ADR 0004): a new reading reaches it through the
-     * one cache event, reranks it, and leaves the stored order the pins follow untouched.
+     * A new reading reranks automatic Overview without changing the order the pins follow.
      */
     @Test fun `a refresh that changes the rank publishes once and keeps the stored order`() = runBlocking {
         val roomy = container.repository.upsertFromLogin(ProviderId.CODEX, "roomy", null, null, "Plus", emptyMap())

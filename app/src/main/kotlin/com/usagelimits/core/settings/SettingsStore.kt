@@ -44,10 +44,7 @@ data class AppSettings(
     val resetApproachingMinutes: Int = DEFAULT_RESET_LEAD_MINUTES,
     val notifyOnResetCreditExpiring: Boolean = true,
     val resetCreditExpiryLeadMinutes: Int = DEFAULT_CREDIT_LEAD_MINUTES,
-    /**
-     * Whether the user dragged an account in a build that still allowed it. Kept as stored and
-     * no longer written; no view reads it (ADR 0004).
-     */
+    /** Use the stored account order instead of ranking Overview by reading (ADR 0004). */
     val accountsManuallyOrdered: Boolean = false,
     /** Show the plan tier — Plus, Pro, Max — beside the provider name. */
     val showSubscriptionTier: Boolean = true,
@@ -207,6 +204,8 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     }
 
     suspend fun setShowSubscriptionTier(show: Boolean) = edit { it[Keys.SHOW_TIER] = show }
+
+    suspend fun setAccountsManuallyOrdered(enabled: Boolean) = edit { it[Keys.ACCOUNTS_MANUAL_ORDER] = enabled }
 
     suspend fun setOverviewLayout(layout: OverviewLayout) = edit { it[Keys.OVERVIEW_LAYOUT] = layout.name }
 

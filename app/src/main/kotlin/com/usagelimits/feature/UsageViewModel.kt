@@ -7,7 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.usagelimits.core.cliproxy.CliProxySync
 import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
-import com.usagelimits.core.database.inOverviewOrder
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.R
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditEntry
@@ -41,6 +41,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +99,8 @@ data class UsageUiState(
      * shows them at once, so a toggle does not spring back while earlier changes are published.
      */
     val pendingPins: Map<String, Boolean> = emptyMap(),
+    /** A failed latest drop invalidates the optimistic order, even if its snackbar is still up. */
+    val orderFailure: Long = 0,
 ) {
     val accountCount: Int get() = accounts.size
 
@@ -108,10 +113,10 @@ data class UsageUiState(
     val staleAfterMs: Long get() = Severity.staleAfterMs(settings.syncIntervalMinutes)
 
     /**
-     * The accounts in Overview's automatic order at [nowMs], the one All accounts widgets use too
+     * The accounts in Overview's selected order at [nowMs], the one All accounts widgets use too
      * (ADR 0004). [accounts] keeps the stored order for pins and the other consumers.
      */
-    fun overviewAccountsAt(nowMs: Long): List<AccountUsage> = accounts.inOverviewOrder(nowMs)
+    fun overviewAccountsAt(nowMs: Long): List<AccountUsage> = accounts.overviewOrder(settings.accountsManuallyOrdered, nowMs)
 
     /** Newest data wins for the "last updated" line — it describes the screen as a whole. */
     val lastUpdated: Long?
@@ -158,6 +163,7 @@ class UsageViewModel internal constructor(
 
     private val refreshing = MutableStateFlow(false)
     private val transientMessage = MutableStateFlow<String?>(null)
+    private val orderFailure = MutableStateFlow(0L)
 
     /** The latest pin request per account not yet done; see [UsageUiState.pendingPins]. */
     private val pinRequests = MutableStateFlow<Map<String, PinRequest>>(emptyMap())
@@ -168,11 +174,11 @@ class UsageViewModel internal constructor(
         },
         container.settingsStore.settings,
         refreshing,
-        transientMessage,
+        combine(transientMessage, orderFailure) { message, failure -> message to failure },
         combine(container.settingsStore.diagnostics, pinRequests) { diagnostics, pending -> diagnostics to pending.mapValues { it.value.pinned } },
-    ) { (read, credits), settings, isRefreshing, message, (diagnostics, pending) ->
+    ) { (read, credits), settings, isRefreshing, (message, failure), (diagnostics, pending) ->
         UsageUiState(read.accounts, settings, isRefreshing, message, diagnostics, credits,
-            accountStorageUnreadable = read.unreadable, pendingPins = pending)
+            accountStorageUnreadable = read.unreadable, pendingPins = pending, orderFailure = failure)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UsageUiState(loaded = false))
 
     private val _resetCreditInFlight = MutableStateFlow<String?>(null)
@@ -191,6 +197,41 @@ class UsageViewModel internal constructor(
     }
 
     fun retryAccountStorage() { container.repository.retryAccountRead() }
+
+    private val orderMutex = Mutex()
+    private var latestOrder = 0L
+
+    fun reorderAccounts(idsInOrder: List<String>) = saveOrder(idsInOrder)
+
+    fun setAutomaticAccountOrder() = saveOrder(null)
+
+    private fun saveOrder(ids: List<String>?) {
+        val request = ++latestOrder
+        viewModelScope.launch {
+            orderMutex.withLock {
+                try {
+                    if (ids == null) {
+                        container.settingsStore.setAccountsManuallyOrdered(false)
+                    } else {
+                        // As on backup restore, a failed preference edit must roll back the Room writes.
+                        container.transactions.inTransaction {
+                            container.repository.reorderAccounts(ids)
+                            if (!container.settingsStore.settings.first().accountsManuallyOrdered) {
+                                container.settingsStore.setAccountsManuallyOrdered(true)
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (latestOrder == request) orderFailure.value = request
+                    transientMessage.value = appContext.getString(R.string.message_order_save_failed)
+                    return@withLock
+                }
+                container.publication.presentationChanged()
+            }
+        }
+    }
 
     fun refresh() {
         if (state.value.accountStorageUnreadable) {

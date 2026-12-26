@@ -5,7 +5,17 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.usagelimits.core.settings.OverviewLayout
+import com.usagelimits.ui.theme.LocalMotionEnabled
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.onNodeWithText
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.ConnectionStatus
@@ -33,7 +43,7 @@ import org.robolectric.annotation.Config
  * The Overview list in its automatic order (ADR 0004), on the screen a person sees.
  *
  * The vector file proves the rule; this proves the screen uses it, follows a new reading and a
- * reset that falls due on its own clock, and offers no way to drag the order back by hand.
+ * reset that falls due on its own clock, and lets the person switch to a stored order.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w393dp-h2400dp-xhdpi")
@@ -85,11 +95,21 @@ class OverviewOrderingTest {
     private var state by mutableStateOf(UsageUiState())
     private var clock by mutableLongStateOf(now)
 
+    private val saved = mutableListOf<List<String>>()
+    private var automatic = 0
+    private var synced = 0
+    private var opened = 0
+
     private fun showOverview() {
+        var filter by mutableStateOf(com.usagelimits.feature.overview.OverviewFilter.ALL)
         compose.setContent {
             UsageLimitsTheme {
-                OverviewScreen(state = state, nowMs = clock, onRefresh = {}, onAccountClick = {},
-                    onAddAccount = {}, onPercentDisplayChange = {})
+                CompositionLocalProvider(LocalMotionEnabled provides false) {
+                    OverviewScreen(state = state, nowMs = clock, onRefresh = {}, onAccountClick = { opened++ },
+                        onAddAccount = {}, onPercentDisplayChange = {}, filter = filter, onFilterChange = { filter = it },
+                        onReorder = { saved.add(it) },
+                        onAutomaticOrder = { automatic++ }, onSyncCliProxy = { synced++ })
+                }
             }
         }
         compose.waitForIdle()
@@ -146,12 +166,137 @@ class OverviewOrderingTest {
         }
     }
 
-    @Test
-    fun `Overview offers no reorder action`() {
-        state = UsageUiState(listOf(usage("alpha", window("weekly", 60.0)), usage("bravo", window("weekly", 20.0))), AppSettings())
+    private fun start(layout: OverviewLayout = OverviewLayout.LIST, manual: Boolean = false) {
+        state = UsageUiState(listOf(usage("alpha", window("week", 60.0)), usage("bravo", window("week", 20.0)),
+            usage("charlie", window("week", 40.0))), AppSettings(overviewLayout = layout, accountsManuallyOrdered = manual))
         showOverview()
-        assertTrue(compose.onAllNodesWithText("Reorder").fetchSemanticsNodes().isEmpty())
-        assertTrue(compose.onAllNodesWithText("Move", substring = true).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Automatic order").assertDoesNotExist()
+        compose.onNodeWithText("Reorder").performClick()
+        compose.onNodeWithText("Needs attention").assertDoesNotExist()
+    }
+
+    private fun handle(id: String) = compose.onNodeWithContentDescription("Move $id")
+
+    private fun step(id: String, action: String) {
+        val move = handle(id).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == action }
+        compose.runOnIdle { assertTrue(move.action()) }
+    }
+
+    @Test fun `the first drag starts ranked and saves the changed order on release before Done`() {
+        start()
+        assertEquals(listOf("bravo", "charlie", "alpha"), shownOrder("alpha", "bravo", "charlie"))
+        val handle = handle("bravo").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        val distance = handle("charlie").fetchSemanticsNode().boundsInRoot.center.y -
+            handle.fetchSemanticsNode().boundsInRoot.center.y
+        handle.performTouchInput { down(center); moveBy(Offset(0f, distance / 3)) }
+        compose.waitForIdle()
+        handle.performTouchInput { repeat(6) { moveBy(Offset(0f, distance / 8)) } }
+        compose.waitForIdle()
+        assertTrue("crossing is not a drop", saved.isEmpty())
+        handle.performTouchInput { up() }
+        compose.waitForIdle()
+        val moved = listOf("charlie", "bravo", "alpha")
+        assertEquals(listOf(moved), saved)
+        assertEquals(moved, shownOrder("alpha", "bravo", "charlie"))
+        compose.onNodeWithText("Done").performClick()
+        assertEquals("the old ranking must not flash before the write arrives", moved, shownOrder("alpha", "bravo", "charlie"))
+        assertEquals(1, saved.size)
+    }
+
+    @Test fun `Dials uses the same accessible list and Done without moving does not save`() {
+        start(OverviewLayout.DIALS)
+        handle("bravo").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("b***@example.invalid").performTouchInput { down(center); up() }
+        compose.onNodeWithText("Done").performClick()
+        handle("bravo").assertDoesNotExist()
+        assertTrue(saved.isEmpty())
+        assertEquals(0, opened)
+    }
+
+    @Test fun `screen reader moves both ways and a failed latest drop restores the stored order`() {
+        start(manual = true)
+        step("bravo", "Move up")
+        step("alpha", "Move down")
+        assertEquals(listOf(listOf("bravo", "alpha", "charlie"), listOf("bravo", "charlie", "alpha")), saved)
+        assertEquals(saved.last(), shownOrder("alpha", "bravo", "charlie"))
+        compose.runOnIdle { state = state.copy(orderFailure = 1, message = "Could not save account order. Try again.") }
+        assertEquals(listOf("alpha", "bravo", "charlie"), shownOrder("alpha", "bravo", "charlie"))
+    }
+
+    @Test fun `automatic order clears the draft immediately and leaves the stored list alone`() {
+        start(manual = true)
+        step("bravo", "Move up")
+        compose.onNodeWithText("Automatic order").performClick()
+        assertEquals(1, automatic)
+        assertEquals(listOf("bravo", "charlie", "alpha"), shownOrder("alpha", "bravo", "charlie"))
+        assertEquals(1, saved.size)
+    }
+
+    @Test fun `a sync during a drag cannot lose a new account or bring back a removed one`() {
+        start()
+        val handle = handle("bravo")
+        val distance = handle("charlie").fetchSemanticsNode().boundsInRoot.center.y -
+            handle.fetchSemanticsNode().boundsInRoot.center.y
+        handle.performTouchInput { down(center); moveBy(Offset(0f, distance / 3)) }
+        compose.waitForIdle()
+        handle.performTouchInput { repeat(6) { moveBy(Offset(0f, distance / 8)) } }
+        compose.runOnIdle {
+            state = state.copy(accounts = state.accounts.drop(1) + usage("delta", window("week", 1.0)))
+        }
+        handle.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("charlie", "bravo", "delta"), saved.single())
+        handle("alpha").assertDoesNotExist()
+        assertEquals(saved.single(), shownOrder("bravo", "charlie", "delta"))
+        compose.runOnIdle { state = state.copy(accounts = state.accounts.take(1)) }
+        compose.onNodeWithText("Done").assertDoesNotExist()
+        compose.onNodeWithText("Reorder").assertDoesNotExist()
+    }
+
+    @Test fun `a hidden account returning during a pending move fills its stored slot`() {
+        start(manual = true)
+        step("bravo", "Move up")
+        compose.runOnIdle {
+            state = state.copy(accounts = listOf(state.accounts[0], usage("delta"), state.accounts[1], state.accounts[2]))
+        }
+        val expected = listOf("bravo", "delta", "alpha", "charlie")
+        assertEquals(expected, shownOrder("alpha", "bravo", "charlie", "delta"))
+        compose.onNodeWithText("Done").performClick()
+        assertEquals(expected, shownOrder("alpha", "bravo", "charlie", "delta"))
+    }
+
+    @Test fun `a manual list ignores automatic changes and filters without reranking`() {
+        val reconnect = ConnectionStatus.RECONNECT_REQUIRED
+        state = UsageUiState(listOf(usage("alpha", window("week", 60.0, now + 60_000)),
+            usage("bravo", window("week", 45.0)), usage("charlie", window("week", 40.0))),
+            AppSettings(accountsManuallyOrdered = true))
+        showOverview()
+        compose.runOnIdle {
+            clock = now + 60_000
+            state = state.copy(accounts = listOf(state.accounts.first(),
+                usage("bravo", window("week", 45.0), connection = reconnect),
+                usage("charlie", window("week", 0.0), connection = reconnect)))
+        }
+        assertEquals(listOf("alpha", "bravo", "charlie"), shownOrder("alpha", "bravo", "charlie"))
+        compose.onNodeWithText("Needs attention").performClick()
+        compose.onNodeWithText("a***@example.invalid", substring = true).assertDoesNotExist()
+        assertEquals(listOf("bravo", "charlie"), shownOrder("bravo", "charlie"))
+        compose.onNodeWithText("Reorder").performClick()
+        assertEquals(listOf("alpha", "bravo", "charlie"), shownOrder("alpha", "bravo", "charlie"))
+        compose.onNodeWithText("Done").performClick()
+        assertEquals(listOf("alpha", "bravo", "charlie"), shownOrder("alpha", "bravo", "charlie"))
+    }
+
+    @Test fun `sync is offered in List Dials and empty Overview but never while loading`() {
+        state = UsageUiState(loaded = false)
+        showOverview()
+        compose.onNodeWithText("Sync CLIProxyAPI").assertDoesNotExist()
+        for (next in listOf(UsageUiState(), UsageUiState(listOf(usage("alpha"))),
+            UsageUiState(listOf(usage("alpha")), AppSettings(overviewLayout = OverviewLayout.DIALS)))) {
+            compose.runOnIdle { state = next }
+            compose.onNodeWithText("Sync CLIProxyAPI").assertIsDisplayed().performClick()
+        }
+        assertEquals(3, synced)
     }
 
     @Test

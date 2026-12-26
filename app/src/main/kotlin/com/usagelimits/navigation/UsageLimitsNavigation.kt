@@ -472,6 +472,9 @@ fun UsageLimitsNavigation(container: AppContainer, windowSizeClass: WindowSizeCl
                     onCreditClick = { navController.navigate(Destination.CreditDetail.of(it)) },
                     onAddCredit = { navController.navigate(Destination.AddCredit.route) },
                     onManageCredits = { navController.navigate(Destination.ManageCredits.route) },
+                    onReorder = viewModel::reorderAccounts,
+                    onAutomaticOrder = viewModel::setAutomaticAccountOrder,
+                    onSyncCliProxy = { navController.navigate(Destination.CliProxy.route) },
                     isCurrentDestination = activeEntry?.destination?.route == Destination.Overview.route,
                 )
             }
