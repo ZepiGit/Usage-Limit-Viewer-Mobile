@@ -469,10 +469,14 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
     }
 
     /// What an account signed in directly stores after the provider answered `status`.
-    private func directSnapshot(status: Int, earlier: Earlier, now: Date) async throws -> UsageSnapshot? {
+    private func directSnapshot(
+        status: Int, earlier: Earlier, signedIn: Bool, now: Date
+    ) async throws -> UsageSnapshot? {
         let repository = AccountRepository(directory: try temporaryDirectory(), now: { now })
         try await repository.upsert(account(now, reference: "direct", attributes: [:]))
         try await earlier.record(for: "account", in: repository, at: now.addingTimeInterval(-3600))
+        // Starts from the connection the synced account has after the list.
+        if signedIn { try await repository.merge(await repository.accounts(), signedIn: ["account"]) }
         let script = CliProxyScript { _ in (status, status == 200 ? Self.usageBody : "") }
         let engine = SyncEngine(
             providers: ["claude": ClaudeClient(
@@ -549,7 +553,15 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                 try await app.repository.upsert(
                     account(now, provider: provider, reference: "cliproxy:none", attributes: attributes))
                 try await earlier.record(for: "account", in: app.repository, at: now.addingTimeInterval(-3600))
-                let before = await app.usage().first?.snapshot
+                var before = await app.usage().first?.snapshot
+                // A list that needs no sign-in any more takes the hint back before anything is read.
+                let isSignedIn = !vector.needsSignIn && !vector.unconfirmed
+                if isSignedIn, let hinted = before, hinted.connectionStatus == .reconnectRequired {
+                    before = UsageSnapshot(
+                        accountID: hinted.accountID, fetchedAt: hinted.fetchedAt, status: hinted.status,
+                        windows: hinted.windows, errorMessage: nil, connectionStatus: .unknown,
+                        lastAttemptAt: hinted.lastAttemptAt)
+                }
 
                 let report = try await app.refreshWithReport()
 
@@ -566,7 +578,7 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                 if vector.connection == "asDirect" {
                     XCTAssertNil(vector.message, name)
                     let direct = try await directSnapshot(
-                        status: try XCTUnwrap(vector.innerStatus, name), earlier: earlier, now: now)
+                        status: try XCTUnwrap(vector.innerStatus, name), earlier: earlier, signedIn: isSignedIn, now: now)
                     XCTAssertNotNil(direct, name)
                     XCTAssertEqual(after, direct, name)
                     continue

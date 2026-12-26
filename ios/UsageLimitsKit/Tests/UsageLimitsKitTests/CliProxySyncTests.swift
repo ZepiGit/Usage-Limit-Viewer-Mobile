@@ -50,6 +50,10 @@ private struct ServerFile: Sendable {
     var needsSignIn = false
     /// When the server last wrote it; nil for a server that does not say.
     var revision: String?
+    /// What the list and the profile say about the plan.
+    var tier: String?
+    /// Makes it a Codex file of this workspace.
+    var codexWorkspace: String?
 
     static let one = ServerFile(id: "one.json", stableID: "uuid-one")
     static let two = ServerFile(id: "two.json", stableID: "uuid-two", email: "bob@example.test")
@@ -114,7 +118,9 @@ private actor World: HTTPTransport {
     }
 
     private static func profile(_ file: ServerFile) throws -> String {
-        try json(["account": ["uuid": file.stableID, "email": file.email], "organization": ["uuid": file.organization]])
+        var organization = ["uuid": file.organization]
+        organization["rate_limit_tier"] = file.tier
+        return try json(["account": ["uuid": file.stableID, "email": file.email], "organization": organization])
     }
 
     private static let usage = #"{"five_hour":{"utilization":21.0},"seven_day":{"utilization":63.0}}"#
@@ -158,6 +164,11 @@ private actor World: HTTPTransport {
                 "disabled": file.disabled, "requires_sign_in": file.needsSignIn, "source": "file",
             ]
             entry["modtime"] = file.revision
+            entry["rate_limit_tier"] = file.tier
+            if let workspace = file.codexWorkspace {
+                entry["type"] = "codex"
+                entry["id_token"] = ["chatgpt_account_id": workspace]
+            }
             return entry
         }
         entries.append(["id": "key.json", "type": "gemini", "disabled": false])
@@ -389,9 +400,9 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertNil(none, "no server")
     }
 
-    /// Break `signInOnServer` in `NotificationEvaluator` or `PinnedAccountText`, for example by
-    /// asking the stored sentence again: a new alert is posted, and the pin says "expired".
-    func testAnAccountRepairedOnTheServerStaysOneAfterAnotherFailure() async throws {
+    /// Break `signedIn` in `AccountRepository.merge`: the account still asks for the sign-in the
+    /// server has by now.
+    func testAnAccountRepairedOnTheServerAsksForNoSignInAfterAnotherFailure() async throws {
         let app = try await connected()
         let known = await app.usage()
         let account = try XCTUnwrap(known.first?.account)
@@ -406,12 +417,82 @@ final class CliProxySyncTests: XCTestCase {
             await world.set(usageStatus: status)
             let usage = try await app.refresh()
             let snapshot = try XCTUnwrap(usage.first?.snapshot)
-            XCTAssertEqual(snapshot.connectionStatus, .reconnectRequired, "\(status)")
+            XCTAssertEqual(snapshot.connectionStatus, .unknown, "\(status)")
             XCTAssertNotEqual(snapshot.errorMessage, CliProxyMessage.signInRequired.text, "\(status)")
             let again = try await deliver(app)
             XCTAssertEqual(again, [], "\(status)")
-            XCTAssertEqual(pinnedText(), "Sign-in needed", "\(status)")
+            XCTAssertEqual(pinnedText(), "Error", "\(status)")
         }
+    }
+
+    /// Break `signedIn` in `AccountRepository.merge`: the hint stays as long as the pause. Drop
+    /// `unconfirmed` from the stored state in `reconcile`: it stays after the pause of the next pass
+    /// too.
+    func testARepairedSignInEndsItsHintDuringARateLimitPause() async throws {
+        let original = ServerFile.one.with { $0.revision = "2026-01-01T10:00:00Z" }
+        let app = try await connected([original])
+        await world.set(usageStatus: 429)
+        let limited = try await app.refresh()
+        let deadline = try XCTUnwrap(limited.first?.automaticSyncNotBefore)
+        await world.set(files: [original.with { $0.needsSignIn = true }])
+        clock.advance(minutes: 1)
+        let needed = try await app.refresh(automatic: true)
+        let before = try XCTUnwrap(needed.first?.snapshot)
+        XCTAssertEqual(before.connectionStatus, .reconnectRequired)
+        XCTAssertEqual(before.errorMessage, CliProxyMessage.signInRequired.text)
+
+        // Written again, but nobody can say yet whose sign-in it is.
+        let repaired = original.with { $0.revision = "2026-01-02T10:00:00Z" }
+        await world.set(files: [repaired])
+        await world.fail(profiles: ["one.json"])
+        clock.advance(minutes: 1)
+        let doubtful = try await app.refresh(automatic: true)
+        XCTAssertEqual(doubtful.first?.snapshot?.connectionStatus, .reconnectRequired)
+        let marked = await app.cliProxy.state().accounts.map(\.status)
+        XCTAssertEqual(marked, [.needsSignIn])
+        let attempt = clock.now
+
+        await world.fail(profiles: [])
+        clock.advance(minutes: 1)
+        let calls = await world.calls.count
+        let after = try await app.refresh(automatic: true)
+        let sent = await world.calls.dropFirst(calls)
+        XCTAssertEqual(Array(sent), ["one.json " + ProviderEndpoints.Claude.profileURL], "no usage is read")
+        let snapshot = try XCTUnwrap(after.first?.snapshot)
+        XCTAssertEqual(snapshot.connectionStatus, .unknown)
+        XCTAssertEqual(snapshot.errorMessage, CliProxyMessage.relayFailed.text, "another failure stays")
+        XCTAssertEqual(snapshot.windows, before.windows)
+        XCTAssertEqual(snapshot.fetchedAt, before.fetchedAt)
+        XCTAssertEqual(snapshot.lastAttemptAt, attempt)
+        XCTAssertEqual(after.first?.automaticSyncNotBefore, deadline)
+
+        // The same without a failure in between: the sentence goes too.
+        await world.set(files: [repaired.with { $0.needsSignIn = true }])
+        _ = try await app.refresh(automatic: true)
+        await world.set(files: [repaired])
+        let clean = try await app.refresh(automatic: true)
+        XCTAssertEqual(clean.first?.snapshot?.connectionStatus, .unknown)
+        XCTAssertNil(clean.first?.snapshot?.errorMessage)
+        let statuses = await app.cliProxy.state().accounts.map(\.status)
+        XCTAssertEqual(statuses, [.synced])
+    }
+
+    /// Take the rows for `signedIn` in `reconcile` from the stored `needsSignInRowIDs`: that mark is
+    /// gone after the account was hidden, and the hint stays.
+    func testAnAccountRepairedWhileItWasHiddenAsksForNoSignIn() async throws {
+        let app = try await connected()
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }])
+        let needed = try await app.refresh()
+        XCTAssertEqual(needed.first?.snapshot?.connectionStatus, .reconnectRequired)
+        await world.set(files: [])
+        let hidden = try await app.refresh()
+        XCTAssertEqual(hidden.count, 0)
+
+        await world.set(files: [.one])
+        await world.fail(usages: ["one.json"])
+        let back = try await app.refresh()
+        XCTAssertEqual(back.map(\.account.id), needed.map(\.account.id))
+        XCTAssertEqual(back.first?.snapshot?.connectionStatus, .unknown)
     }
 
     func testARefreshAfterASignInReadsAccountsInARateLimitPause() async throws {
@@ -442,10 +523,8 @@ final class CliProxySyncTests: XCTestCase {
         _ = try await app.refresh()
         let said = try await deliver(app)
         XCTAssertEqual(said.map(\.line), ["a***@example.test needs a new sign-in in CLIProxyAPI"])
-        await world.set(files: [.one])
-        await world.set(usageStatus: 429)
-        let limited = try await app.refresh()
-        let before = try XCTUnwrap(limited.first?.snapshot)
+        let needed = await app.usage()
+        let before = try XCTUnwrap(needed.first?.snapshot)
         XCTAssertEqual(before.connectionStatus, .reconnectRequired)
 
         let hold = Hold()
@@ -1593,8 +1672,14 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(asked.map(\.authorization), ["Bearer direct-access"])
     }
 
+    /// How often a direct account has asked Anthropic who it is.
+    private func directProfileReads() async -> Int {
+        await world.directRequests.filter { $0.url == ProviderEndpoints.Claude.profileURL }.count
+    }
+
     /// Ask only for two organizations in `claudeRowsToRead`: the account signed in here takes the
-    /// other organization, which never appears.
+    /// other organization, which never appears. Drop `organizations` in `reconcile`: the second pass asks
+    /// again.
     func testAnOlderDirectAccountLeavesItsOtherOrganizationToTheServer() async throws {
         let cases: [(organization: String, status: Int, workspaces: [String?])] = [
             ("org-two", 200, ["org-one", "org-two"]), ("org-one", 200, ["org-one"]), ("org-two", 403, [nil]),
@@ -1605,14 +1690,79 @@ final class CliProxySyncTests: XCTestCase {
             try await addDirect(app)
             await world.set(directProfileStatus: status)
             await world.set(files: [ServerFile.one.with { $0.organization = organization }])
+            let before = await directProfileReads()
             let result = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
             XCTAssertEqual(result, .answered(.complete), name)
+            let asked = await directProfileReads()
+            XCTAssertEqual(asked, before + 1, name)
             let accounts = await app.usage().map(\.account)
             let ordered = accounts.filter { !$0.isCliProxy } + accounts.filter(\.isCliProxy)
             XCTAssertEqual(ordered.map { $0.attributes["workspace"] }, workspaces, name)
             XCTAssertEqual(ordered.first?.id, "claude:uuid-one", name)
+            if status == 200 {
+                _ = try await app.refresh()
+                let again = await directProfileReads()
+                XCTAssertEqual(again, asked, name)
+            }
             try await app.cliProxy.removeServer()
             try await app.remove(id: "claude:uuid-one")
+        }
+    }
+
+    /// Store what was learned in `readMissingOrganizations` already: the direct account has changed
+    /// although the pass reports that nothing could be stored.
+    func testAnOrganizationIsStoredTogetherWithTheServersAccountsOrNotAtAll() async throws {
+        // Known beforehand, so that the pass writes its state only with the accounts.
+        let app = try await connected([ServerFile.one.with { $0.organization = "org-two" }])
+        try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "direct")
+        try await app.repository.upsert(claude("direct", external: "uuid-one", reference: "direct"))
+        let asked = await directProfileReads()
+
+        let unblock = try block(app.cliProxySync.store.fileURL)
+        let failed = try await app.refreshWithReport()
+        XCTAssertTrue(failed.accountsNotStored)
+        let read = await directProfileReads()
+        XCTAssertEqual(read, asked + 1, "the organization was known")
+        let kept = try await app.repository.allUsage().map(\.account).first { $0.id == "direct" }
+        XCTAssertEqual(kept?.attributes, [:])
+
+        try unblock()
+        let next = try await app.refreshWithReport()
+        XCTAssertFalse(next.accountsNotStored)
+        let direct = next.usage.map(\.account).first { $0.id == "direct" }
+        XCTAssertEqual(direct?.attributes, ["workspace": "org-one"])
+        XCTAssertEqual(next.usage.map(\.account).filter(\.isCliProxy).map { $0.attributes["workspace"] }, ["org-two"])
+    }
+
+    /// Compare only ids in `isProfile`: the organization is dropped, and every pass asks again. Accept
+    /// every profile there: another account's organization is stored.
+    func testAProfileWithoutAnIDNamesTheOrganizationByItsAddress() async throws {
+        let unnamed = ServerFile.one.with { $0.stableID = "" }
+        let cases: [(profile: ServerFile, workspaces: [String?])] = [
+            (unnamed.with { $0.email = " ADA@example.test " }, ["org-one", "org-two"]),
+            (unnamed.with { $0.email = "bob@example.test" }, [nil]),
+            (ServerFile.one.with { $0.stableID = "uuid-two" }, [nil]),
+        ]
+        for (profile, workspaces) in cases {
+            let name = profile.stableID + profile.email
+            let app = app()
+            await world.set(direct: ServerFile.one.with { $0.organization = "" })
+            let direct = try await signIn(app)
+            await world.set(direct: profile)
+            await world.set(files: [ServerFile.one.with { $0.organization = "org-two" }])
+            let before = await directProfileReads()
+            _ = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
+            let asked = await directProfileReads()
+            XCTAssertEqual(asked, before + 1, name)
+            let accounts = await app.usage().map(\.account)
+            let ordered = accounts.filter { !$0.isCliProxy } + accounts.filter(\.isCliProxy)
+            XCTAssertEqual(ordered.map { $0.attributes["workspace"] }, workspaces, name)
+            XCTAssertEqual(ordered.first?.id, direct.id, name)
+            _ = try await app.refresh()
+            let again = await directProfileReads()
+            XCTAssertEqual(again, workspaces.count == 2 ? asked : asked + 1, name)
+            try await app.cliProxy.removeServer()
+            try await app.remove(id: direct.id)
         }
     }
 
@@ -1817,7 +1967,9 @@ final class CliProxySyncTests: XCTestCase {
     func testTheUsageOfAReplacedFileNeverReachesTheOldAccount() async throws {
         for change in [{ $0.organization = "org-two" }, { $0.stableID = "uuid-two" }] as [(inout ServerFile) -> Void] {
             let original = ServerFile.one.with { $0.revision = "2026-01-01T10:00:00Z" }
-            let replaced = original.with { $0.revision = "2026-01-02T10:00:00Z" }.with(change)
+            let replaced = original.with {
+                ($0.revision, $0.tier) = ("2026-01-02T10:00:00Z", "default_claude_max_20x")
+            }.with(change)
             let name = replaced.organization + ", " + replaced.stableID
             let app = try await connected([original])
             let before = await app.usage()
@@ -1832,7 +1984,7 @@ final class CliProxySyncTests: XCTestCase {
             let waiting = try await app.refresh()
             let sent = await world.calls.dropFirst(calls)
             XCTAssertEqual(Array(sent), ["one.json " + ProviderEndpoints.Claude.profileURL], name)
-            XCTAssertEqual(waiting.map(\.account.id), [old.account.id], name)
+            XCTAssertEqual(waiting.map(\.account), [old.account], "\(name): the plan stays too")
             XCTAssertEqual(waiting.first?.snapshot?.errorMessage, CliProxyMessage.relayFailed.text, name)
             XCTAssertEqual(waiting.first?.snapshot?.windows, old.snapshot?.windows, name)
             XCTAssertEqual(waiting.first?.snapshot?.connectionStatus, old.snapshot?.connectionStatus, name)
@@ -1860,8 +2012,10 @@ final class CliProxySyncTests: XCTestCase {
     /// Break the organization in `CliProxyAccounts.remembering`: the answer counts as good, and the
     /// usage of the other organization is read into the history of the remembered one.
     func testAReplacedFileWithoutAnOrganizationIsNotReadUntilOneIsNamed() async throws {
-        let original = ServerFile.one.with { $0.revision = "2026-01-01T10:00:00Z" }
-        let replaced = original.with { ($0.revision, $0.organization) = ("2026-01-02T10:00:00Z", "") }
+        let original = ServerFile.one.with { ($0.revision, $0.tier) = ("2026-01-01T10:00:00Z", "default_claude_pro") }
+        let replaced = original.with {
+            ($0.revision, $0.organization, $0.tier) = ("2026-01-02T10:00:00Z", "", "default_claude_max_20x")
+        }
         let app = try await connected([original])
         let before = await app.usage()
         let old = try XCTUnwrap(before.first)
@@ -1876,9 +2030,9 @@ final class CliProxySyncTests: XCTestCase {
             XCTAssertEqual(Array(sent), ["one.json " + ProviderEndpoints.Claude.profileURL])
             XCTAssertEqual(waiting.map(\.account), [old.account])
             XCTAssertEqual(waiting.first?.snapshot?.windows, old.snapshot?.windows)
-            XCTAssertEqual(
-                waiting.first?.snapshot?.errorMessage,
-                ProviderError.malformedPayload("the profile names no organization").errorDescription)
+            // A widget translates the sentence and shows its detail as it is stored.
+            let widget = GlanceSnapshotCodec.read(fromDirectory: directory).accounts.first?.statusMessage
+            XCTAssertEqual(widget.flatMap(StoredMessage.classify), .malformedResponse(detail: "Claude"))
         }
         let kept = try await app.repository.history(accountID: old.account.id)
         XCTAssertEqual(kept, history)
@@ -1887,6 +2041,8 @@ final class CliProxySyncTests: XCTestCase {
         let found = try await app.refresh()
         XCTAssertEqual(found.map { $0.account.attributes["workspace"] }, ["org-two"])
         XCTAssertNotEqual(found.first?.account.id, old.account.id)
+        XCTAssertNotNil(old.account.plan)
+        XCTAssertNotEqual(found.first?.account.plan, old.account.plan)
         XCTAssertEqual(found.first?.snapshot?.status, .ok)
     }
 
@@ -1927,10 +2083,11 @@ final class CliProxySyncTests: XCTestCase {
     /// Write the accounts before the state in `reconcile`: one is hidden and one is added. Drop the
     /// second `store.update` there: Settings shows a needed sign-in that no account has.
     func testAccountsAndStateAreStoredTogetherOrNotAtAll() async throws {
-        let app = try await connected([.one, .two])
-        let needy = ServerFile(id: "three.json", stableID: "uuid-three", email: "eve@example.test", needsSignIn: true)
+        let readable = ServerFile(id: "three.json", stableID: "uuid-three", email: "eve@example.test")
+        let app = try await connected([.one, .two, readable])
+        let needy = ServerFile(id: "four.json", stableID: "uuid-four", email: "dan@example.test", needsSignIn: true)
         // None of these files has to be asked for, so the state is written only with the accounts.
-        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }, needy])
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }, needy, readable])
         let accountsFile = directory.appendingPathComponent(AccountRepository.fileName)
         for file in [app.cliProxySync.store.fileURL, accountsFile] {
             let name = file.lastPathComponent
@@ -1943,14 +2100,19 @@ final class CliProxySyncTests: XCTestCase {
             let after = try await app.repository.allUsage()
             XCTAssertEqual(after, before, name)
             let sent = await world.calls.count
-            XCTAssertEqual(sent, calls, name)
+            XCTAssertEqual(sent, calls, "\(name): no usage is read")
             let shown = await app.cliProxy.state().accounts
             XCTAssertEqual(shown, entries, name)
             try unblock()
         }
+        let calls = await world.calls.count
         let next = try await app.refreshWithReport()
         XCTAssertFalse(next.accountsNotStored)
-        XCTAssertEqual(Set(next.usage.map(\.account.email)), ["ada@example.test", "eve@example.test"])
+        let sent = await world.calls.dropFirst(calls)
+        XCTAssertFalse(sent.isEmpty)
+        XCTAssertTrue(sent.allSatisfy { $0.hasPrefix("three.json ") }, "\(sent)")
+        XCTAssertEqual(
+            Set(next.usage.map(\.account.email)), ["ada@example.test", "dan@example.test", "eve@example.test"])
         let hidden = try await app.repository.allUsage().map(\.account).filter(\.isCliProxyHidden)
         XCTAssertEqual(hidden.map(\.email), ["bob@example.test"])
     }
@@ -2330,11 +2492,73 @@ final class CliProxySyncTests: XCTestCase {
     }
 
     /// A member of the one Codex workspace.
-    private func codex(_ id: String, email: String) -> ProviderAccount {
+    private func codex(_ id: String, external: String = "workspace-one", email: String) -> ProviderAccount {
         ProviderAccount(
-            id: id, provider: .codex, externalAccountID: "workspace-one", email: email, displayName: nil, plan: nil,
+            id: id, provider: .codex, externalAccountID: external, email: email, displayName: nil, plan: nil,
             credentialReference: id, createdAt: now, lastSuccessfulSync: nil,
             attributes: ["chatgpt_account_id": "workspace-one"])
+    }
+
+    /// Join `restoredDigest` and `restoredMask` to one tier: the member with the digest fits both
+    /// entries, and the server's accounts are added beside them.
+    func testTwoRestoredMembersWithOneMaskAreBothTakenOver() async throws {
+        for (plain, named) in [
+            ("ada@example.test", "amy@example.test"), ("e\u{301}va@example.test", "e\u{301}la@example.test"),
+        ] {
+            let files = [plain, named].map { email in
+                ServerFile(id: email == plain ? "one.json" : "two.json", stableID: "", email: email)
+                    .with { $0.codexWorkspace = "workspace-one" }
+            }
+            let external = "workspace-one/" + CreditAccount.shortDigest(named)
+            for listed in [files, files.reversed()] {
+                let app = app()
+                let archive = try BackupArchive(
+                    accounts: [codex("plain", email: plain), codex("named", external: external, email: named)],
+                    credits: [], settings: AppSettings(), layouts: [])
+                try await app.restoreBackup(archive, presets: presets)
+                let restored = await app.usage().map(\.account)
+                XCTAssertEqual(restored.map(\.externalAccountID), ["workspace-one", external], plain)
+
+                await world.set(files: listed)
+                _ = try await app.cliProxy.connect(address: Self.address, key: cliProxyTestKey)
+                let accounts = try await app.repository.allUsage().map(\.account)
+                XCTAssertEqual(accounts.count, 2, plain)
+                XCTAssertEqual(accounts.map(\.isCliProxy), [true, true], plain)
+                let emails = restored.map { row in accounts.first { $0.id == row.id }?.email }
+                XCTAssertEqual(emails, [plain, named], plain)
+                try await app.cliProxy.removeServer()
+            }
+        }
+    }
+
+    /// Drop the step for `renamed` in `relative`: every restore makes a second entry. Ask for `rows` of
+    /// the CLIProxyAPI providers only in `applyBackup`: the one of Devin still does.
+    func testARestoreFindsAnAccountStoredUnderItsAddress() async throws {
+        let address = "ada@example.test"
+        let cases: [(provider: ProviderID, external: String, attributes: [String: String], backup: String)] = [
+            (.claude, address, ["stableId": "uuid-one"], "uuid-one"), (.claude, "uuid-one", [:], address),
+            (.devin, "user-one", [:], address),
+        ]
+        for (provider, external, attributes, backup) in cases {
+            let name = "\(provider.rawValue), \(external)"
+            let app = app()
+            try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "local")
+            func account(_ id: String, _ external: String, _ attributes: [String: String] = [:]) -> ProviderAccount {
+                ProviderAccount(
+                    id: id, provider: provider, externalAccountID: external, email: address, displayName: nil,
+                    plan: nil, credentialReference: id, createdAt: now, lastSuccessfulSync: nil, attributes: attributes)
+            }
+            try await app.repository.upsert(account("local", external, attributes))
+            var settings = AppSettings()
+            settings.notifications.mutedAccountIDs = ["away"]
+            let archive = try BackupArchive(
+                accounts: [account("away", backup)], credits: [], settings: settings, layouts: [])
+            let report = try await app.restoreBackup(archive, presets: presets)
+            let left = await ids(app)
+            XCTAssertEqual(left, ["local"], name)
+            XCTAssertEqual(report.settings.notifications.mutedAccountIDs, ["local"], name)
+            try await app.remove(id: "local")
+        }
     }
 
     /// Break the `continue` for a layout in `BackupRestore`: the local layout is replaced by an empty one.

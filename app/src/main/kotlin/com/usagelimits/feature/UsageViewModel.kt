@@ -202,19 +202,20 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val (server, outcomes) = container.fullSync.all { container.publication.cacheMoved() }
-                    .partition { it.accountId == CliProxySync.SERVER_ID }
-                val failures = outcomes.count { !it.success }
-                val notStored = server.firstOrNull { it.accountsNotStored }
-                transientMessage.value = when {
-                    notStored != null -> serverFailure(notStored)
-                    failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
-                    outcomes.isEmpty() -> null
-                    failures == 0 -> null
-                    failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
-                    else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
+                publishingRefresh {
+                    val (server, outcomes) = container.fullSync.all { container.publication.cacheMoved() }
+                        .partition { it.accountId == CliProxySync.SERVER_ID }
+                    val failures = outcomes.count { !it.success }
+                    val notStored = server.firstOrNull { it.accountsNotStored }
+                    transientMessage.value = when {
+                        notStored != null -> serverFailure(notStored)
+                        failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
+                        outcomes.isEmpty() -> null
+                        failures == 0 -> null
+                        failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
+                        else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
+                    }
                 }
-                container.publication.cacheMoved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -226,6 +227,24 @@ class UsageViewModel internal constructor(
                 refreshing.value = false
             }
         }
+    }
+
+    /**
+     * Runs [refresh] and publishes. If it is interrupted, for example because the screen is gone, it can
+     * have stored something already, such as accounts the server's list hides; without that nothing is
+     * published then.
+     */
+    private suspend fun publishingRefresh(refresh: suspend () -> Unit) {
+        suspend fun cached() = container.repository.accountUsageOnce() to container.creditRepository.entriesOnce()
+        val before = cached()
+        var finished = false
+        SyncWorker.publishingEvenIfCancelled(
+            sync = {
+                refresh()
+                finished = true
+            },
+            publish = { if (finished || cached() != before) container.publication.cacheMoved() },
+        )
     }
 
     /** A failure of the CLIProxyAPI server itself, which no account shows. */
@@ -243,9 +262,10 @@ class UsageViewModel internal constructor(
             refreshing.value = true
             try {
                 SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val outcome = container.fullSync.account(accountId) { container.publication.cacheMoved() }
-                if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
-                container.publication.cacheMoved()
+                publishingRefresh {
+                    val outcome = container.fullSync.account(accountId) { container.publication.cacheMoved() }
+                    if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

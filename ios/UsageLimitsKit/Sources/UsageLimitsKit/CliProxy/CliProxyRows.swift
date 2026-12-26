@@ -77,7 +77,10 @@ extension ProviderAccount {
         attributes[CliProxyAttribute.project] = group.project
 
         let plan: String?
-        if provider == .codex {
+        if group.unconfirmed {
+            // The file can hold another account by now, and so can what it says about the plan.
+            plan = existing?.plan
+        } else if provider == .codex {
             // The list repeats an old token's claim, while every usage read names the current plan.
             plan = existing?.plan ?? planLabel(use.plan)
         } else {
@@ -143,11 +146,13 @@ extension CliProxyAccounts {
     /// The providers whose accounts the app can read through the server.
     static let providers: Set<ProviderID> = [.claude, .codex, .xai, .antigravity]
 
-    /// The stored accounts as the rules see them, without those of other providers.
+    /// The stored accounts of `providers` as the rules see them.
     ///
     /// An account without a stored sign-in counts as unsigned. A store that cannot be read says
     /// nothing about that, so its accounts count as direct and stay as they are.
-    static func rows(_ accounts: [ProviderAccount], credentials: any CredentialStore) async -> [CliProxyRow] {
+    static func rows(
+        _ accounts: [ProviderAccount], of providers: Set<ProviderID> = providers, credentials: any CredentialStore
+    ) async -> [CliProxyRow] {
         var rows: [CliProxyRow] = []
         for account in accounts where providers.contains(account.provider) {
             var hasSignIn = false

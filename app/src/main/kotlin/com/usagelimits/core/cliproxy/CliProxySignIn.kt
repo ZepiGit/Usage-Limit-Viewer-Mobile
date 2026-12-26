@@ -93,7 +93,7 @@ internal object CliProxySignIn {
             if (targets[index] != null) continue
             val account = accounts[index]
             val open = free.filterNot { it.isNamedByAnother(account) }
-            val row = memberRow(account, open) ?: syncedRow(account, open)
+            val row = sameAccountRow(account, open) ?: syncedRow(account, open)
             when {
                 row != null -> give(index, row)
                 rows.any { it.holdsIdOf(account) } -> targets[index] = CliProxyRestoreTarget.LeftOut
@@ -118,9 +118,22 @@ internal object CliProxySignIn {
         return own != mask
     }
 
-    /** The direct or unsigned row of the same Codex member under another external id. */
+    /** The direct or unsigned row of the same account under another external id. */
+    private fun sameAccountRow(account: CliProxyBackupAccount, rows: List<CliProxyRow>): CliProxyRow? {
+        if (account.provider == ProviderId.CODEX) return memberRow(account, rows)
+        val digest = digestIn(account.externalId)
+        val candidates = rows.filter { row ->
+            // The matching compares a digest with a known organization only.
+            val otherDigest = digest != null && row.identity.workspace == null &&
+                digestIn(row.externalId).let { it != null && it != digest }
+            row.kind != CliProxyRowKind.SYNCED && (isAddress(account.externalId) || isAddress(row.externalId)) && !otherDigest
+        }
+        return matchSubjects(
+            listOf(backupSubject(account)), candidates.map(::subjectOf), listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL),
+        ).single()?.let(candidates::get)
+    }
+
     private fun memberRow(account: CliProxyBackupAccount, rows: List<CliProxyRow>): CliProxyRow? {
-        if (account.provider != ProviderId.CODEX) return null
         val workspace = CliProxyIdentity.fromExternalId(account.provider, account.externalId).workspace ?: return null
         val digest = digestIn(account.externalId)
         val mask = maskIn(account.label)
@@ -139,19 +152,22 @@ internal object CliProxySignIn {
 
     private fun digestIn(externalId: String): String? = externalId.substringAfter('/', "").ifEmpty { null }
 
+    /** A backup account says as much about itself as the unsigned row it would become. */
+    private fun backupSubject(account: CliProxyBackupAccount): CliProxySubject = subjectOf(
+        CliProxyRow(
+            localId = account.externalId,
+            kind = CliProxyRowKind.UNSIGNED,
+            externalId = account.externalId,
+            label = account.label,
+            identity = CliProxyIdentity.fromExternalId(account.provider, account.externalId),
+            credentialIds = emptyList(),
+            hidden = false,
+        ),
+    )
+
     private fun syncedRow(account: CliProxyBackupAccount, rows: List<CliProxyRow>): CliProxyRow? {
-        val backup = subjectOf(
-            CliProxyRow(
-                localId = account.externalId,
-                kind = CliProxyRowKind.UNSIGNED,
-                externalId = account.externalId,
-                label = account.label,
-                identity = CliProxyIdentity.fromExternalId(account.provider, account.externalId),
-                credentialIds = emptyList(),
-                hidden = false,
-            ),
-        )
-        val tiers = listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL, CliProxyTier.RESTORED_HINT)
+        val backup = backupSubject(account)
+        val tiers = listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL) + CliProxyTier.RESTORED
         return rows.filter { it.kind == CliProxyRowKind.SYNCED }.singleOrNull { row ->
             val subject = subjectOf(row)
             !subject.conflictsWith(backup) && tiers.any { subject.fits(backup, it) }
@@ -172,14 +188,25 @@ internal object CliProxySignIn {
         }
         // (c)
         stored.singleOrNull { it.externalId == externalId && takesPlainRow(signIn, subjectOf(it)) }?.let { return it }
+        val syncedSubjects = synced.map(::subjectOf)
+        var tiers = CliProxyTier.MATCH
         // (d) A profile can lack its account id once and name it another time.
         if (signIn.identity.provider != ProviderId.CODEX) {
             val underAddress = stored.filter { isAddress(externalId) || isAddress(it.externalId) }
-            matchSubjects(listOf(signIn), underAddress.map(::subjectOf), listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL))
-                .single()?.let { return underAddress[it] }
+            val subjects = underAddress.map(::subjectOf)
+            fun match(tier: CliProxyTier) = matchSubjects(listOf(signIn), subjects, listOf(tier)).single()
+            match(CliProxyTier.STABLE_ID)?.let { return underAddress[it] }
+            match(CliProxyTier.EMAIL)?.let { index ->
+                // DOUBT. Storing the sign-in in the wrong one of two accounts would mix their usage.
+                val couldBeOther = syncedSubjects.any {
+                    signIn.fits(it, CliProxyTier.EMAIL) && !signIn.conflictsWith(it) && it.conflictsWith(subjects[index])
+                }
+                if (!couldBeOther) return underAddress[index]
+                tiers = tiers - CliProxyTier.EMAIL
+            }
         }
         // (e)
-        return matchSubjects(listOf(signIn), synced.map(::subjectOf), CliProxyTier.MATCH).single()?.let(synced::get)
+        return matchSubjects(listOf(signIn), syncedSubjects, tiers).single()?.let(synced::get)
     }
 
     /** A sign-in that names no account id must still find the row whose id was learned elsewhere. */

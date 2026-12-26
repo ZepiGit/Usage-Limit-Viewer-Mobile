@@ -87,7 +87,10 @@ class CliProxyReadingsVectorsTest {
     }
 
     private suspend fun CliProxyTestApp.check(case: ReadingCase) {
-        val earlier = repository.accountUsageOnce().singleOrNull()?.snapshot
+        val before = repository.accountUsageOnce().singleOrNull()?.snapshot
+        // A list that needs no sign-in any more takes the hint back before anything is read.
+        val cleared = !case.needsSignIn && !case.unconfirmed && before?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
+        val earlier = if (cleared) before?.copy(connectionStatus = ConnectionStatus.UNKNOWN, errorMessage = null) else before
         val answer = case.outcome?.let { server.answer(it, case.innerStatus) }
         if (case.unconfirmed) {
             store.update {

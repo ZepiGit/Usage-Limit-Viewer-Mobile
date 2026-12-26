@@ -8,19 +8,24 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.usagelimits.UsageLimitsApp
+import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.AccountDao
 import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.di.AppContainer
+import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.core.sync.resetTestWorkManager
 import com.usagelimits.feature.UsageViewModel
+import com.usagelimits.providers.ProviderRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
@@ -39,6 +44,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Every trigger of a refresh reaches the server, also before there is any account. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +62,9 @@ class CliProxyTriggersTest {
 
     /** Runs once, after the next read of all accounts. */
     private var afterRead: (suspend () -> Unit)? = null
+
+    private val direct = DirectClaude()
+    private val publications = AtomicInteger()
 
     /** Synced accounts cannot be written. */
     private var failSynced = false
@@ -84,6 +93,7 @@ class CliProxyTriggersTest {
         original = app.container
         container = object : AppContainer(app) {
             override val credentialStore = MemoryCredentialStore()
+            override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to direct))
             override val repository by lazy {
                 UsageRepository(Accounts(database.accountDao()), database.usageSnapshotDao(), transactions = transactions)
             }
@@ -93,7 +103,9 @@ class CliProxyTriggersTest {
                 }
             }
             override val publication = object : Publication {
-                override suspend fun cacheMoved() = Unit
+                override suspend fun cacheMoved() {
+                    publications.incrementAndGet()
+                }
                 override suspend fun presentationChanged() = Unit
                 override suspend fun notificationsAllowedAgain() = Unit
             }
@@ -168,6 +180,49 @@ class CliProxyTriggersTest {
         assertEquals(CLIPROXY_ACCOUNTS_NOT_STORED, message)
         assertEquals("its own failure is on the account", SnapshotStatus.FAILED,
             container.repository.snapshot(own.localId)!!.status)
+    }
+
+    /** Starts a refresh, waits until the direct reading is held and [stored] holds, then leaves the screen. */
+    private suspend fun leaveDuring(
+        start: UsageViewModel.(String) -> Unit, stored: (List<ProviderAccount>) -> Boolean,
+    ): Int = withTimeout(10_000) {
+        val own = container.repository.upsertFromLogin(
+            ProviderId.CLAUDE, "uuid-two", "bob@example.test", null, null, mapOf("workspace" to "org-two"),
+        )
+        container.credentialStore.save(own.credentialReference, OAuthCredentials("direct-token", null, null, null))
+        val entered = CompletableDeferred<Unit>()
+        direct.beforeUsage = {
+            entered.complete(Unit)
+            awaitCancellation()
+        }
+        val earlier = publications.get()
+        val vm = UsageViewModel(container, app).also { viewModels.put("usage", it) }
+        val scope = vm.viewModelScope.coroutineContext[Job]!!
+        refreshing = scope
+        vm.start(own.localId)
+        entered.await()
+        container.repository.observeAllAccounts().first { stored(it) }
+        assertEquals("nothing is published before", earlier, publications.get())
+        viewModels.clear()
+        scope.join()
+        publications.get() - earlier
+    }
+
+    private fun publishesWhatWasStored(start: UsageViewModel.(String) -> Unit) = runBlocking {
+        container.cliProxySync.sync(automatic = false)
+        assertEquals(1, container.repository.accounts().size)
+        server.files = emptyList()
+        assertEquals(1, leaveDuring(start) { all -> all.any { it.isCliProxyHidden } })
+    }
+
+    @Test fun `leaving during a full refresh publishes the accounts it has hidden`() = publishesWhatWasStored { refresh() }
+
+    @Test fun `leaving during the refresh of one account publishes the accounts it has hidden`() =
+        publishesWhatWasStored { refreshAccount(it) }
+
+    @Test fun `leaving during a refresh that stored nothing publishes nothing`() = runBlocking {
+        container.cliProxy.removeServer()
+        assertEquals(0, leaveDuring({ refresh() }) { true })
     }
 
     @Test fun `a refresh in the app and a removal`() = runBlocking {

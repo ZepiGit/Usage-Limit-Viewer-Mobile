@@ -231,7 +231,12 @@ public actor AccountRepository {
 
     /// Saves and deletes several accounts in one file replacement, or changes nothing. A saved
     /// account that exists keeps its instance, reading, history and place.
-    func merge(_ accounts: [ProviderAccount], removing ids: [String] = []) throws {
+    ///
+    /// - Parameter signedIn: saved accounts whose sign-in works by now, so that an earlier reading must
+    ///   not ask for a new one any more.
+    func merge(
+        _ accounts: [ProviderAccount], removing ids: [String] = [], signedIn: Set<String> = []
+    ) throws {
         try requireLoaded()
         var updated = records
         var isChanged = false
@@ -239,28 +244,15 @@ public actor AccountRepository {
         for account in accounts {
             var stored = updated[account.id]
                 ?? Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
-            let previous = stored.account
+            let previous = stored
             stored.resave(account)
-            guard updated[account.id] == nil || stored.account != previous else { continue }
+            if signedIn.contains(account.id) { stored.snapshot = stored.snapshot?.withoutNeededSignIn() }
+            guard updated[account.id] == nil || stored.account != previous.account
+                || stored.snapshot != previous.snapshot else { continue }
             updated[account.id] = stored
             isChanged = true
         }
         if isChanged { try persist(updated) }
-    }
-
-    /// Stores the organization a direct Claude account turned out to belong to, unless the row
-    /// was replaced or learned one meanwhile.
-    func learnWorkspace(_ workspace: String, of account: ProviderAccount) throws {
-        try requireLoaded()
-        guard var stored = records[account.id], !stored.account.isCliProxy,
-              stored.account.instanceID == account.instanceID, stored.account.createdAt == account.createdAt,
-              stored.account.attributes[CliProxyAttribute.workspace] == nil else { return }
-        var attributes = stored.account.attributes
-        attributes[CliProxyAttribute.workspace] = workspace
-        stored.account = stored.account.with(attributes: attributes)
-        var updated = records
-        updated[account.id] = stored
-        try persist(updated)
     }
 
     /// Restore metadata and order without replacing locally measured usage or cooldowns.
@@ -516,6 +508,18 @@ private extension UsageSnapshot {
             accountID: accountID, fetchedAt: fetchedAt, status: status, windows: windows,
             resetCredits: resetCredits, resetCreditCount: resetCreditCount,
             applicableResetCreditCount: applicableResetCreditCount, errorMessage: nil,
+            connectionStatus: .unknown, lastAttemptAt: lastAttemptAt)
+    }
+
+    /// The same reading after the CLIProxyAPI server signed the account in again. Another failure it
+    /// tells of stays.
+    func withoutNeededSignIn() -> UsageSnapshot {
+        guard connectionStatus == .reconnectRequired else { return self }
+        return UsageSnapshot(
+            accountID: accountID, fetchedAt: fetchedAt, status: status, windows: windows,
+            resetCredits: resetCredits, resetCreditCount: resetCreditCount,
+            applicableResetCreditCount: applicableResetCreditCount,
+            errorMessage: errorMessage == CliProxyMessage.signInRequired.text ? nil : errorMessage,
             connectionStatus: .unknown, lastAttemptAt: lastAttemptAt)
     }
 }

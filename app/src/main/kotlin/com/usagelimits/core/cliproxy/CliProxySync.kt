@@ -62,6 +62,7 @@ internal typealias CliProxyClientFactory = (
  * Locks are taken in this order and never the other way round: [passes], [CliProxyRows.exclusively],
  * the one of the notifications ([removeWithNotifications]), a database transaction. A delivery holds
  * the third and takes only the fourth; a pass publishes with the first and without the second.
+ * The settings and [store] are written with any of these held, and such a write takes none of them.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CliProxySync(
@@ -242,9 +243,10 @@ internal class CliProxySync(
                 credentialStore.delete(KEY_REFERENCE)
                 val synced = repository.allAccounts().filter { it.isCliProxy }.mapTo(LinkedHashSet()) { it.localId }
                 if (synced.isNotEmpty()) {
-                    // Before the rows, whose ids a second attempt could no longer find.
-                    forgetAccounts(synced)
                     removeWithNotifications(synced) {
+                        // Before the rows, whose ids a second attempt could no longer find. Not before
+                        // the lock: a delivery under way would announce accounts that were muted.
+                        forgetAccounts(synced)
                         transactions.inTransaction { synced.forEach { repository.deleteAccount(it) } }
                         true
                     }
@@ -583,10 +585,12 @@ internal class CliProxySync(
         private suspend fun organizations(accounts: List<CliProxyServerAccount>): Map<String, String> {
             val stored = rows.read()
             val asked = CliProxyAccounts.rowsWithoutOrganization(accounts, stored.map { it.row })
-                .associate { it.localId to it.identity.stableId }
+                .mapTo(HashSet()) { it.localId }
             val organizations = mutableMapOf<String, String>()
             asking {
-                for (account in stored.map { it.account }.filter { it.localId in asked }) {
+                for (entry in stored) {
+                    val account = entry.account
+                    if (account.localId !in asked) continue
                     val profile = try {
                         syncEngine.readProfile(account)
                     } catch (e: CancellationException) {
@@ -594,8 +598,7 @@ internal class CliProxySync(
                     } catch (_: Exception) {
                         continue
                     }
-                    val known = setOf(account.externalAccountId.substringBefore('/'), asked[account.localId])
-                    if (profile.externalAccountId !in known) continue
+                    if (!CliProxyAccounts.isProfileOf(entry.row, profile.externalAccountId)) continue
                     profile.attributes[CliProxyAttributes.WORKSPACE]?.let { organizations[account.localId] = it }
                 }
             }
@@ -628,13 +631,19 @@ internal class CliProxySync(
                 val accountById = stored.associate { it.account.localId to it.account }
                 val entryById = entries.filterIsInstance<CliProxyListEntry.Supported>().associateBy { it.id }
 
+                val unresolved = accounts.filter { it.unresolved }.mapTo(HashSet()) { it.id }
                 val targets = plan.groups
                     .filter { it.result == CliProxyGroupResult.ADDED || it.result == CliProxyGroupResult.SYNCED }
                     .map { group ->
                         val entry = entryById.getValue(group.useCredentialId)
-                        val label = planOf(entry) ?: plans[entry.id]
+                        // The file can hold another account by now, and then its plan is not the row's.
+                        val label = if (group.unconfirmed) null else planOf(entry) ?: plans[entry.id]
                         val account = syncedAccount(group, entry, label, group.matchedId?.let(accountById::getValue), nowMs())
                         repository.saveAccount(account)
+                        if (!group.needsSignIn && !group.unconfirmed && group.useCredentialId !in unresolved) {
+                            // Its usage may not be read in this pass, and nothing else would take the hint back.
+                            repository.clearNeededSignIn(account.localId, CliProxyMessage.SIGN_IN_REQUIRED.sentence)
+                        }
                         Target(account.localId, entry, group.needsSignIn, group.unconfirmed)
                     }
                 for (localId in plan.hiddenLocalIds) {
@@ -666,12 +675,13 @@ internal class CliProxySync(
                 val unread = accountById.values
                     .filter { it.isCliProxy && it.localId !in listed && it.localId !in plan.hiddenLocalIds }
                     .mapTo(HashSet()) { it.localId }
+                val keepsStatus = unread + targets.filter { it.unconfirmed }.map { it.localId }
                 store.update {
                     it.copy(
                         removals = plan.removals,
                         remembered = if (complete) remembered.filterKeys(entryById::containsKey) else remembered,
                         // An account that was not read keeps its status.
-                        needsSignIn = it.needsSignIn.intersect(unread) +
+                        needsSignIn = it.needsSignIn.intersect(keepsStatus) +
                             targets.filter { target -> target.needsSignIn }.map { target -> target.localId },
                         unread = unread,
                         direct = if (complete) direct else it.direct.filter { old -> old.localId !in directIds } + direct,

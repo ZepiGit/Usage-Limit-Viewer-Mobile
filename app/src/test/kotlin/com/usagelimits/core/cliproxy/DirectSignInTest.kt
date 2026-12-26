@@ -149,10 +149,6 @@ class DirectSignInTest {
         val id = app.repository.accounts().single().localId
         app.server.files = listOf(app.server.entry("a", needsSignIn = true))
         app.pass()
-        // The connection stays as it is, but the stored sentence is no longer one about the server.
-        app.server.files = listOf(app.server.entry("a"))
-        app.server.usageAnswer = app.server.delivered(429, "")
-        app.pass()
         val synced = app.repository.snapshot(id)!!
         assertEquals(ConnectionStatus.RECONNECT_REQUIRED, synced.connectionStatus)
         assertEquals(SnapshotStatus.FAILED, synced.status)
@@ -480,5 +476,76 @@ class DirectSignInTest {
 
         app.signIn("uuid-three", "org-three")
         assertEquals("another id is another account", 3, app.repository.allAccounts().size)
+    }
+
+    @Test fun `a restore finds an account stored under its address and one stored under its id`() = run { app ->
+        suspend fun store(provider: ProviderId, id: String, email: String) = app.signIn.store(
+            provider, ProviderProfile(id, email, null, null), OAuthCredentials("direct-token", null, null, null),
+        )
+        // Without an id first, so it is stored under the address with the id beside it.
+        store(ProviderId.XAI, "ada@example.test", "ada@example.test")
+        val grok = store(ProviderId.XAI, "sub-a", "ada@example.test")
+        assertEquals("ada@example.test", grok.externalAccountId)
+        val google = store(ProviderId.ANTIGRAVITY, "google-one", "bob@example.test")
+        val document = BackupDocument(
+            1,
+            listOf(BackupUsage("xai", "sub-a", "Work", null), BackupUsage("antigravity", "bob@example.test", null, null)),
+            emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap())
+                .copy(pins = listOf(usageRef(1), usageRef(0)), muted = setOf(usageRef(0))),
+            emptyList(),
+        )
+
+        assertEquals(0, backup(app).applyDocument(document, emptyMap()).newAccounts)
+
+        assertEquals(listOf(grok, google), app.repository.allAccounts())
+        val settings = app.settings.settings.first()
+        assertEquals(listOf(google.localId, grok.localId), settings.pinnedAccountIds)
+        assertEquals(setOf(grok.localId), settings.mutedAccountIds)
+    }
+
+    @Test fun `a sign-in that could be a direct or a synced account changes neither`() = run { app ->
+        val ada = app.signIn()
+        app.server.add("b", account = "uuid-two", organization = "org-two")
+        app.connect()
+        val before = app.repository.allAccounts()
+        assertEquals(2, before.size)
+        val key = app.credentials.items.getValue(ada.credentialReference)
+
+        val new = app.signIn.store(
+            ProviderId.CLAUDE, ProviderProfile("ada@example.test", "ada@example.test", null, "Pro"),
+            OAuthCredentials("other-token", null, null, null),
+        )
+
+        assertEquals("the credential of the first account stays", key, app.credentials.items.getValue(ada.credentialReference))
+        assertEquals(before, app.repository.allAccounts().filter { it.localId != new.localId })
+        assertEquals(3, app.repository.allAccounts().size)
+    }
+
+    @Test fun `two restored Codex members with the same masked address are both taken over`() = run { app ->
+        val digested = "workspace-one/${shortDigest("amy@example.test")}"
+        val document = BackupDocument(
+            1,
+            listOf(
+                BackupUsage("codex", "workspace-one", "a***@example.test", null),
+                BackupUsage("codex", digested, "a***@example.test", null),
+            ),
+            emptyList(), BackupSettingsData.capture(AppSettings(), emptyMap()), emptyList(),
+        )
+        assertEquals(2, backup(app).applyDocument(document, emptyMap()).newAccounts)
+        val restored = app.repository.allAccounts().associate { it.externalAccountId to it.localId }
+
+        app.server.type = "codex"
+        app.server.workspace = "workspace-one"
+        app.server.files = listOf(
+            app.server.entry("a", email = "amy@example.test"), app.server.entry("b", email = "ada@example.test"),
+        )
+        app.connect()
+
+        assertEquals(
+            mapOf("ada@example.test" to restored["workspace-one"], "amy@example.test" to restored[digested]),
+            app.repository.allAccounts().associate { it.email to it.localId },
+        )
+        assertTrue(app.repository.accounts().all { it.isCliProxy })
     }
 }

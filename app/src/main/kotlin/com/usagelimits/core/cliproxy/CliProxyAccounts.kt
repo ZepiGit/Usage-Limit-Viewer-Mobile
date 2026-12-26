@@ -291,6 +291,16 @@ internal object CliProxyAccounts {
     }
 
     /**
+     * Whether a profile stored under [externalId] is about [row], so that its organization counts. A
+     * profile without an account id has its address there.
+     */
+    fun isProfileOf(row: CliProxyRow, externalId: String): Boolean {
+        val subject = subjectOf(row)
+        if ('@' in externalId) return comparedEmail(externalId) == subject.email
+        return externalId == subject.identity.stableId
+    }
+
+    /**
      * GROUP, RECONCILE and UNRESOLVED. [accounts] carry the identities of [identityOf]. A direct
      * Claude row that still has no organization takes no part in the matching if the server lists
      * its account in several.
@@ -345,7 +355,7 @@ internal object CliProxyAccounts {
             unsigned,
             CliProxyGroupResult.SYNCED,
             // First, so that the row that names its organization leaves the other one to the plain row.
-            listOf(CliProxyTier.RESTORED_HINT) + CliProxyTier.MATCH,
+            CliProxyTier.RESTORED + CliProxyTier.MATCH,
         )
 
         val settled = groups.mapIndexed { index, group ->
@@ -536,12 +546,19 @@ internal enum class CliProxyTier {
     CREDENTIAL,
     EMAIL,
 
-    /** The extra first tier for unsigned rows. */
-    RESTORED_HINT;
+    /** The two extra tiers for unsigned rows; see [RESTORED]. */
+    RESTORED_DIGEST,
+    RESTORED_MASK;
 
     companion object {
         /** The four MATCH tiers. */
         val MATCH = listOf(KEY, STABLE_ID, CREDENTIAL, EMAIL)
+
+        /**
+         * For unsigned rows before [MATCH]. The digest comes first, because two members of a Codex
+         * workspace can have the same masked address.
+         */
+        val RESTORED = listOf(RESTORED_DIGEST, RESTORED_MASK)
     }
 }
 
@@ -585,19 +602,19 @@ internal class CliProxySubject(
             contradictsHintsOf(other) || other.contradictsHintsOf(this)
     }
 
-    /** Whether [other] is a candidate in this tier. For RESTORED_HINT it is the unsigned row. */
+    /** Whether [other] is a candidate in this tier. For the tiers of [CliProxyTier.RESTORED] it is the unsigned row. */
     fun fits(other: CliProxySubject, tier: CliProxyTier): Boolean = when (tier) {
         CliProxyTier.KEY -> same(key, other.key)
         CliProxyTier.STABLE_ID -> same(identity.stableId, other.identity.stableId)
         CliProxyTier.CREDENTIAL -> credentialIds.any { it in other.credentialIds }
         CliProxyTier.EMAIL -> same(email, other.email)
-        CliProxyTier.RESTORED_HINT -> when (identity.provider) {
-            ProviderId.CODEX -> same(identity.workspace, other.identity.workspace) &&
-                (same(other.hintedDigest, ownDigest) || same(other.hintedMask, ownMask))
-            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId) &&
-                same(other.hintedDigest, ownDigest)
+        CliProxyTier.RESTORED_DIGEST -> same(other.hintedDigest, ownDigest) && when (identity.provider) {
+            ProviderId.CODEX -> same(identity.workspace, other.identity.workspace)
+            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId)
             else -> false
         }
+        CliProxyTier.RESTORED_MASK -> identity.provider == ProviderId.CODEX &&
+            same(identity.workspace, other.identity.workspace) && same(other.hintedMask, ownMask)
     }
 
     /** Whether [other] fits in any MATCH tier and nothing speaks against it. */

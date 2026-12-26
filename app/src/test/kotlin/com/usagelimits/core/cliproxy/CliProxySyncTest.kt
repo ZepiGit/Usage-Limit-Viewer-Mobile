@@ -927,19 +927,23 @@ class CliProxySyncTest {
     private fun CliProxyTestApp.usageReads() = server.calls.count { it.second == ProviderEndpoints.Claude.USAGE_URL }
 
     @Test fun `the usage of a replaced file never lands in the history of the old account`() = run { app ->
+        app.server.tier = "default_claude_pro"
         app.server.add(writtenAt = "one")
         app.connect()
         val old = app.repository.accounts().single()
+        val plan = checkNotNull(old.plan)
         val history = app.repository.history(old.localId)
         val windows = app.repository.snapshot(old.localId)!!.windows
         val reads = app.usageReads()
 
         // Another organization's sign-in is stored under the same name, and nobody can say so yet.
+        app.server.tier = "default_claude_max_5x"
         app.server.files = listOf(app.server.entry("a", writtenAt = "two"))
         app.server.identities.clear()
         app.server.usedPercent = 77
         app.pass()
         assertEquals("nothing is added or hidden", listOf(old.localId), app.repository.accounts().map { it.localId })
+        assertEquals("the plan can be that of the other account", plan, app.repository.accounts().single().plan)
         assertEquals("no usage is read", reads, app.usageReads())
         assertEquals(history, app.repository.history(old.localId))
         val reading = app.repository.snapshot(old.localId)!!
@@ -951,6 +955,7 @@ class CliProxySyncTest {
         val new = app.repository.accounts().single()
         assertNotEquals(old.localId, new.localId)
         assertEquals("org-two", new.attributes["workspace"])
+        assertNotEquals(plan, new.plan)
         assertEquals(23.0, app.repository.snapshot(new.localId)!!.windows.single().remainingPercent!!, 0.0)
         assertEquals("the old history stays its own", history, app.repository.history(old.localId))
         assertTrue(app.repository.allAccounts().single { it.localId == old.localId }.isCliProxyHidden)
@@ -1205,5 +1210,86 @@ class CliProxySyncTest {
         app.sync.sync(automatic = true)
         assertEquals(CliProxyMessage.PROJECT_MISSING.sentence, app.repository.snapshot(id)!!.errorMessage)
         assertEquals(deadline, app.repository.backgroundNotBefore(id))
+    }
+
+    @Test fun `a profile without an account id still names the organization of its address`() = run { app ->
+        app.signIn(organization = null)
+        app.direct.profile = ProviderProfile("Ada@Example.test", "Ada@Example.test", null, "Pro", mapOf("workspace" to "org-one"))
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        assertEquals(setOf("org-one", "org-two"), app.repository.accounts().mapTo(HashSet()) { it.attributes["workspace"] })
+        app.pass()
+        assertEquals("it is not read again", 1, app.direct.profileReads.get())
+        assertEquals(2, app.repository.accounts().size)
+    }
+
+    @Test fun `a profile of another address says nothing about the account`() = run { app ->
+        val own = app.signIn(organization = null)
+        app.direct.profile = ProviderProfile("eve@example.test", "eve@example.test", null, "Pro", mapOf("workspace" to "org-one"))
+        app.server.add("b", organization = "org-two")
+        app.connect()
+        assertEquals(1, app.direct.profileReads.get())
+        assertEquals(listOf(own), app.repository.allAccounts())
+    }
+
+    @Test fun `refreshing one account takes back the sign-in another one no longer needs`() = run { app ->
+        app.server.add("a")
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.connect()
+        val (ada, bob) = app.repository.accounts().sortedBy { it.email }
+        val files = app.server.files
+        app.server.files = listOf(files[0], app.server.entry("b", needsSignIn = true, email = "bob@example.test"))
+        app.pass()
+        val needed = app.repository.snapshot(bob.localId)!!
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, needed.connectionStatus)
+        assertEquals(1, needed.windows.size)
+
+        app.server.files = files
+        app.now += 60_000
+        app.sync.syncAccount(ada.localId)
+        assertEquals(
+            "only the hint goes",
+            needed.copy(connectionStatus = ConnectionStatus.UNKNOWN, errorMessage = null), app.repository.snapshot(bob.localId),
+        )
+        assertEquals(listOf(Status.SYNCED, Status.SYNCED), app.statuses())
+    }
+
+    @Test fun `an automatic pass during a pause takes back a sign-in that is no longer needed`() = run { app ->
+        app.server.add()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        app.server.usageAnswer = app.server.delivered(429, "")
+        app.pass()
+        val deadline = checkNotNull(app.repository.backgroundNotBefore(id))
+        app.server.files = listOf(app.server.entry("a", needsSignIn = true))
+        app.pass()
+        val needed = app.repository.snapshot(id)!!
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, needed.connectionStatus)
+        val reads = app.usageReads()
+
+        app.server.files = listOf(app.server.entry("a"))
+        app.now += 60_000
+        app.sync.sync(automatic = true)
+        assertEquals("the pause holds", reads, app.usageReads())
+        assertEquals(needed.copy(connectionStatus = ConnectionStatus.UNKNOWN, errorMessage = null), app.repository.snapshot(id))
+        assertEquals(deadline, app.repository.backgroundNotBefore(id))
+    }
+
+    @Test fun `a file that is not confirmed does not take a needed sign-in back`() = run { app ->
+        app.server.add(writtenAt = "one")
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        app.server.files = listOf(app.server.entry("a", needsSignIn = true, writtenAt = "one"))
+        app.pass()
+        app.server.files = listOf(app.server.entry("a", writtenAt = "two"))
+        app.server.identityAnswer = app.server.delivered(500, "")
+        app.pass()
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, app.repository.snapshot(id)!!.connectionStatus)
+        assertEquals("settings say the same", listOf(Status.NEEDS_SIGN_IN), app.statuses())
+
+        app.server.identityAnswer = null
+        app.pass()
+        assertEquals(ConnectionStatus.CONNECTED, app.repository.snapshot(id)!!.connectionStatus)
+        assertEquals(listOf(Status.SYNCED), app.statuses())
     }
 }

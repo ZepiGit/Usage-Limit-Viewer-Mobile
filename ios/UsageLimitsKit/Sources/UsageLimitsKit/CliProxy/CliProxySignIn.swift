@@ -137,14 +137,32 @@ enum CliProxySignIn {
     /// The row that is the account of `backup` although its external id is another one.
     private static func relative(of backup: CliProxySubject, rows: [CliProxyRow]) -> CliProxyRow? {
         let rows = rows.filter { $0.identity.provider == backup.identity.provider }
-        if backup.identity.provider == .codex,
-           let row = only(rows.filter { $0.kind != .synced && member($0).isMember(namedBy: backup) }) { return row }
-        let tiers: [CliProxyTier] = [.stableID, .email, .restoredHint]
+        let stored = rows.filter { $0.kind != .synced }
+        if backup.identity.provider == .codex {
+            if let row = only(stored.filter { member($0).isMember(namedBy: backup) }) { return row }
+        } else {
+            // Another phone can have stored the account under its address, or this one can.
+            let renamed = stored.filter {
+                (backup.email != nil || isAddress($0.externalID)) && !hasAnotherDigest($0, than: backup)
+            }
+            if let match = CliProxySubject.match(
+                [backup], renamed.map(CliProxySubject.init(row:)), tiers: [.stableID, .email])[0] {
+                return renamed[match]
+            }
+        }
+        let tiers: [CliProxyTier] = [.stableID, .email, .restoredDigest, .restoredMask]
         return only(rows.filter { row in
             guard row.kind == .synced else { return false }
             let synced = CliProxySubject(row: row)
             return !synced.conflicts(with: backup) && tiers.contains { synced.fits(backup, in: $0) }
         })
+    }
+
+    /// Whether the external ids name two organizations, where the row itself does not know its own.
+    private static func hasAnotherDigest(_ row: CliProxyRow, than backup: CliProxySubject) -> Bool {
+        guard row.identity.workspace == nil, let wanted = backup.hintedDigest,
+              let digest = CliProxyExternalID(row.externalID).digest else { return false }
+        return CliProxyText(digest) != wanted
     }
 
     /// A stored row with what its label and its digest say, also when it has a sign-in: without an
@@ -179,19 +197,27 @@ enum CliProxySignIn {
             return !signIn.conflicts(with: subject)
         }) { return row }
 
-        // The provider does not always name the id, and then the address is the external id. So one
-        // account can have been stored under the other of the two.
+        let synced = rows.filter { $0.kind == .synced }
+        let syncedSubjects = synced.map(CliProxySubject.init(row:))
+        var tiers = CliProxyTier.match
         if signIn.identity.provider != .codex {
+            // The provider does not always name the id, and then the address is the external id. So
+            // one account can have been stored under the other of the two.
             let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
-            if let match = CliProxySubject.match(
-                [signIn], renamed.map(CliProxySubject.init(row:)), tiers: [.stableID, .email])[0] {
-                return renamed[match]
+            let subjects = renamed.map(CliProxySubject.init(row:))
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID])[0] { return renamed[match] }
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0] {
+                // A synced account with this address that is another one could have signed in as
+                // well. The address then decides nothing.
+                let isInDoubt = syncedSubjects.contains {
+                    signIn.matches($0, in: [.email]) && $0.conflicts(with: subjects[match])
+                }
+                guard isInDoubt else { return renamed[match] }
+                tiers = [.key, .stableID, .credential]
             }
         }
 
-        let synced = rows.filter { $0.kind == .synced }
-        let partner = CliProxySubject.match(
-            [signIn], synced.map(CliProxySubject.init(row:)), tiers: CliProxyTier.match)[0]
+        let partner = CliProxySubject.match([signIn], syncedSubjects, tiers: tiers)[0]
         return partner.map { synced[$0] }
     }
 

@@ -280,6 +280,21 @@ class UsageRepository(
     }
 
     /**
+     * Takes back that an account needs a new sign-in, without a new reading: the connection is unknown
+     * until the next one. The stored message goes only if it is [sentence], which asks for the sign-in.
+     */
+    internal suspend fun clearNeededSignIn(accountId: String, sentence: String) = transactions.inTransaction {
+        val stored = snapshotDao.getForAccount(accountId) ?: return@inTransaction
+        if (stored.toDomain().connectionStatus != ConnectionStatus.RECONNECT_REQUIRED) return@inTransaction
+        snapshotDao.upsert(
+            stored.copy(
+                connectionStatus = ConnectionStatus.UNKNOWN.name,
+                errorMessage = stored.errorMessage.takeUnless { it == sentence },
+            ),
+        )
+    }
+
+    /**
      * Writes the order the user dragged the accounts into.
      *
      * The whole list is renumbered in one transaction rather than swapping two rows, because a

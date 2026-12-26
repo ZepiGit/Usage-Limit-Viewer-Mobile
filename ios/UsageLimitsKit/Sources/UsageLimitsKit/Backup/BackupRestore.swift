@@ -87,7 +87,8 @@ extension UsageLimitsContainer {
         let previousLayouts = try await presets.load()
         let previousSettings = await settings()
         let aliases = try await creditAliases(for: archive.credits, local: previousCredits)
-        let rows = await CliProxyAccounts.rows(previousUsage, credentials: credentials)
+        let rows = await CliProxyAccounts.rows(
+            previousUsage, of: Set(ProviderID.allCases), credentials: credentials)
         let plan = try BackupRestore(archive, accounts: previousUsage, rows: rows, credits: previousCredits, aliases: aliases,
                                      settings: previousSettings, layouts: previousLayouts)
         let journal = BackupJournal(accounts: previousUsage, credits: previousCredits, settings: previousSettings,
@@ -151,13 +152,13 @@ struct BackupRestore {
 
     /// - Parameters:
     ///   - local: every stored account, the hidden ones too.
-    ///   - rows: the accounts among them that a CLIProxyAPI server could list.
+    ///   - rows: the same accounts as the rules for a restore see them.
     init(_ archive: BackupArchive, accounts local: [ProviderAccount], rows: [CliProxyRow] = [], credits localCredits: [CreditAccount],
          aliases: [String: CreditAccount] = [:], settings current: AppSettings, layouts localLayouts: [WidgetPreset]) throws {
         settings = archive.preferences.settings
         let now = Date()
         var remaining = Set(local.map(\.id))
-        // Decided for all of them before any is placed; other providers have no `rows`.
+        // Decided for all of them before any is placed.
         let targets = CliProxySignIn.restoreTargets(archive.usage.map {
             CliProxyBackupAccount(provider: $0.provider, externalID: $0.externalID, label: $0.label)
         }, rows: rows)
@@ -165,22 +166,18 @@ struct BackupRestore {
         var placedIDs: [String?] = []
         for (row, target) in zip(archive.usage, targets) {
             let matches: [ProviderAccount]
-            let canonicalID: String
-            if CliProxyAccounts.providers.contains(row.provider) {
-                switch target {
-                case .row(let id): matches = local.filter { $0.id == id }
-                case .new: matches = []
-                case .leftOut:
-                    placedIDs.append(nil)
-                    leftOutCount += 1
-                    continue
-                }
-                canonicalID = ProviderAccount.localID(
-                    provider: row.provider, externalID: row.externalID, taken: Set(local.map(\.id) + accounts.map(\.id)))
-            } else {
-                matches = local.filter { $0.provider == row.provider && $0.externalAccountID == row.externalID }
-                canonicalID = "\(row.provider.rawValue):\(row.externalID)"
+            switch target {
+            case .row(let id): matches = local.filter { $0.id == id }
+            case .new: matches = []
+            case .leftOut:
+                placedIDs.append(nil)
+                leftOutCount += 1
+                continue
             }
+            let canonicalID = CliProxyAccounts.providers.contains(row.provider)
+                ? ProviderAccount.localID(
+                    provider: row.provider, externalID: row.externalID, taken: Set(local.map(\.id) + accounts.map(\.id)))
+                : "\(row.provider.rawValue):\(row.externalID)"
             let account: ProviderAccount
             if let existing = matches.first {
                 guard matches.count == 1, BackupArchive.region(of: existing) == row.region else { throw BackupError.invalid }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -63,9 +64,10 @@ class HiddenAccountNotificationTest {
             app.removing = publisher::removeAccounts
         }
 
-        suspend fun publish(beforeRead: () -> Unit = {}) = publisher.publishFor {
+        /** [afterRead] runs before the settings are read. */
+        suspend fun publish(afterRead: suspend () -> Unit = {}, beforeRead: () -> Unit = {}) = publisher.publishFor {
             beforeRead()
-            app.repository.accountUsageOnce()
+            app.repository.accountUsageOnce().also { afterRead() }
         }
 
         fun shown(): Notification? =
@@ -261,6 +263,44 @@ class HiddenAccountNotificationTest {
         manager.cancel(NotificationPublisher.NOTIFICATION_ID)
         removeBesideDelivery(ada)
         assertNull(shown())
+    }
+
+    @Test fun `removing the server does not let a delivery under way announce a muted account`() = run {
+        val ada = synced()
+        app.settings.setAccountNotifications(ada.localId, false)
+        direct()
+        publish()
+        assertEquals(listOf(BOB), lines())
+        val read = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val removing = CompletableDeferred<Unit>()
+        var atDeletion: List<String>? = null
+        val remove = app.removing
+        app.removing = { ids, delete ->
+            removing.complete(Unit)
+            remove(ids) {
+                atDeletion = lines()
+                delete()
+            }
+        }
+        coroutineScope {
+            val delivery = async(start = CoroutineStart.UNDISPATCHED) {
+                publish(afterRead = {
+                    read.complete(Unit)
+                    release.await()
+                })
+            }
+            read.await()
+            val removal = async(start = CoroutineStart.UNDISPATCHED) { app.sync.removeServer() }
+            // The removal shares this thread, so it goes on until it waits for the delivery.
+            removing.await()
+            release.complete(Unit)
+            delivery.await()
+            removal.await()
+        }
+        assertEquals("the delivery says nothing about the muted account", listOf(BOB), atDeletion)
+        assertEquals(listOf(BOB), lines())
+        assertEquals("the mute goes with the account", emptySet<String>(), app.settings.settings.first().mutedAccountIds)
     }
 
     @Test fun `a removal that fails withdraws nothing`() = run {

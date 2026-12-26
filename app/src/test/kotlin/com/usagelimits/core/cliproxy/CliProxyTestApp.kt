@@ -241,6 +241,10 @@ internal class DirectClaude : UsageProvider {
     @Volatile
     var expired = false
 
+    /** Runs before a usage request is answered. */
+    @Volatile
+    var beforeUsage: suspend () -> Unit = {}
+
     override val providerId = ProviderId.CLAUDE
     override suspend fun beginLogin(): LoginChallenge = error("No sign-in here")
     override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?): OAuthCredentials =
@@ -253,6 +257,7 @@ internal class DirectClaude : UsageProvider {
         return profile
     }
     override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult {
+        beforeUsage()
         if (expired) throw ProviderException.Unauthorized()
         return UsageResult(
             listOf(UsageWindow("direct", "Direct", WindowCategory.WEEKLY, 10.0, 604_800, null, exhausted = false)),
@@ -283,6 +288,13 @@ internal class ScriptedServer : Dispatcher() {
 
     @Volatile
     var project: String? = null
+
+    /** The plan and the Codex workspace the list names. */
+    @Volatile
+    var tier: String? = null
+
+    @Volatile
+    var workspace: String? = null
 
     /** Account and organization by auth index; without an entry the identity request fails. */
     val identities = ConcurrentHashMap<String, Pair<String, String>>()
@@ -361,6 +373,8 @@ internal class ScriptedServer : Dispatcher() {
         put("auth_index", "index-$id")
         put("type", type)
         project?.let { put("project_id", it) }
+        tier?.let { put("rate_limit_tier", it) }
+        workspace?.let { putJsonObject("id_token") { put("chatgpt_account_id", it) } }
         writtenAt?.let {
             put("source", "file")
             put("modtime", it)
