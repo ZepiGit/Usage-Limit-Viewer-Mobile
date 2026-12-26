@@ -202,15 +202,26 @@ public actor SyncEngine {
 
         try Task.checkCancellation()
         let outcome: SyncOutcome?
-        if let usage = read.usage {
+        switch read.usage {
+        case .request(let usage):
             if automatic {
                 let deadline = await sink.automaticSyncNotBefore(accountID: account.id)
                 try Task.checkCancellation()
                 if RateLimitCooldown.shouldSkip(automatic: automatic, until: deadline, now: now()) { return }
             }
             outcome = try await isolatedOutcome(for: account, usage)
-        } else {
+        case .signInRequired:
             outcome = .failure(accountID: account.id, message: CliProxyMessage.signInRequired.text)
+        case .failed(let error):
+            // Nothing is sent, so a pause holds nothing back here. Nor may this move its end.
+            let deadline = await sink.automaticSyncNotBefore(accountID: account.id)
+            let known = try await isolatedOutcome(for: account) { throw error }
+            if case .rateLimited(let id, let message, _)? = known,
+               RateLimitCooldown.shouldSkip(automatic: true, until: deadline, now: now()) {
+                outcome = .failure(accountID: id, message: message)
+            } else {
+                outcome = known
+            }
         }
         if let outcome {
             await sink.record(outcome, at: now(), accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)

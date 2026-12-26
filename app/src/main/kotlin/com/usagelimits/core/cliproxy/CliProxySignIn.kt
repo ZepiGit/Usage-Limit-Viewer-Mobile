@@ -73,19 +73,27 @@ internal object CliProxySignIn {
     fun restoreTargets(accounts: List<CliProxyBackupAccount>, rows: List<CliProxyRow>): List<CliProxyRestoreTarget> {
         val targets = arrayOfNulls<CliProxyRestoreTarget>(accounts.size)
         val free = rows.toMutableList()
+        val named = accounts.filter { it.provider == ProviderId.CODEX }.mapTo(HashSet()) { it.externalId }
+        // Two members can have the same masked address, so a row another account names is not offered.
+        fun CliProxyRow.isNamedByAnother(account: CliProxyBackupAccount): Boolean {
+            if (account.provider != ProviderId.CODEX || '/' in account.externalId) return false
+            return memberDigest(this)?.let { "${account.externalId}/$it" in named } == true
+        }
         fun give(index: Int, row: CliProxyRow) {
             targets[index] = CliProxyRestoreTarget.Existing(row.localId)
             free.remove(row)
         }
         // First for all, so that no account takes the row another one names exactly.
         accounts.forEachIndexed { index, account ->
-            free.firstOrNull { it.holdsIdOf(account) && !it.isOtherMemberThan(account) }?.let { give(index, it) }
+            free.firstOrNull { it.holdsIdOf(account) && !it.isOtherMemberThan(account) && !it.isNamedByAnother(account) }
+                ?.let { give(index, it) }
         }
         // One that names its organization or member goes first, or a plain id could take its row.
         for (index in accounts.indices.sortedByDescending { '/' in accounts[it].externalId }) {
             if (targets[index] != null) continue
             val account = accounts[index]
-            val row = memberRow(account, free) ?: syncedRow(account, free)
+            val open = free.filterNot { it.isNamedByAnother(account) }
+            val row = memberRow(account, open) ?: syncedRow(account, open)
             when {
                 row != null -> give(index, row)
                 rows.any { it.holdsIdOf(account) } -> targets[index] = CliProxyRestoreTarget.LeftOut
@@ -119,12 +127,15 @@ internal object CliProxySignIn {
         return rows.singleOrNull { row ->
             if (row.kind == CliProxyRowKind.SYNCED || row.identity.provider != account.provider) return@singleOrNull false
             if (row.identity.workspace != workspace || row.contradictsMask(mask)) return@singleOrNull false
-            val email = subjectOf(row).email
-            val ownDigest = email?.let(::shortDigest) ?: digestIn(row.externalId)
+            val ownDigest = memberDigest(row)
             if (digest != null && ownDigest != null) return@singleOrNull digest == ownDigest
-            mask != null && mask == (maskOf(email) ?: maskIn(row.label))
+            mask != null && mask == (maskOf(subjectOf(row).email) ?: maskIn(row.label))
         }
     }
+
+    /** The digest that names the member of a Codex row, null when nothing says who it is. */
+    private fun memberDigest(row: CliProxyRow): String? =
+        subjectOf(row).email?.let(::shortDigest) ?: digestIn(row.externalId)
 
     private fun digestIn(externalId: String): String? = externalId.substringAfter('/', "").ifEmpty { null }
 

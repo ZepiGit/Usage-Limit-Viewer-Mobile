@@ -195,10 +195,16 @@ enum CliProxyAccounts {
             guard listedEmail != nil || email != nil, listedWorkspace != nil || workspace != nil else { return nil }
         } else {
             guard let stableID = answer.stableID else { return nil }
-            if let previous, isSameCredential(listed, previous), isSameRevision(listed, previous),
+            if let previous, isSameCredential(listed, previous),
                previous.stableID.map(CliProxyText.init) == CliProxyText(stableID) {
-                email = email ?? previous.email
-                workspace = workspace ?? previous.workspace
+                if isSameRevision(listed, previous) {
+                    email = email ?? previous.email
+                    workspace = workspace ?? previous.workspace
+                } else if provider == .claude, workspace == nil, previous.workspace != nil {
+                    // The file can hold another organization of this account by now. Taken as good,
+                    // the answer would match the entry of the remembered one by the account id.
+                    return nil
+                }
             }
         }
         return CliProxyRememberedIdentity(
@@ -733,13 +739,16 @@ struct CliProxySubject: Sendable {
         return CliProxyText((String(first) + "***" + String(scalars[at...])).lowercased())
     }
 
-    /// A label of the form `a***@example.test`, as it is compared.
+    /// A label of the form `a***@example.test`, as it is compared. `ProviderAccount.masked` keeps a
+    /// whole grapheme cluster, which can be several code points, while only the first one counts.
     private static func mask(label: String) -> CliProxyText? {
-        let trimmed = CliProxyText.trimmed(label)
-        let marker = "***@".unicodeScalars
-        let rest = trimmed.unicodeScalars.dropFirst()
-        guard trimmed.unicodeScalars.first != "@", rest.starts(with: marker), rest.count > marker.count else { return nil }
-        return CliProxyText(trimmed.lowercased())
+        let scalars = CliProxyText.trimmed(label).unicodeScalars
+        guard let at = scalars.firstIndex(of: "@"), scalars.index(after: at) != scalars.endIndex else { return nil }
+        let head = scalars[..<at]
+        let shown = head.dropLast(3)
+        guard head.suffix(3).elementsEqual("***".unicodeScalars), String(shown).count == 1,
+              let first = shown.first else { return nil }
+        return CliProxyText((String(first) + "***" + String(scalars[at...])).lowercased())
     }
 }
 

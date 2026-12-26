@@ -234,8 +234,13 @@ internal object CliProxyAccounts {
             if (listedWorkspace == null && answer.workspace == null) return null
         } else {
             if (answer.stableId == null) return null
-            same = previous?.takeIf {
-                isSameCredential(listed, it) && it.listedRevision == listed.revision && it.stableId == answer.stableId
+            val known = previous?.takeIf { isSameCredential(listed, it) && it.stableId == answer.stableId }
+            if (known?.listedRevision == listed.revision) {
+                same = known
+            } else if (provider == ProviderId.CLAUDE && known?.workspace != null && answer.workspace == null) {
+                // The file can hold another organization of this account by now, and the entry of the
+                // remembered one would take its usage.
+                return null
             }
         }
         return CliProxyRememberedIdentity(

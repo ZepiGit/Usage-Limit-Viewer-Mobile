@@ -79,8 +79,9 @@ internal class CliProxyRows(
 
     /**
      * Runs [block] alone among the reconcile step, direct sign-ins, removals, backup restores and
-     * changes to the server. Not reentrant, and never held during a network request. A block that
-     * has started runs to its end.
+     * changes to the server. Not reentrant, and never held during a network request. Never taken with
+     * the lock of the notifications or a transaction held; the order is written at [CliProxySync].
+     * A block that has started runs to its end.
      */
     suspend fun <T> exclusively(block: suspend () -> T): T = lock.withLock { withContext(NonCancellable) { block() } }
 

@@ -87,15 +87,26 @@ enum CliProxySignIn {
             targets[index] = .row(row.id)
             free.removeAll { CliProxyText($0.id) == CliProxyText(row.id) }
         }
+        /// The free rows without those of a member another account of the backup names. Two members of
+        /// a workspace can have the same masked address, so the label alone would mix them up.
+        func candidates(_ index: Int) -> [CliProxyRow] {
+            guard backups[index].provider == .codex, subjects[index].hintedDigest == nil else { return free }
+            return free.filter { row in
+                let known = member(row)
+                guard let digest = known.ownDigest ?? known.hintedDigest else { return true }
+                let named = CliProxyText(backups[index].externalID + "/" + digest.text)
+                return !backups.contains { $0.provider == .codex && CliProxyText($0.externalID) == named }
+            }
+        }
         // For all of them first: a row with the same id must not go to an account that only fits.
         for index in backups.indices {
-            place(index, in: holder(of: backups[index], subjects[index], rows: free))
+            place(index, in: holder(of: backups[index], subjects[index], rows: candidates(index)))
         }
         // An account with a digest says which organization or member it is, so one without must
         // not take its row first.
         let open = backups.indices.filter { targets[$0] == nil }
         for index in open.filter({ subjects[$0].hintedDigest != nil }) + open.filter({ subjects[$0].hintedDigest == nil }) {
-            place(index, in: relative(of: subjects[index], rows: free))
+            place(index, in: relative(of: subjects[index], rows: candidates(index)))
             if targets[index] == nil {
                 // Every row counts here, also one that another account got.
                 targets[index] = rows.contains { holds($0, backups[index]) } ? .leftOut : .new

@@ -102,7 +102,9 @@ class NotificationPublisher(
      * and the older standing fingerprint is the one stored. The cache read is inside the lock
      * for the same reason: a reading taken before it can be older than one a publication ahead
      * of it already posted. Serialised, the newest reading posts last and its fingerprint is
-     * kept. The lock wraps the transaction; no transaction stays open across `notify`.
+     * kept. The lock wraps the transaction; no transaction stays open across `notify`. A removal of
+     * synced accounts takes it with `CliProxyRows.exclusively` held, so nothing may ask for that
+     * lock while holding this one.
      */
     private val serial = Mutex()
 
@@ -140,13 +142,28 @@ class NotificationPublisher(
     }
 
     /**
-     * Takes the lines about accounts that were deleted out of the notification and forgets them. A
-     * delivery that is under way may still post them, so this waits for its end.
+     * Runs [delete], which says whether it deleted [accountIds], then takes the lines about them out of
+     * the notification and forgets them. One step for deliveries: one that is under way ends first, and
+     * one in between would no longer read the accounts but still compare with their lines.
      */
-    internal suspend fun withdrawRemoved(accountIds: Set<String>) = serial.withLock {
+    internal suspend fun removeAccounts(accountIds: Set<String>, delete: suspend () -> Boolean): Boolean =
+        serial.withLock {
+            val deleted = delete()
+            if (deleted) {
+                try {
+                    withdrawRemoved(accountIds)
+                } catch (error: Exception) {
+                    // The accounts are gone, whatever is still shown about them.
+                    Log.w("NotificationPublisher", "Could not withdraw removed accounts", error)
+                }
+            }
+            deleted
+        }
+
+    private fun withdrawRemoved(accountIds: Set<String>) {
         withdraw(accountIds)
         val standing = standingLines(standingPrefs.getString(STANDING_LINES, null))
-        if (standing.keys.none { it in accountIds }) return@withLock
+        if (standing.keys.none { it in accountIds }) return
         // The lines of the other accounts stay in the fingerprint, or they would be posted once more.
         val left = standing - accountIds
         standingPrefs.edit()

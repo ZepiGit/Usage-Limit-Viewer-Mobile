@@ -14,6 +14,7 @@ import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.core.sync.resetTestWorkManager
@@ -37,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
+import java.io.IOException
 
 /** Every trigger of a refresh reaches the server, also before there is any account. */
 @RunWith(RobolectricTestRunner::class)
@@ -55,11 +57,19 @@ class CliProxyTriggersTest {
     /** Runs once, after the next read of all accounts. */
     private var afterRead: (suspend () -> Unit)? = null
 
+    /** Synced accounts cannot be written. */
+    private var failSynced = false
+
     private inner class Accounts(private val table: AccountDao) : AccountDao by table {
         override suspend fun getAll(): List<AccountEntity> = table.getAll().also {
             val next = afterRead
             afterRead = null
             next?.invoke()
+        }
+
+        override suspend fun upsert(account: AccountEntity) {
+            if (failSynced && account.externalAccountId.startsWith("cliproxy:")) throw IOException("no storage")
+            table.upsert(account)
         }
     }
 
@@ -139,6 +149,25 @@ class CliProxyTriggersTest {
 
         assertEquals("it returned in between", null, afterRead)
         assertEquals(listOf(visible.localId, other.localId), container.settingsStore.settings.first().pinnedAccountIds)
+    }
+
+    @Test fun `a full refresh says that accounts could not be stored although an account failed`() =
+        storageFailure { refresh() }
+
+    @Test fun `a refresh of one account says that others could not be stored although it failed itself`() =
+        storageFailure { refreshAccount(it) }
+
+    private fun storageFailure(start: UsageViewModel.(String) -> Unit) = runBlocking {
+        // Without a stored sign-in its own reading fails before any request.
+        val own = container.repository.upsertFromLogin(ProviderId.CODEX, "own", null, "Own", null, emptyMap())
+        failSynced = true
+        val vm = UsageViewModel(container, app).also { viewModels.put("usage", it) }
+        refreshing = vm.viewModelScope.coroutineContext[Job]
+        vm.start(own.localId)
+        val message = withTimeout(10_000) { vm.state.first { it.message != null } }.message
+        assertEquals(CLIPROXY_ACCOUNTS_NOT_STORED, message)
+        assertEquals("its own failure is on the account", SnapshotStatus.FAILED,
+            container.repository.snapshot(own.localId)!!.status)
     }
 
     @Test fun `a refresh in the app and a removal`() = runBlocking {

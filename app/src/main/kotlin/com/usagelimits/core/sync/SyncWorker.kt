@@ -149,9 +149,11 @@ class SyncWorker(
          * Which result a pass reports, given what happened to each account.
          *
          * Pure, so the policy is testable: only a periodic pass in which nothing succeeded asks
-         * for a retry.
+         * for a retry, or one whose list of CLIProxyAPI accounts could not be stored: the accounts
+         * that were read say nothing about those.
          */
         fun resultFor(outcomes: List<SyncOutcome>, periodic: Boolean): Result = when {
+            periodic && outcomes.any { it.accountsNotStored } -> Result.retry()
             outcomes.isEmpty() || outcomes.any { it.success } -> Result.success()
             periodic -> Result.retry()
             else -> Result.failure()

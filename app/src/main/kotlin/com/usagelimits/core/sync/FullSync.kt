@@ -27,7 +27,8 @@ internal class FullSync(
 
     /**
      * A refresh of one account, which reconciles the server's accounts like every manual one. The
-     * server runs alongside as in [all]. Its failure is returned only when the account was read.
+     * server runs alongside as in [all]. Its failure is returned only when the account was read, except
+     * that the accounts could not be stored, which nothing else would tell.
      */
     suspend fun account(accountId: String, publish: suspend () -> Unit): SyncOutcome {
         if (repository.account(accountId)?.isCliProxy == true) return cliProxy.syncAccount(accountId)
@@ -37,7 +38,7 @@ internal class FullSync(
             val outcome = usage.syncAccount(accountId)
             if (!server.isCompleted) publish()
             val failure = server.await()
-            if (outcome.success && failure != null) failure else outcome
+            if (failure != null && (outcome.success || failure.accountsNotStored)) failure else outcome
         }
     }
 }

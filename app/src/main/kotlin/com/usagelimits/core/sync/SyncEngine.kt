@@ -32,6 +32,11 @@ data class SyncOutcome(
     val accountId: String,
     val success: Boolean,
     val message: String? = null,
+    /**
+     * The accounts of a CLIProxyAPI list could not be stored on this device. No account shows that,
+     * so it counts also beside accounts that were read.
+     */
+    val accountsNotStored: Boolean = false,
 )
 
 /**
@@ -109,7 +114,7 @@ class SyncEngine(
         if (RateLimitCooldown.shouldSkip(automatic, nowMs) { repository.backgroundNotBefore(account.localId) }) {
             return@withLock null
         }
-        attempt(account, direct = false, store) { onRefused ->
+        attempt(account, direct = false, store = store) { onRefused ->
             val result = try {
                 fetch()
             } catch (e: ProviderException.Forbidden) {
@@ -120,6 +125,22 @@ class SyncEngine(
             // A view the server could not deliver says nothing about the sign-in.
             val known = repository.snapshot(account.localId)?.connectionStatus
             result.copy(connectionStatus = known ?: ConnectionStatus.UNKNOWN)
+        }
+    }
+
+    /**
+     * Stores why the usage of a synced account may not be asked for. Like [recordSignInRequired] it
+     * sends nothing, so a pause does not hold it back, and one that is running keeps its deadline.
+     */
+    internal suspend fun recordNotAsked(
+        account: ProviderAccount,
+        failure: Exception,
+        store: suspend (suspend () -> Unit) -> Unit,
+    ): SyncOutcome = accountLock(account.localId).withLock {
+        val paused = RateLimitCooldown.shouldSkip(automatic = true, nowMs) { repository.backgroundNotBefore(account.localId) }
+        attempt(account, direct = false, keepsPause = paused, store = store) { onRefused ->
+            if (failure is ProviderException.Forbidden) onRefused()
+            throw failure
         }
     }
 
@@ -188,6 +209,8 @@ class SyncEngine(
         account: ProviderAccount,
         /** Read with the account's own sign-in, not through a CLIProxyAPI server. */
         direct: Boolean,
+        /** Whether a throttle leaves the stored deadline as it is. */
+        keepsPause: Boolean = false,
         store: suspend (suspend () -> Unit) -> Unit,
         /** Calls its argument when the usage read itself is refused. */
         read: suspend (onRefused: () -> Unit) -> UsageResult,
@@ -236,7 +259,8 @@ class SyncEngine(
             val rateLimit = e as? ProviderException.RateLimited
             val message = if (rateLimit != null) RATE_LIMITED_PAUSE_MESSAGE else e.userMessage()
             recordFailure(
-                account.localId, message, e is ProviderException.Unauthorized, rateLimit,
+                account.localId, message, e is ProviderException.Unauthorized,
+                rateLimit.takeUnless { keepsPause },
                 accessDenied = usageRefused, direct = direct, store = store,
             )
             SyncOutcome(account.localId, success = false, message = message)

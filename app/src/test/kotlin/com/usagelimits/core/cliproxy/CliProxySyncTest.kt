@@ -18,6 +18,7 @@ import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.sync.CreditSyncEngine
 import com.usagelimits.core.sync.FullSync
 import com.usagelimits.core.sync.NotificationPublisher
+import com.usagelimits.core.sync.RATE_LIMITED_PAUSE_MESSAGE
 import com.usagelimits.providers.ProviderProfile
 import com.usagelimits.providers.UsageResult
 import com.usagelimits.providers.credits.CreditRegistry
@@ -1010,6 +1011,7 @@ class CliProxySyncTest {
             val outcome = app.sync.sync(automatic).single()
             assertFalse("automatic $automatic", outcome.success)
             assertEquals(CLIPROXY_ACCOUNTS_NOT_STORED, outcome.message)
+            assertTrue(outcome.accountsNotStored)
         }
         app.storage.writeFailure = IOException("no storage")
         assertEquals("the state stored with them", CliProxyConnectResult.AccountsNotStored, app.sync.test())
@@ -1137,5 +1139,71 @@ class CliProxySyncTest {
         }
         assertEquals(0, publications.get())
         assertEquals(0, app.server.lists.get())
+    }
+
+    @Test fun `a replaced Claude file whose profile names no organization is not read`() = run { app ->
+        app.server.add(writtenAt = "one")
+        app.connect()
+        val old = app.repository.accounts().single()
+        val history = app.repository.history(old.localId)
+        val reads = app.usageReads()
+
+        app.server.files = listOf(app.server.entry("a", writtenAt = "two"))
+        // An empty organization counts as missing.
+        app.server.identities["index-a"] = "uuid-one" to ""
+        app.server.usedPercent = 77
+        app.pass()
+        assertEquals("no usage is read", reads, app.usageReads())
+        assertEquals(listOf(old.localId), app.repository.accounts().map { it.localId })
+        assertEquals(history, app.repository.history(old.localId))
+        assertEquals("Unexpected response from provider", app.repository.snapshot(old.localId)!!.errorMessage)
+
+        app.server.identities["index-a"] = "uuid-one" to "org-two"
+        app.pass()
+        val new = app.repository.accounts().single()
+        assertNotEquals("another organization", old.localId, new.localId)
+        assertEquals(history, app.repository.history(old.localId))
+    }
+
+    @Test fun `an identity failure is stored during a pause and leaves its deadline`() = run { app ->
+        app.server.add(writtenAt = "one")
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        app.server.usageAnswer = app.server.delivered(429, "")
+        app.pass()
+        val paused = app.repository.snapshot(id)!!
+        assertEquals(RATE_LIMITED_PAUSE_MESSAGE, paused.errorMessage)
+        val deadline = checkNotNull(app.repository.backgroundNotBefore(id))
+        val reads = app.usageReads()
+
+        app.server.files = listOf(app.server.entry("a", writtenAt = "two"))
+        val answers = listOf(
+            app.server.delivered(500, "") to "Provider is having trouble (500)",
+            app.server.delivered(429, "") to RATE_LIMITED_PAUSE_MESSAGE,
+        )
+        for ((answer, message) in answers) {
+            app.server.identityAnswer = answer
+            app.now += 60_000
+            app.sync.sync(automatic = true)
+            val reading = app.repository.snapshot(id)!!
+            assertEquals(message, reading.errorMessage)
+            assertEquals(message, app.now, reading.lastAttemptAt)
+            assertEquals(message, paused.windows, reading.windows)
+            assertEquals("$message: deadline", deadline, app.repository.backgroundNotBefore(id))
+        }
+        assertEquals("no usage is read", reads, app.usageReads())
+    }
+
+    @Test fun `a missing Google project is told during a pause`() = run { app ->
+        app.server.type = "antigravity"
+        app.server.add()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        val deadline = app.now + 3_600_000
+        app.repository.saveFailure(id, RATE_LIMITED_PAUSE_MESSAGE, app.now, backgroundNotBefore = deadline)
+        app.now += 60_000
+        app.sync.sync(automatic = true)
+        assertEquals(CliProxyMessage.PROJECT_MISSING.sentence, app.repository.snapshot(id)!!.errorMessage)
+        assertEquals(deadline, app.repository.backgroundNotBefore(id))
     }
 }

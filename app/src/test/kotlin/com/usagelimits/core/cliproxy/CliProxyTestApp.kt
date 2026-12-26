@@ -88,16 +88,16 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
     private val proxy = CliProxyTestServer().also { it.server.dispatcher = server }
     val published = AtomicInteger()
 
-    /** Told the ids of the deleted accounts, as the app's notifications are. */
+    /** Runs the deletion of synced accounts, as the app's notifications do. */
     @Volatile
-    var withdraw: suspend (Set<String>) -> Unit = {}
+    var removing: suspend (Set<String>, suspend () -> Boolean) -> Boolean = { _, delete -> delete() }
     val sync = newSync()
 
     /** What the app builds at its start. A second one is the app after a restart. */
     fun newSync(store: CliProxyStore = this.store, onClient: () -> Unit = {}) = CliProxySync(
         store, credentials, repository, rows, transactions, engine,
         forgetAccounts = settings::forgetAccounts,
-        withdrawNotifications = { withdraw(it) },
+        removeWithNotifications = { ids, delete -> removing(ids, delete) },
         publish = { published.incrementAndGet() },
         nowMs = { now },
         newClient = { address, key, maySend, report ->

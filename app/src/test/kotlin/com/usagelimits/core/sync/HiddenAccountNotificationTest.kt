@@ -16,12 +16,14 @@ import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -29,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 
@@ -57,10 +60,13 @@ class HiddenAccountNotificationTest {
         )
 
         init {
-            app.withdraw = publisher::withdrawRemoved
+            app.removing = publisher::removeAccounts
         }
 
-        suspend fun publish() = publisher.publishFor(app.repository::accountUsageOnce)
+        suspend fun publish(beforeRead: () -> Unit = {}) = publisher.publishFor {
+            beforeRead()
+            app.repository.accountUsageOnce()
+        }
 
         fun shown(): Notification? =
             manager.activeNotifications.singleOrNull { it.id == NotificationPublisher.NOTIFICATION_ID }?.notification
@@ -82,6 +88,28 @@ class HiddenAccountNotificationTest {
             val account = app.repository.upsertFromLogin(ProviderId.CODEX, "two", null, "Bob", null, emptyMap())
             val window = UsageWindow("w", "5h limit", WindowCategory.FIVE_HOUR, 100.0, 18_000, null, exhausted = true)
             app.repository.saveSnapshot(UsageSnapshot(account.localId, app.now, SnapshotStatus.OK, listOf(window)))
+        }
+
+        /** A direct account that needs a new sign-in, which is a standing finding too. */
+        suspend fun expired() {
+            val account = app.repository.upsertFromLogin(ProviderId.CODEX, "three", null, "Cleo", null, emptyMap())
+            app.repository.saveFailure(account.localId, "sign in", app.now, requiresReauthentication = true)
+        }
+
+        /** Removes [account] while another delivery asks for its turn right after the rows are gone. */
+        suspend fun removeBesideDelivery(account: ProviderAccount): List<String>? = coroutineScope {
+            var delivery: Deferred<Unit>? = null
+            var atRead: List<String>? = null
+            val remove = app.removing
+            app.removing = { ids, delete ->
+                remove(ids) {
+                    // Runs at once as far as the publisher lets it, which is up to its read without the lock.
+                    delete().also { delivery = async(start = CoroutineStart.UNDISPATCHED) { publish { atRead = lines() } } }
+                }
+            }
+            app.sync.removeAccount(account.localId)
+            delivery!!.await()
+            atRead
         }
 
         suspend fun beginQuietHours() {
@@ -185,30 +213,68 @@ class HiddenAccountNotificationTest {
         direct()
         val claimed = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val deleted = CompletableDeferred<Unit>()
+        val removing = CompletableDeferred<Unit>()
+        var atDeletion: List<String>? = null
         afterClaims = {
             claimed.complete(Unit)
             release.await()
         }
-        val withdraw = app.withdraw
-        app.withdraw = {
-            deleted.complete(Unit)
-            withdraw(it)
+        val remove = app.removing
+        app.removing = { ids, delete ->
+            removing.complete(Unit)
+            remove(ids) {
+                atDeletion = lines()
+                delete()
+            }
         }
         coroutineScope {
             val delivery = async(start = CoroutineStart.UNDISPATCHED) { publish() }
             claimed.await()
             val removal = async(start = CoroutineStart.UNDISPATCHED) { app.sync.removeAccount(ada.localId) }
             // The removal shares this thread, so it goes on until it waits for the delivery.
-            deleted.await()
+            removing.await()
             release.complete(Unit)
             delivery.await()
             removal.await()
         }
+        assertEquals("the delivery ends before the account goes", listOf(BOB, ADA), atDeletion)
         assertEquals(listOf(BOB), lines())
     }
 
+    @Test fun `a delivery right after the deletion neither drops nor repeats the other lines`() = run {
+        val ada = synced()
+        expired()
+        direct()
+        publish()
+        assertEquals(listOf(BOB, ADA, CLEO), lines())
+        val atRead = removeBesideDelivery(ada)
+        assertEquals("the line is gone before the next delivery reads", listOf(BOB, CLEO), atRead)
+        assertEquals("the alert that is said only once stays", listOf(BOB, CLEO), lines())
+        assertEquals("silent", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+    }
+
+    @Test fun `a delivery right after the deletion does not bring a dismissed notification back`() = run {
+        val ada = synced()
+        expired()
+        direct()
+        publish()
+        manager.cancel(NotificationPublisher.NOTIFICATION_ID)
+        removeBesideDelivery(ada)
+        assertNull(shown())
+    }
+
+    @Test fun `a removal that fails withdraws nothing`() = run {
+        val ada = synced()
+        direct()
+        publish()
+        app.storage.writeFailure = IOException("no storage")
+        assertTrue(runCatching { app.sync.removeAccount(ada.localId) }.isFailure)
+        assertEquals(listOf(BOB, ADA), lines())
+        assertEquals("the account is still there", 2, app.repository.allAccounts().size)
+    }
+
     private companion object {
+        const val CLEO = "Cleo needs to be reconnected"
         const val ADA = "Ada needs a new sign-in in CLIProxyAPI"
         const val BOB = "Bob · 5h limit exhausted"
     }

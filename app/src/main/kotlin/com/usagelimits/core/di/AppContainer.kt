@@ -111,7 +111,7 @@ open class AppContainer(context: Context) {
     ) = CliProxySync(
         cliProxyStore, credentialStore, repository, cliProxyRows, transactions, syncEngine,
         forgetAccounts = settingsStore::forgetAccounts,
-        withdrawNotifications = { notificationPublisher.withdrawRemoved(it) },
+        removeWithNotifications = { ids, delete -> notificationPublisher.removeAccounts(ids, delete) },
         publish = { publication.cacheMoved() },
         nowMs = nowMs,
         newClient = newClient,

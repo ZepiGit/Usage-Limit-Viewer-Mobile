@@ -58,6 +58,10 @@ internal typealias CliProxyClientFactory = (
  * Two locks: [passes] is held for a whole pass, so there is one list request at a time.
  * [CliProxyRows.exclusively] is held only while something is stored, so removing the server never
  * waits for it to answer. Removing it also ends whatever holds [passes] or waits for it.
+ *
+ * Locks are taken in this order and never the other way round: [passes], [CliProxyRows.exclusively],
+ * the one of the notifications ([removeWithNotifications]), a database transaction. A delivery holds
+ * the third and takes only the fourth; a pass publishes with the first and without the second.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CliProxySync(
@@ -69,8 +73,11 @@ internal class CliProxySync(
     private val syncEngine: SyncEngine,
     /** Drops the pins, mutes and alert rules of accounts that are about to be deleted. */
     private val forgetAccounts: suspend (Set<String>) -> Unit,
-    /** Takes what is still shown about deleted accounts out of the notifications. */
-    private val withdrawNotifications: suspend (Set<String>) -> Unit,
+    /**
+     * Runs the second argument, which deletes the accounts and says whether it did, and takes what is
+     * shown about them out of the notifications, with no delivery in between. Returns its result.
+     */
+    private val removeWithNotifications: suspend (Set<String>, suspend () -> Boolean) -> Boolean,
     private val publish: suspend () -> Unit,
     private val nowMs: () -> Long,
     private val newClient: CliProxyClientFactory,
@@ -230,7 +237,6 @@ internal class CliProxySync(
     override suspend fun removeServer() {
         // What they bring no longer counts, and a server that hangs must not hold up the next one.
         endRunning()
-        var deleted = emptySet<String>()
         contained("removing the server") {
             rows.exclusively {
                 credentialStore.delete(KEY_REFERENCE)
@@ -238,8 +244,10 @@ internal class CliProxySync(
                 if (synced.isNotEmpty()) {
                     // Before the rows, whose ids a second attempt could no longer find.
                     forgetAccounts(synced)
-                    transactions.inTransaction { synced.forEach { repository.deleteAccount(it) } }
-                    deleted = synced
+                    removeWithNotifications(synced) {
+                        transactions.inTransaction { synced.forEach { repository.deleteAccount(it) } }
+                        true
+                    }
                 }
                 store.update { CliProxyDocument() }
                 // Again, for what began before the server was gone. A connect that waits for this
@@ -248,15 +256,7 @@ internal class CliProxySync(
             }
         }
         // Widgets are told, they do not observe: also when the user has left the screen.
-        withContext(NonCancellable) {
-            withdraw(deleted)
-            publish()
-        }
-    }
-
-    /** After the rows are gone, so that no later delivery can read them again. */
-    private suspend fun withdraw(deleted: Set<String>) {
-        if (deleted.isNotEmpty()) contained("withdrawing notifications") { withdrawNotifications(deleted) }
+        withContext(NonCancellable) { publish() }
     }
 
     override suspend fun restoreAccount(id: String): CliProxyConnectResult? {
@@ -272,13 +272,11 @@ internal class CliProxySync(
      * Deletes a synced account from the app and remembers that it stays away. Pins and mutes are the
      * caller's to release. False when the account is gone or was signed in directly meanwhile.
      */
-    suspend fun removeAccount(localId: String): Boolean {
-        val removed = deleteAccount(localId)
-        if (removed) withContext(NonCancellable) { withdraw(setOf(localId)) }
-        return removed
+    suspend fun removeAccount(localId: String): Boolean = rows.exclusively {
+        removeWithNotifications(setOf(localId)) { deleteAccount(localId) }
     }
 
-    private suspend fun deleteAccount(localId: String): Boolean = rows.exclusively {
+    private suspend fun deleteAccount(localId: String): Boolean =
         transactions.inTransaction {
             val removed = rows.read().firstOrNull { it.account.localId == localId && it.account.isCliProxy }
                 ?: return@inTransaction false
@@ -293,7 +291,6 @@ internal class CliProxySync(
             }
             true
         }
-    }
 
     // Passes
 
@@ -524,7 +521,9 @@ internal class CliProxySync(
 
         private fun notStored(): List<SyncOutcome> {
             accountsNotStored = true
-            return listOf(SyncOutcome(SERVER_ID, success = false, message = CLIPROXY_ACCOUNTS_NOT_STORED))
+            return listOf(
+                SyncOutcome(SERVER_ID, success = false, message = CLIPROXY_ACCOUNTS_NOT_STORED, accountsNotStored = true),
+            )
         }
 
         private fun reader(entry: CliProxyListEntry.Supported) =
@@ -689,15 +688,16 @@ internal class CliProxySync(
                 val message = CliProxyMessage.SIGN_IN_REQUIRED.sentence
                 return syncEngine.recordSignInRequired(account, message, onlyIfCurrent(account.localId))
             }
+            val notAsked = when {
+                target.unconfirmed -> identityFailures.getValue(target.entry.id)
+                account.provider == ProviderId.ANTIGRAVITY &&
+                    AntigravityProvider.ATTR_PROJECT_ID !in account.attributes ->
+                    ProviderException.CliProxyFailed(CliProxyMessage.PROJECT_MISSING.sentence)
+                else -> null
+            }
+            if (notAsked != null) return syncEngine.recordNotAsked(account, notAsked, onlyIfCurrent(account.localId))
             return try {
                 syncEngine.syncRelayed(account, automatic, onlyIfCurrent(account.localId)) {
-                    // Thrown here, so that they are stored like a failed usage request.
-                    if (target.unconfirmed) throw identityFailures.getValue(target.entry.id)
-                    if (account.provider == ProviderId.ANTIGRAVITY &&
-                        AntigravityProvider.ATTR_PROJECT_ID !in account.attributes
-                    ) {
-                        throw ProviderException.CliProxyFailed(CliProxyMessage.PROJECT_MISSING.sentence)
-                    }
                     reader(target.entry).fetchUsage(account)
                 }
             } catch (_: CliProxyHaltException) {

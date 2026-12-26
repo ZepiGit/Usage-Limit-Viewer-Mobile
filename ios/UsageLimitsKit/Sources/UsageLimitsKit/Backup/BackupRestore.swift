@@ -249,6 +249,8 @@ struct BackupRestore {
         let synced = Set(local.filter(\.isCliProxy).map(\.id))
         for layout in archive.layouts {
             let restored = layout.accountIndexes.compactMap { placedIDs[$0] }
+            // All its accounts were left out. Empty, it would replace the one that is here.
+            if restored.isEmpty, !layout.accountIndexes.isEmpty { continue }
             // An export leaves synced accounts out of a layout; restoring it must not remove them.
             let kept = localLayouts.first { $0.id == layout.id }?.accountIDs
                 .filter { synced.contains($0) && !restored.contains($0) } ?? []

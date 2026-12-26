@@ -81,6 +81,8 @@ private actor World: HTTPTransport {
     var failedUsageStatus = 502
     /// The files `usageHold` is for; nil is all of them.
     var heldUsages: Set<String>?
+    /// What the provider answers to an identity request through the server.
+    var profileStatus = 200
     /// What the provider answers to a usage request through the server.
     var usageStatus = 200
     /// What it answers to an account signed in directly.
@@ -96,6 +98,7 @@ private actor World: HTTPTransport {
     func set(hasMore: Bool) { self.hasMore = hasMore }
     func fail(profiles: Set<String>) { failedProfiles = profiles }
     func fail(usages: Set<String>, status: Int = 502) { (failedUsages, failedUsageStatus) = (usages, status) }
+    func set(profileStatus: Int) { self.profileStatus = profileStatus }
     func set(usageStatus: Int) { self.usageStatus = usageStatus }
     func set(directProfileStatus: Int) { self.directProfileStatus = directProfileStatus }
     func set(directUsageStatus: Int) { self.directUsageStatus = directUsageStatus }
@@ -139,7 +142,7 @@ private actor World: HTTPTransport {
                 reply = (isProfile ? 502 : failedUsageStatus, "")
             } else {
                 let body = try isProfile ? Self.profile(file) : Self.usage
-                reply = (200, try Self.json(["status_code": isProfile ? 200 : usageStatus, "body": body]))
+                reply = (200, try Self.json(["status_code": isProfile ? profileStatus : usageStatus, "body": body]))
             }
         }
         guard let status = reply.status, let response = HTTPURLResponse(
@@ -634,14 +637,80 @@ final class CliProxySyncTests: XCTestCase {
         func withdraw(_ ids: Set<String>) { shown.subtract(ids) }
     }
 
-    /// Break `withdrawNotifications` in `forgetRow`: the line of the removed account stays.
+    /// Break `withdrawLater` in `forgetRow`: the line of the removed account stays.
     func testRemovingASyncedAccountTakesItsNotificationsBack() async throws {
         try await removeWhilePosting { app, id in try await app.remove(id: id) }
     }
 
-    /// Break `withdrawNotifications` in `forgetServer`: the line of its account stays.
+    /// Break `withdrawLater` in `forgetServer`: the line of its account stays.
     func testRemovingTheServerTakesTheNotificationsOfItsAccountsBack() async throws {
         try await removeWhilePosting { app, _ in try await app.cliProxy.removeServer() }
+    }
+
+    /// Keep the ids only in memory instead of in the ledger: nothing is withdrawn after the restart.
+    /// Clear them before `withdraw` in `claimNotifications`: they are gone while it runs.
+    func testAWithdrawalOutlivesTheEndOfTheApp() async throws {
+        let directory = try XCTUnwrap(self.directory)
+        let withdrawals = Withdrawals()
+        let remembered = Withdrawals()
+        func deliver(_ app: UsageLimitsContainer) async throws {
+            try await app.deliverNotifications(post: { _ in [] }, withdraw: {
+                await withdrawals.add($0)
+                await remembered.add(await NotificationLedger(directory: directory).withdrawals)
+            })
+        }
+        for isServer in [false, true] {
+            let app = try await connected()
+            let known = await ids(app)
+            let id = try XCTUnwrap(known.first)
+            let before = await withdrawals.ids
+            if isServer { try await app.cliProxy.removeServer() } else { try await app.remove(id: id) }
+
+            try await deliver(self.app())
+            let expected = before + [[id]]
+            let taken = await withdrawals.ids
+            XCTAssertEqual(taken, expected)
+            let during = await remembered.ids
+            XCTAssertEqual(during, expected)
+            try await deliver(self.app())
+            let once = await withdrawals.ids
+            XCTAssertEqual(once, expected)
+            if !isServer { try await app.cliProxy.removeServer() }
+        }
+    }
+
+    /// Break the change in memory in `withdrawLater`: nothing is withdrawn.
+    func testARemovalWithoutAWritableLedgerStillWithdraws() async throws {
+        let app = try await connected()
+        let known = await ids(app)
+        let id = try XCTUnwrap(known.first)
+        _ = try await deliver(app)
+        let unblock = try block(directory.appendingPathComponent("notifications.json"))
+        try await app.remove(id: id)
+        let left = await ids(app)
+        XCTAssertEqual(left, [])
+        try unblock()
+        let withdrawals = Withdrawals()
+        try await app.deliverNotifications(post: { _ in [] }, withdraw: { await withdrawals.add($0) })
+        let taken = await withdrawals.ids
+        XCTAssertEqual(taken, [[id]])
+    }
+
+    /// Withdraw `remembered` as it is in `claimNotifications`: the account that is back loses its own.
+    func testAnAccountThatIsBackUnderItsIDKeepsItsNotifications() async throws {
+        let app = try await connected()
+        let known = await ids(app)
+        let id = try XCTUnwrap(known.first)
+        try await app.remove(id: id)
+        try await app.repository.upsert(claude(id, external: "uuid-one", reference: "x"))
+        let withdrawals = Withdrawals()
+        for _ in 1...2 {
+            try await app.deliverNotifications(post: { _ in [] }, withdraw: { await withdrawals.add($0) })
+        }
+        let taken = await withdrawals.ids
+        XCTAssertEqual(taken, [])
+        let left = await NotificationLedger(directory: directory).withdrawals
+        XCTAssertEqual(left, [])
     }
 
     /// The removal overtakes a delivery that is posting, and the next one falls into quiet hours.
@@ -1788,7 +1857,103 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
+    /// Break the organization in `CliProxyAccounts.remembering`: the answer counts as good, and the
+    /// usage of the other organization is read into the history of the remembered one.
+    func testAReplacedFileWithoutAnOrganizationIsNotReadUntilOneIsNamed() async throws {
+        let original = ServerFile.one.with { $0.revision = "2026-01-01T10:00:00Z" }
+        let replaced = original.with { ($0.revision, $0.organization) = ("2026-01-02T10:00:00Z", "") }
+        let app = try await connected([original])
+        let before = await app.usage()
+        let old = try XCTUnwrap(before.first)
+        let history = try await app.repository.history(accountID: old.account.id)
+
+        clock.advance(minutes: 10)
+        await world.set(files: [replaced])
+        for _ in 1...2 {
+            let calls = await world.calls.count
+            let waiting = try await app.refresh()
+            let sent = await world.calls.dropFirst(calls)
+            XCTAssertEqual(Array(sent), ["one.json " + ProviderEndpoints.Claude.profileURL])
+            XCTAssertEqual(waiting.map(\.account), [old.account])
+            XCTAssertEqual(waiting.first?.snapshot?.windows, old.snapshot?.windows)
+            XCTAssertEqual(
+                waiting.first?.snapshot?.errorMessage,
+                ProviderError.malformedPayload("the profile names no organization").errorDescription)
+        }
+        let kept = try await app.repository.history(accountID: old.account.id)
+        XCTAssertEqual(kept, history)
+
+        await world.set(files: [replaced.with { $0.organization = "org-two" }])
+        let found = try await app.refresh()
+        XCTAssertEqual(found.map { $0.account.attributes["workspace"] }, ["org-two"])
+        XCTAssertNotEqual(found.first?.account.id, old.account.id)
+        XCTAssertEqual(found.first?.snapshot?.status, .ok)
+    }
+
+    /// Ask the pause in `SyncEngine.run` for `.failed` too: the account does not show the failure.
+    /// Record a throttled identity request as it is: the end of the pause moves.
+    func testAKnownFailureIsStoredDuringARateLimitPauseAndLeavesItsEnd() async throws {
+        let original = ServerFile.one.with { $0.revision = "2026-01-01T10:00:00Z" }
+        let app = try await connected([original])
+        await world.set(usageStatus: 429)
+        let limited = try await app.refresh()
+        let deadline = try XCTUnwrap(limited.first?.automaticSyncNotBefore)
+
+        await world.set(files: [original.with { $0.revision = "2026-01-02T10:00:00Z" }])
+        clock.advance(minutes: 1)
+        await world.fail(profiles: ["one.json"])
+        let failed = try await app.refresh(automatic: true)
+        XCTAssertEqual(failed.first?.snapshot?.errorMessage, CliProxyMessage.relayFailed.text)
+        XCTAssertEqual(failed.first?.snapshot?.lastAttemptAt, clock.now)
+        XCTAssertEqual(failed.first?.automaticSyncNotBefore, deadline)
+
+        clock.advance(minutes: 1)
+        await world.fail(profiles: [])
+        await world.set(profileStatus: 429)
+        let throttled = try await app.refresh(automatic: true)
+        XCTAssertEqual(throttled.first?.snapshot?.errorMessage, StoredMessage.rateLimitedPauseMessage)
+        XCTAssertEqual(throttled.first?.snapshot?.lastAttemptAt, clock.now)
+        XCTAssertEqual(throttled.first?.automaticSyncNotBefore, deadline)
+
+        clock.advance(minutes: 20)
+        let again = try await app.refresh(automatic: true)
+        XCTAssertEqual(
+            again.first?.automaticSyncNotBefore, RateLimitCooldown.deadline(from: clock.now, retryAfter: nil),
+            "without a pause this begins one")
+    }
+
     // MARK: Accounts the device cannot store
+
+    /// Write the accounts before the state in `reconcile`: one is hidden and one is added. Drop the
+    /// second `store.update` there: Settings shows a needed sign-in that no account has.
+    func testAccountsAndStateAreStoredTogetherOrNotAtAll() async throws {
+        let app = try await connected([.one, .two])
+        let needy = ServerFile(id: "three.json", stableID: "uuid-three", email: "eve@example.test", needsSignIn: true)
+        // None of these files has to be asked for, so the state is written only with the accounts.
+        await world.set(files: [ServerFile.one.with { $0.needsSignIn = true }, needy])
+        let accountsFile = directory.appendingPathComponent(AccountRepository.fileName)
+        for file in [app.cliProxySync.store.fileURL, accountsFile] {
+            let name = file.lastPathComponent
+            let before = try await app.repository.allUsage()
+            let entries = await app.cliProxy.state().accounts
+            let calls = await world.calls.count
+            let unblock = try block(file)
+            let report = try await app.refreshWithReport()
+            XCTAssertTrue(report.accountsNotStored, name)
+            let after = try await app.repository.allUsage()
+            XCTAssertEqual(after, before, name)
+            let sent = await world.calls.count
+            XCTAssertEqual(sent, calls, name)
+            let shown = await app.cliProxy.state().accounts
+            XCTAssertEqual(shown, entries, name)
+            try unblock()
+        }
+        let next = try await app.refreshWithReport()
+        XCTAssertFalse(next.accountsNotStored)
+        XCTAssertEqual(Set(next.usage.map(\.account.email)), ["ada@example.test", "eve@example.test"])
+        let hidden = try await app.repository.allUsage().map(\.account).filter(\.isCliProxyHidden)
+        XCTAssertEqual(hidden.map(\.email), ["bob@example.test"])
+    }
 
     /// Makes every write of `file` fail until the returned closure is called.
     private func block(_ file: URL) throws -> () throws -> Void {
@@ -1801,8 +1966,7 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
-    /// Break `return false` in `apply`, or `isStateStored = false` in `reconcile` for the second
-    /// file: every one of them reports success.
+    /// Break `return false` in `apply`: every one of them reports success.
     func testAccountsThatCannotBeStoredAreNoSuccess() async throws {
         let app = try await connected()
         let known = await app.usage()
@@ -2165,15 +2329,59 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(usage.map(\.account.isCliProxy), [true, true])
     }
 
+    /// A member of the one Codex workspace.
+    private func codex(_ id: String, email: String) -> ProviderAccount {
+        ProviderAccount(
+            id: id, provider: .codex, externalAccountID: "workspace-one", email: email, displayName: nil, plan: nil,
+            credentialReference: id, createdAt: now, lastSuccessfulSync: nil,
+            attributes: ["chatgpt_account_id": "workspace-one"])
+    }
+
+    /// Break the `continue` for a layout in `BackupRestore`: the local layout is replaced by an empty one.
+    func testALayoutWhoseAccountsWereAllLeftOutReplacesNothing() async throws {
+        let app = app()
+        try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "bob")
+        try await app.add(codex("bob", email: "bob@example.test"))
+        let local = WidgetPreset(id: UUID().uuidString, name: "Here", accountIDs: ["bob"])
+        try await presets.save([local])
+
+        let empty = WidgetPreset(id: UUID().uuidString, name: "Empty", accountIDs: [])
+        let archive = try BackupArchive(
+            accounts: [codex("ada", email: "ada@example.test")], credits: [], settings: AppSettings(),
+            layouts: [
+                WidgetPreset(id: local.id, name: "There", accountIDs: ["ada"]),
+                WidgetPreset(id: UUID().uuidString, name: "Only there", accountIDs: ["ada"]), empty,
+            ])
+        let report = try await app.restoreBackup(archive, presets: presets)
+        XCTAssertEqual(report.leftOutCount, 1)
+        let layouts = try await presets.load()
+        XCTAssertEqual(layouts, [empty, local])
+    }
+
+    /// Take one code point before the stars in `CliProxySubject.mask`: the label says nothing, and the
+    /// mute goes to the other member.
+    func testARestoreReadsTheMaskOfAFirstLetterWithACombiningMark() async throws {
+        let eva = "e\u{301}va@example.test"
+        let app = app()
+        var settings = AppSettings()
+        settings.notifications.mutedAccountIDs = ["eva"]
+        let archive = try BackupArchive(
+            accounts: [codex("eva", email: eva)], credits: [], settings: settings, layouts: [])
+        for (email, leftOut) in [("bob@example.test", 1), (eva, 0)] {
+            try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "holder")
+            try await app.add(codex("holder", email: email))
+            let report = try await app.restoreBackup(archive, presets: presets)
+            XCTAssertEqual(report.leftOutCount, leftOut, email)
+            XCTAssertEqual(report.settings.notifications.mutedAccountIDs, leftOut == 1 ? [] : ["holder"], email)
+            let left = await ids(app)
+            XCTAssertEqual(left, ["holder"], email)
+            try await app.remove(id: "holder")
+        }
+    }
+
     /// Break `isAnotherAddress` in `holder`: the pin, the mute and the layout go to the other member.
     /// Refer to `accounts` instead of `placedIDs` in `BackupRestore`: the layout names wrong ones.
     func testARestoreLeavesOutAnotherMemberOfAWorkspaceAndNobodyElse() async throws {
-        func codex(_ id: String, email: String) -> ProviderAccount {
-            ProviderAccount(
-                id: id, provider: .codex, externalAccountID: "workspace-one", email: email, displayName: nil, plan: nil,
-                credentialReference: id, createdAt: now, lastSuccessfulSync: nil,
-                attributes: ["chatgpt_account_id": "workspace-one"])
-        }
         let app = app()
         try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "bob")
         try await app.add(codex("bob", email: "bob@example.test"))

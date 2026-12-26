@@ -47,6 +47,9 @@ public actor NotificationLedger {
         /// The standing findings the system accepted and still true at the last evaluation, by
         /// `Event.key`.
         var standing: [String: Standing]
+        /// The deleted accounts of a CLIProxyAPI server whose notifications may still be shown. Nil
+        /// when there are none, so that the file of everybody else stays as it was.
+        var withdrawals: Set<String>?
 
         init(
             states: [NotificationEvaluator.AccountState] = [],
@@ -59,7 +62,7 @@ public actor NotificationLedger {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case states, delivered, standing, creditStates
+            case states, delivered, standing, creditStates, withdrawals
         }
 
         /// Lenient on `standing`: a ledger written before it existed must keep its states and
@@ -70,6 +73,7 @@ public actor NotificationLedger {
             delivered = try c.decode([String: Delivery].self, forKey: .delivered)
             standing = try c.decodeIfPresent([String: Standing].self, forKey: .standing) ?? [:]
             creditStates = try c.decodeIfPresent([String: CreditAlertState].self, forKey: .creditStates) ?? [:]
+            withdrawals = try c.decodeIfPresent(Set<String>.self, forKey: .withdrawals)
         }
     }
 
@@ -277,6 +281,25 @@ public actor NotificationLedger {
         try write(candidate)
         stored = candidate
         awaitingConfirmation = awaitingConfirmation.filter { $0.value != accountID }
+    }
+
+    // MARK: - Taking notifications back
+
+    var withdrawals: Set<String> { stored.withdrawals ?? [] }
+
+    /// Remembers accounts that are about to be deleted, until a delivery has taken back what is
+    /// shown about them. Counts for this process also when the file cannot be written.
+    func withdrawLater(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        stored.withdrawals = withdrawals.union(ids)
+        try? write(stored)
+    }
+
+    func didWithdraw(_ ids: Set<String>) {
+        let left = withdrawals.subtracting(ids)
+        guard left != withdrawals else { return }
+        stored.withdrawals = left.isEmpty ? nil : left
+        try? write(stored)
     }
 
     // MARK: - Persistence

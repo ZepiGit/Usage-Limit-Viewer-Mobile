@@ -205,7 +205,9 @@ class UsageViewModel internal constructor(
                 val (server, outcomes) = container.fullSync.all { container.publication.cacheMoved() }
                     .partition { it.accountId == CliProxySync.SERVER_ID }
                 val failures = outcomes.count { !it.success }
+                val notStored = server.firstOrNull { it.accountsNotStored }
                 transientMessage.value = when {
+                    notStored != null -> serverFailure(notStored)
                     failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
                     outcomes.isEmpty() -> null
                     failures == 0 -> null

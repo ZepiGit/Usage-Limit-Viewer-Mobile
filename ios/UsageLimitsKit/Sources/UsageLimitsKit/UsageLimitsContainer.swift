@@ -843,17 +843,22 @@ public actor UsageLimitsContainer {
         // consumed by a stronger one — and the claim is what stops it arriving later as a
         // stale alert the moment that setting is switched back on.
         //
-        // The deleted ones before the accounts are read: what is in this set by now is in no later
-        // read, so nothing is posted about it again.
-        let deleted = deletedSynced
-        let all = (try? await repository.allUsage()) ?? []
+        // The deleted ones before the accounts are read: one that is missing there by then is in no
+        // later read, so nothing is posted about it again. One that is there as a synced account is
+        // about to be deleted or could not be, and stays remembered. One with its own sign-in has
+        // come back since.
+        let remembered = await ledger.withdrawals
+        let register = try? await repository.allUsage()
+        let all = register ?? []
+        let deleted = register == nil ? [] : remembered.subtracting(all.map(\.account.id))
+        let returned = remembered.intersection(all.map(\.account).filter { !$0.isCliProxy }.map(\.id))
         let accounts = all.filter { !$0.account.isCliProxyHidden }.map(AccountSummary.init)
         let hidden = Set(all.map(\.account).filter(\.isCliProxyHidden).map(\.id))
         // Before the claim, which can fail, and also in quiet hours, because it says nothing new.
         if let withdraw, !hidden.isEmpty || !deleted.isEmpty {
             await withdraw(hidden.union(deleted))
-            deletedSynced.subtract(deleted)
         }
+        if withdraw != nil { await ledger.didWithdraw(deleted.union(returned)) }
         // An unreadable credit register must neither re-arm low balances nor block usage alerts.
         let credits = try? await checkedCredits()
         let settings = await settingsStore.settings()
@@ -861,15 +866,6 @@ public actor UsageLimitsContainer {
             accounts: accounts, settings: settings.notifications,
             percentDisplay: settings.percentDisplay, texts: texts,
             credits: credits, staleAfter: settings.staleAfter, hidden: hidden)
-    }
-
-    /// Accounts of a CLIProxyAPI server that were deleted since the last delivery.
-    private var deletedSynced: Set<String> = []
-
-    /// Has the next delivery take back what is still shown about these accounts. It starts after
-    /// one that is under way has posted. Call this once their rows are gone.
-    func withdrawNotifications(ofDeleted ids: [String]) {
-        deletedSynced.formUnion(ids)
     }
 
     // A credit mutation must wait through the post, not just the claim. As in SyncEngine,
@@ -984,13 +980,15 @@ public actor UsageLimitsContainer {
             return account
         }
         let record = try await cliProxySync.keepAway(account)
+        // Before the row, so that no end of the app can lose it. The next delivery takes back what is
+        // shown, after one that is under way has posted.
+        await ledger.withdrawLater([id])
         do {
             try await repository.remove(id: id)
         } catch {
             if let record { await cliProxySync.dropRecord(record) }
             throw error
         }
-        withdrawNotifications(ofDeleted: [id])
         return account
     }
 
