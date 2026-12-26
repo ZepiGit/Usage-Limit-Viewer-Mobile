@@ -71,7 +71,7 @@ struct WidgetPresetsScreen: View {
             catch { self.error = String(localized: "Could not load your widget layouts.") }
         }
         .sheet(item: $editing) { preset in
-            WidgetPresetEditor(preset: preset, accounts: store.accounts) { saved in
+            WidgetPresetEditor(preset: preset, accounts: store.accounts, storedIDs: store.storedAccountIDs) { saved in
                 var updated = presets.filter { $0.id != saved.id }
                 if let index = presets.firstIndex(where: { $0.id == saved.id }) { updated.insert(saved, at: min(index, updated.count)) }
                 else { updated.append(saved) }
@@ -128,6 +128,7 @@ private struct WidgetPresetEditor: View {
     @Environment(\.dismiss) private var dismiss
     let preset: WidgetPreset
     let accounts: [AccountUsage]
+    let storedIDs: @MainActor () async -> Set<String>?
     let onSave: @MainActor (WidgetPreset) async throws -> Void
     @State private var name: String
     @State private var order: [String]
@@ -135,13 +136,21 @@ private struct WidgetPresetEditor: View {
     @State private var error: String?
     @State private var saving = false
     @State private var editMode: EditMode = .active
+    /// Nil until it is read, and then no member of the layout counts as gone.
+    @State private var stored: Set<String>?
 
-    init(preset: WidgetPreset, accounts: [AccountUsage], onSave: @escaping @MainActor (WidgetPreset) async throws -> Void) {
-        self.preset = preset; self.accounts = accounts; self.onSave = onSave
+    init(preset: WidgetPreset, accounts: [AccountUsage], storedIDs: @escaping @MainActor () async -> Set<String>?,
+         onSave: @escaping @MainActor (WidgetPreset) async throws -> Void) {
+        self.preset = preset; self.accounts = accounts; self.storedIDs = storedIDs; self.onSave = onSave
         _name = State(initialValue: preset.name)
         _selected = State(initialValue: Set(preset.accountIDs))
         _order = State(initialValue: preset.accountIDs.filter { id in accounts.contains { $0.account.id == id } } +
             accounts.map { $0.account.id }.filter { !preset.accountIDs.contains($0) })
+    }
+
+    /// What Save stores, with the members this list cannot show because a server hides them.
+    private var savedIDs: [String] {
+        preset.members(choosing: order.filter { selected.contains($0) }, offered: order, stored: stored)
     }
 
     var body: some View {
@@ -204,6 +213,7 @@ private struct WidgetPresetEditor: View {
                 if let error { NoticeLine(message: error, dot: colors.negative).listRowBackground(colors.surface) }
             }
             .environment(\.editMode, $editMode)
+            .task { stored = await storedIDs() }
             .usageFont(.body)
             .ledgerList().navigationTitle("Custom layout")
             .toolbar {
@@ -214,11 +224,11 @@ private struct WidgetPresetEditor: View {
                         Task {
                             do {
                                 try await onSave(WidgetPreset(id: preset.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    accountIDs: order.filter { selected.contains($0) }))
+                                    accountIDs: savedIDs))
                                 dismiss()
                             } catch { self.error = String(localized: "Could not save this layout. Try again."); saving = false }
                         }
-                    }.disabled(saving || selected.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.disabled(saving || savedIDs.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

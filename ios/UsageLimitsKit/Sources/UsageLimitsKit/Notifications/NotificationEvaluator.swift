@@ -9,9 +9,15 @@ public struct AccountSummary: Sendable, Equatable {
     public let label: String
     public let snapshot: UsageSnapshot?
     public let providerID: String
+    /// Whether a new sign-in happens on a CLIProxyAPI server and not in the app.
+    public let signInOnServer: Bool
 
-    public init(accountId: String, label: String, snapshot: UsageSnapshot?, providerID: String = "") {
+    public init(
+        accountId: String, label: String, snapshot: UsageSnapshot?, providerID: String = "",
+        signInOnServer: Bool = false
+    ) {
         self.providerID = providerID
+        self.signInOnServer = signInOnServer
         self.accountId = accountId
         self.label = label
         self.snapshot = snapshot
@@ -22,7 +28,8 @@ public struct AccountSummary: Sendable, Equatable {
             accountId: usage.account.id,
             label: usage.account.label,
             snapshot: usage.snapshot,
-            providerID: usage.account.provider.rawValue)
+            providerID: usage.account.provider.rawValue,
+            signInOnServer: usage.account.isCliProxy)
     }
 }
 
@@ -315,7 +322,10 @@ public enum NotificationEvaluator {
                     // condition differently is the divergence this shared kit exists to stop.
                     findings.append(Event(
                         accountId: id, key: "\(id)|needs-reconnect",
-                        line: texts.needsReconnect(name: account.label), isStanding: true))
+                        line: account.signInOnServer
+                            ? texts.needsServerSignIn(name: account.label)
+                            : texts.needsReconnect(name: account.label),
+                        isStanding: true))
                 }
                 if !muted {
                     appendCreditsAvailableFinding(

@@ -48,6 +48,9 @@ interface NotificationTexts {
     fun creditsAvailable(name: String, count: Int): String
 
     fun needsReconnect(name: String): String
+
+    /** As [needsReconnect], for an account that is signed in on a CLIProxyAPI server. */
+    fun needsServerSignIn(name: String): String
 }
 
 /** The wording the app shipped with, kept as the default so context-free callers are unchanged. */
@@ -78,4 +81,6 @@ object EnglishNotificationTexts : NotificationTexts {
     }
 
     override fun needsReconnect(name: String) = "$name needs to be reconnected"
+
+    override fun needsServerSignIn(name: String) = "$name needs a new sign-in in CLIProxyAPI"
 }

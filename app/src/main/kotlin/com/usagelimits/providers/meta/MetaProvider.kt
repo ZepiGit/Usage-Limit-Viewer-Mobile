@@ -36,8 +36,6 @@ class MetaProvider(
 
     override val providerId: ProviderId = ProviderId.META
 
-    override val supportsResetCredits = false
-
     override suspend fun beginLogin(): LoginChallenge {
         val response = http.request(
             url = Meta.DEVICE_AUTHORIZATION_ENDPOINT,

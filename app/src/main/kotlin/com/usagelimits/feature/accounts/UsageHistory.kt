@@ -49,43 +49,93 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private data class WindowTrend(val days: List<DailyUsage>, val forecast: Long?)
+
+private class AccountTrends(
+    val zone: ZoneId,
+    val from: Long,
+    val until: Long,
+    val windows: List<WindowTrend>,
+)
+
+private fun trends(
+    samples: List<UsageSample>, snapshot: UsageSnapshot, nowMs: Long, zone: ZoneId,
+): AccountTrends {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    var until = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    fun boundary(at: Long) { if (at > nowMs && at < until) until = at }
+    boundary(snapshot.fetchedAt)
+    boundary(snapshot.fetchedAt + Severity.STALE_AFTER_MS)
+    // Daily totals include readings up to now. Forecasts also lose old baselines and recent
+    // increases, even on a day without a new reading. The six-hour lower bound is inclusive.
+    val grouped = samples.groupBy { sample ->
+        boundary(sample.fetchedAt)
+        boundary(sample.fetchedAt + UsageTrends.LOOKBACK_MS + 1)
+        boundary(sample.fetchedAt + Severity.STALE_AFTER_MS)
+        sample.windowId
+    }
+    val windows = snapshot.windows.map { window ->
+        val history = grouped[window.id].orEmpty()
+        val forecast = UsageTrends.forecast(history, window, snapshot, nowMs)
+        forecast?.let(::boundary)
+        WindowTrend(UsageTrends.daily(history, window.id, nowMs, zone), forecast)
+    }
+    return AccountTrends(zone, nowMs, until, windows)
+}
 
 @Composable
 internal fun UsageHistory(accountId: String, snapshot: UsageSnapshot, nowMs: Long, stale: Boolean) {
     val app = LocalContext.current.applicationContext as? UsageLimitsApp
-    var samples by remember(accountId, snapshot) { mutableStateOf<Map<String, List<UsageSample>>?>(null) }
-    var failed by remember(accountId, snapshot) { mutableStateOf(false) }
+    HistoryChart(snapshot, nowMs, stale, read = app?.let {
+        { withContext(Dispatchers.IO) { it.container.repository.history(accountId) } }
+    })
+}
+
+@Composable
+internal fun HistoryChart(
+    snapshot: UsageSnapshot,
+    nowMs: Long,
+    stale: Boolean,
+    read: (suspend () -> List<UsageSample>)?,
+    computation: CoroutineDispatcher = Dispatchers.Default,
+) {
+    val zone = ZoneId.systemDefault()
+    var samples by remember(snapshot) { mutableStateOf<List<UsageSample>?>(null) }
+    var result by remember(snapshot) { mutableStateOf<AccountTrends?>(null) }
+    var failed by remember(snapshot) { mutableStateOf(false) }
+    val history = result
+    // Keep the chart in place when only the clock or time zone changed.
+    if (read != null && !failed && (history == null || history.zone != zone || nowMs !in history.from until history.until)) {
+        LaunchedEffect(snapshot, zone, nowMs) {
+            try {
+                val readings = samples ?: read().also { samples = it }
+                result = withContext(computation) { trends(readings, snapshot, nowMs, zone) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(stringResource(R.string.history_title), Modifier.semantics { heading() })
-        val history = samples
         when {
-            app == null -> HistoryNote(stringResource(R.string.history_unavailable))
+            read == null -> HistoryNote(stringResource(R.string.history_unavailable))
             failed -> UsageCard {
-                ErrorBlock(stringResource(R.string.history_unavailable), onRetry = { failed = false })
+                ErrorBlock(stringResource(R.string.history_unavailable), onRetry = { result = null; failed = false })
             }
-            history == null -> {
-                SkeletonBar(16.dp)
-                LaunchedEffect(app, accountId, snapshot) {
-                    try {
-                        samples = withContext(Dispatchers.IO) {
-                            app.container.repository.history(accountId).groupBy { it.windowId }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    }
-                }
-            }
+            history == null -> SkeletonBar(16.dp)
             else -> {
                 HistoryNote(stringResource(R.string.history_explanation))
                 UsageCard {
                     snapshot.windows.forEachIndexed { index, window ->
                         if (index > 0) RuleDivider(Modifier.padding(vertical = 12.dp))
-                        key(accountId, window.id) {
-                            WindowHistory(window, snapshot, history[window.id].orEmpty(), nowMs, stale)
+                        key(snapshot.accountId, window.id) {
+                            WindowHistory(window, snapshot, history.windows[index], nowMs, stale)
                         }
                     }
                 }
@@ -98,15 +148,14 @@ internal fun UsageHistory(accountId: String, snapshot: UsageSnapshot, nowMs: Lon
 private fun WindowHistory(
     window: UsageWindow,
     snapshot: UsageSnapshot,
-    samples: List<UsageSample>,
+    trend: WindowTrend,
     nowMs: Long,
     stale: Boolean,
 ) {
     val name = windowLabelRes(window.label, window.category, window.scope)?.let { stringResource(it) } ?: window.label
     val title = window.group?.takeIf { it != name }?.let { stringResource(R.string.history_group_window, it, name) } ?: name
-    val zone = ZoneId.systemDefault()
-    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-    val days = remember(samples, window.id, nowMs, zone) { UsageTrends.daily(samples, window.id, nowMs, zone) }
+    val days = trend.days
+    val today = days.last().day
     val peak = days.maxOfOrNull { it.percentagePoints ?: 0.0 } ?: 0.0
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = UsageColors.Ink)
@@ -115,7 +164,7 @@ private fun WindowHistory(
             stale || snapshot.isStaleAt(nowMs) || !window.measured -> stringResource(R.string.history_stale)
             window.severity == Severity.EXHAUSTED -> stringResource(R.string.history_exhausted)
             window.resetAt == null -> stringResource(R.string.history_unknown_reset)
-            else -> UsageTrends.forecast(samples, window, snapshot, nowMs)?.let {
+            else -> trend.forecast?.takeIf { it > nowMs }?.let {
                 stringResource(R.string.history_forecast, Countdown.format(it - nowMs, rememberCountdownTexts()))
             } ?: stringResource(R.string.history_insufficient)
         }

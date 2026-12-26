@@ -55,7 +55,7 @@ extension GlanceSnapshot {
             summaryLineLong: lead?.rows.first { $0.category != .fiveHour }, staleAfter: staleAfter,
             // Selection re-cuts the accounts, never the user's reading of them: dropping the
             // mode here would flip a configured widget to LEFT while the rest of the app says USED.
-            credits: credits, percentDisplay: percentDisplay,
+            credits: credits, percentDisplay: percentDisplay, accountsManuallyOrdered: accountsManuallyOrdered,
             statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
             lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
@@ -67,6 +67,23 @@ public struct WidgetPreset: Codable, Identifiable, Equatable, Sendable {
     public var accountIDs: [String]
     public init(id: String = UUID().uuidString, name: String, accountIDs: [String]) {
         self.id = id; self.name = name; self.accountIDs = accountIDs
+    }
+
+    /// The accounts to save after an edit: `chosen`, and at their old places the members the
+    /// editor could not offer because a CLIProxyAPI server hides them. They return with their
+    /// account. Members that are gone are dropped.
+    ///
+    /// - Parameters:
+    ///   - chosen: the selected ones of `offered`, in their new order.
+    ///   - stored: every stored account, the hidden ones too; nil when that could not be read, and
+    ///     then nothing counts as gone.
+    public func members(choosing chosen: [String], offered: [String], stored: Set<String>?) -> [String] {
+        var ids = chosen
+        let existing = accountIDs.filter { offered.contains($0) || stored?.contains($0) ?? true }
+        for (index, id) in existing.enumerated() where !offered.contains(id) && !ids.contains(id) {
+            ids.insert(id, at: min(index, ids.count))
+        }
+        return ids
     }
 }
 

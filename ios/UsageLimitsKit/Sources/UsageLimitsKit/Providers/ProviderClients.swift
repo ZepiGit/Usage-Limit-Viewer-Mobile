@@ -241,7 +241,7 @@ public struct CodexClient: SyncProvider, Sendable {
         self.now = now
     }
 
-    public func fetchUsage(credentials: OAuthCredentials, attributes: [String: String]) async throws -> UsageResult {
+    static func usageHeaders(credentials: OAuthCredentials, attributes: [String: String]) -> [String: String] {
         var headers: [String: String] = [
             "Authorization": "Bearer \(credentials.accessToken)",
             "Accept": "application/json",
@@ -255,8 +255,12 @@ public struct CodexClient: SyncProvider, Sendable {
         if let accountID = attributes["chatgpt_account_id"], !accountID.isEmpty {
             headers["chatgpt-account-id"] = accountID
         }
+        return headers
+    }
 
-        let usageResponse = try await ProviderHTTP.request(
+    /// The usage answer as sent, which also names the account it belongs to.
+    func usagePayload(headers: [String: String]) async throws -> [String: Any] {
+        let response = try await ProviderHTTP.request(
             httpClient,
             url: ProviderEndpoints.Codex.usageURL,
             method: "GET",
@@ -264,7 +268,12 @@ public struct CodexClient: SyncProvider, Sendable {
             body: nil,
             endpoint: "codex usage"
         )
-        let usagePayload = try ProviderHTTP.decodeObject(usageResponse.body, endpoint: "codex usage")
+        return try ProviderHTTP.decodeObject(response.body, endpoint: "codex usage")
+    }
+
+    public func fetchUsage(credentials: OAuthCredentials, attributes: [String: String]) async throws -> UsageResult {
+        let headers = Self.usageHeaders(credentials: credentials, attributes: attributes)
+        let usagePayload = try await self.usagePayload(headers: headers)
         let windows = CodexUsageParser.parse(usagePayload, now: now())
         let plan = CodexUsageParser.parsePlan(usagePayload)
 
@@ -286,8 +295,9 @@ public struct CodexClient: SyncProvider, Sendable {
             resetCreditCount: credits.available,
             applicableResetCreditCount: CodexUsageParser.applicableCreditCount(embedded),
             plan: plan,
-            status: credits.unknown ? .partial : .ok,
-            errorMessage: credits.unknown ? "Some usage data could not be read" : nil
+            status: credits.unknown || credits.settledFailure != nil ? .partial : .ok,
+            errorMessage: credits.settledFailure?.errorDescription
+                ?? (credits.unknown ? "Some usage data could not be read" : nil)
         )
     }
 
@@ -340,11 +350,14 @@ public struct CodexClient: SyncProvider, Sendable {
     /// authorisation rejection, which would be odd given the call above just succeeded with
     /// the same token — degrades to the slightly stale embedded copy rather than discarding
     /// the whole result. Try the optional read once per pass rather than retrying it within
-    /// the pass or pausing the main reading on a throttle.
+    /// the pass or pausing the main reading on a throttle. A failure the transport settled is
+    /// returned beside the copy, so that its own words reach the account.
     private func fetchResetCredits(
         headers: [String: String],
         embedded: [String: Any]?
-    ) async throws -> (rows: [ResetCredit], available: Int?, unknown: Bool) {
+    ) async throws -> (
+        rows: [ResetCredit], available: Int?, unknown: Bool, settledFailure: (any SettledTransportError)?
+    ) {
         do {
             let response = try await ProviderHTTP.request(
                 httpClient,
@@ -359,16 +372,19 @@ public struct CodexClient: SyncProvider, Sendable {
             return (
                 rows: CodexUsageParser.parseResetCredits(payload),
                 available: CodexUsageParser.availableCreditCount(payload),
-                unknown: false
+                unknown: false,
+                settledFailure: nil
             )
         } catch let error as CancellationError {
             // Cancellation is the caller's decision, not an endpoint fault to absorb.
+            throw error
+        } catch let error as any SettledTransportError where error.stopsFurtherRequests {
             throw error
         } catch {
             let rows = CodexUsageParser.parseResetCredits(embedded)
             let available = CodexUsageParser.availableCreditCount(embedded)
                 ?? (embedded?["credits"] is [Any] ? rows.count : nil)
-            return (rows, available, available == nil)
+            return (rows, available, available == nil, error as? any SettledTransportError)
         }
     }
 }
@@ -468,6 +484,7 @@ public struct AntigravityClient: SyncProvider, Sendable {
         var authRejection: ProviderError?
         var rateLimit: ProviderError?
         var firstFailure: Error?
+        var settledFailure: (any SettledTransportError)?
         var allRows: [AntigravityQuotaParser.Row] = []
 
         for (index, url) in Self.quotaHosts.enumerated() {
@@ -478,6 +495,10 @@ public struct AntigravityClient: SyncProvider, Sendable {
                     retries: index == 0 ? nil : 0)
             } catch let error as CancellationError {
                 throw error
+            } catch let error as any SettledTransportError {
+                if error.stopsFurtherRequests { throw error }
+                if settledFailure == nil { settledFailure = error }
+                continue
             } catch let error as HTTPError {
                 let failure: ProviderError
                 switch error {
@@ -527,13 +548,18 @@ public struct AntigravityClient: SyncProvider, Sendable {
         if !allWindows.isEmpty {
             return UsageResult(
                 windows: allWindows,
-                errorMessage: rateLimit == nil ? nil : StoredMessage.rateLimitedPauseMessage,
+                status: settledFailure == nil ? .ok : .partial,
+                errorMessage: rateLimit == nil
+                    ? settledFailure?.errorDescription : StoredMessage.rateLimitedPauseMessage,
                 rateLimit: rateLimit?.usageRateLimit)
         }
 
         // Honor a throttle when no host supplied usage; a different shard's auth rejection
         // must not cause immediate retries against the throttled host.
         if let rateLimit { throw rateLimit }
+        // Before a rejection: the sandbox host refuses accounts the others serve, and would
+        // otherwise turn an unreachable provider into "access denied".
+        if let settledFailure { throw settledFailure }
         if let authRejection {
             throw authRejection
         }
@@ -597,6 +623,8 @@ public struct XaiClient: SyncProvider, Sendable {
             invalidUsage = invalidUsage || fetched.invalidUsage
         } catch let error as CancellationError {
             throw error
+        } catch let error as any SettledTransportError where error.stopsFurtherRequests {
+            throw error
         } catch {
             creditsFailure = error
         }
@@ -613,6 +641,8 @@ public struct XaiClient: SyncProvider, Sendable {
             billingWindows = fetched.windows
             invalidUsage = invalidUsage || fetched.invalidUsage
         } catch let error as CancellationError {
+            throw error
+        } catch let error as any SettledTransportError where error.stopsFurtherRequests {
             throw error
         } catch {
             billingFailure = error
@@ -631,6 +661,8 @@ public struct XaiClient: SyncProvider, Sendable {
                 warning = "One billing view rejected authentication; some usage could not be refreshed."
             } else if rateLimit != nil {
                 warning = StoredMessage.rateLimitedPauseMessage
+            } else if let settled = Self.settledFailure(creditsFailure, billingFailure) {
+                warning = settled.errorDescription
             } else {
                 warning = partial ? "Some billing data could not be updated" : nil
             }
@@ -668,12 +700,18 @@ public struct XaiClient: SyncProvider, Sendable {
         return nil
     }
 
-    /// A final throttle takes priority over renewal. Without throttling, one token refresh
+    private static func settledFailure(_ first: Error?, _ second: Error?) -> (any SettledTransportError)? {
+        (first as? any SettledTransportError) ?? (second as? any SettledTransportError)
+    }
+
+    /// A final throttle takes priority over renewal. A failure the transport settled comes next,
+    /// so that its own words reach the account. Without throttling, one token refresh
     /// may repair both routes at once. A refusal comes next, because no retry changes it and a
     /// generic failure beside it would read as an outage; then the billing route's own failure.
     /// Same order as Android.
     private static func preferredFailure(_ credits: Error?, _ billing: Error?) -> Error {
         if let rateLimit = preferredRateLimit(credits, billing) { return rateLimit }
+        if let settled = settledFailure(credits, billing) { return settled }
         let failures = [credits, billing].compactMap { $0 }
         for candidate in failures {
             if case .unauthorised? = candidate as? ProviderError { return candidate }

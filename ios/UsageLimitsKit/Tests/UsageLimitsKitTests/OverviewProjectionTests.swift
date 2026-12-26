@@ -39,7 +39,7 @@ final class OverviewProjectionTests: XCTestCase {
         let b = usage("b", now: now, windows: [other])
         let snapshot = GlanceModel.build([b, a], now: now, scope: .allAccounts)
         let zone = try XCTUnwrap(TimeZone(identifier: "Etc/UTC"))
-        let due = snapshot.nextOverviewUpdate(after: now, in: zone)
+        let due = OverviewCache.nextUpdate(accounts: [b, a], staleAfter: snapshot.staleAfter, after: now, in: zone)
         XCTAssertEqual(due, boundary)
         let file = GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(snapshot))
         let widget = ConfiguredWidgetCapture(source: .loaded(file), preset: .notRead,
@@ -55,7 +55,75 @@ final class OverviewProjectionTests: XCTestCase {
     func testAnEmptyRegisterSchedulesTheActualNextDayStart() throws {
         let now = ms(1788660000000)
         let zone = try XCTUnwrap(TimeZone(identifier: "America/Santiago"))
-        XCTAssertEqual(GlanceSnapshot.empty.nextOverviewUpdate(after: now, in: zone), ms(1788667200000))
+        XCTAssertEqual(OverviewCache.nextUpdate(accounts: [], staleAfter: 3600, after: now, in: zone), ms(1788667200000))
+    }
+
+    func testOneProjectionUntilARealChangeIncludingAnOptimisticDropOrClockBoundary() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = now.addingTimeInterval(60)
+        let a = usage("a", now: now, windows: [
+            UsageWindow(id: "5h", label: "Short", category: .fiveHour, usedPercent: 92,
+                periodSeconds: 18000, resetAt: reset, exhausted: false),
+            UsageWindow(id: "7d", label: "Long", category: .weekly, usedPercent: 12,
+                periodSeconds: 604800, resetAt: nil, exhausted: false)])
+        let b = usage("b", now: now, windows: [])
+        var cache = OverviewCache()
+        var settings = AppSettings()
+        var accounts = [b, a]
+        var pending: OverviewOrder?
+        func read(at date: Date, filter: OverviewFilter = .all, zone: TimeZone = .gmt) -> OverviewCache.Presentation {
+            cache.presentation(accounts: accounts, pending: pending, settings: settings,
+                now: date, zone: zone, filter: filter)
+        }
+        XCTAssertEqual(read(at: now).all.accounts.map(\.id), ["a", "b"])
+        for _ in 0..<21 {
+            XCTAssertEqual(read(at: now.addingTimeInterval(30), filter: .resetsToday).projection.accounts.map(\.id), ["a"])
+            XCTAssertEqual(read(at: now).projection.accounts.count, 2)
+        }
+        XCTAssertEqual(cache.builds, 1)
+        pending = .manual(["b", "a"])
+        XCTAssertEqual(read(at: now).all.accounts.map(\.id), ["b", "a"])
+        pending = nil
+        XCTAssertEqual(read(at: now).all.accounts.map(\.id), ["a", "b"])
+        settings.accountsManuallyOrdered = true
+        settings.pinnedAccountKeys = ["a"]
+        settings.statusIconsEnabled = true
+        settings.percentDisplay = .used
+        settings.providerIcons = ["codex": "openai-text"]
+        let stored = read(at: now)
+        XCTAssertEqual(stored.all.accounts.map(\.id), ["b", "a"])
+        XCTAssertEqual(stored.glance.pinnedAccountIDs, ["a"])
+        XCTAssertTrue(stored.glance.statusIconsEnabled)
+        XCTAssertEqual(stored.glance.percentDisplay, .used)
+        XCTAssertEqual(stored.glance.accounts.first?.iconAssetName, "ProviderIconOpenaiText")
+        XCTAssertEqual(cache.builds, 4)
+        accounts = [a]
+        XCTAssertNil(read(at: now).usageByID["b"])
+        XCTAssertEqual(read(at: reset, filter: .resetsToday).projection.accounts.count, 0)
+        XCTAssertEqual(read(at: reset).all.accounts.first?.headlineWindowID, "7d")
+        XCTAssertEqual(read(at: now).all.accounts.first?.headlineWindowID, "5h")
+        XCTAssertEqual(cache.builds, 7)
+        let stale = now.addingTimeInterval(settings.staleAfter)
+        XCTAssertEqual(read(at: stale).glance.accounts.first?.severity, .stale)
+        settings.syncIntervalMinutes = 180
+        XCTAssertEqual(read(at: stale).glance.accounts.first?.severity, .healthy)
+    }
+
+    func testZoneAndActualMidnightChangeTheResetsTodayFilter() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-09T23:59:30Z"))
+        let window = UsageWindow(id: "short", label: "5h", category: .fiveHour, usedPercent: 50,
+            periodSeconds: 18000, resetAt: now.addingTimeInterval(60), exhausted: false)
+        let accounts = [usage("a", now: now, windows: [window])]
+        var cache = OverviewCache()
+        func visible(_ now: Date, _ zone: TimeZone) -> [String] {
+            cache.presentation(accounts: accounts, pending: nil, settings: AppSettings(),
+                now: now, zone: zone, filter: .resetsToday).projection.accounts.map(\.id)
+        }
+        XCTAssertEqual(visible(now, .gmt), [])
+        XCTAssertEqual(visible(now, try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))), ["a"])
+        XCTAssertEqual(visible(now, .gmt), [])
+        XCTAssertEqual(visible(now.addingTimeInterval(30), .gmt), ["a"])
+        XCTAssertEqual(cache.builds, 4)
     }
 
     func testStrictReaderRejectsMissingAndEmptyVectors() {

@@ -69,6 +69,8 @@ Home Screen prepaid balances, worst status first: up to one, three or six accoun
 
 **Android.** Open the launcher's widget picker, choose Usage Limits, place a widget and resize it. At placement choose Closest resets (the default), Most critical, All accounts, One account, One provider or a Custom list. Each usage widget has its own background colour, opacity and text tone, and follows the app's icon choices. The Credits Home Screen widget has no account selection. [Status bar icons](status-icons.md) have a separate limit of three pins shared by usage and credit accounts.
 
+**All accounts** follows Overview, including in the configuration preview. By default expired sign-ins come first, then accounts with less allowance left. Choose **Reorder** on Overview to arrange the accounts yourself. New ones go last. Choose **Reorder → Automatic order** to follow the readings again. A Custom list keeps its own order.
+
 **iOS.** Add Usage Limits from the Home Screen gallery. Configurable widgets need iOS 17; edit a custom layout's accounts and order in app Settings.
 
 **iOS Lock Screen.** Choose **Settings → Lock Screen credits → Credit account** in the app, then add **Credits** to the Lock Screen. Anyone who can see it may see the name and balance. Choose **Off** to clear the selection. If the account is unavailable, choose another; the widget does not substitute a different balance. This choice changes neither the Home Screen ranking nor the three usage pins in [Pinned accounts](status-icons.md#setup-on-ios).

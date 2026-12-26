@@ -53,4 +53,7 @@ class ResourceNotificationTexts(
 
     override fun needsReconnect(name: String): String =
         resources.getString(R.string.notification_needs_reconnect, name)
+
+    override fun needsServerSignIn(name: String): String =
+        resources.getString(R.string.notification_needs_server_sign_in, name)
 }

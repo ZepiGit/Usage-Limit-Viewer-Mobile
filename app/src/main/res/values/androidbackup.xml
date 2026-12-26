@@ -24,6 +24,10 @@
     <string name="backup_restore">Restore</string>
     <string name="backup_restored">Backup restored.</string>
     <string name="backup_reconnect">New accounts: %1$d. In Accounts, sign in again or add the same key for each account with its original region and team.</string>
+    <plurals name="backup_left_out">
+        <item quantity="one">%1$d account was not restored because another member of the same workspace is signed in here.</item>
+        <item quantity="other">%1$d accounts were not restored because another member of the same workspace is signed in here.</item>
+    </plurals>
     <string name="backup_skipped">Widget layouts without a matching widget: %1$d. Place the widgets and restore again to apply these layouts.</string>
     <string name="backup_schedule_failed">Reopen the app to apply the restored refresh interval.</string>
     <string name="backup_restore_failed">Restore failed. Check free space and account settings before trying again.</string>

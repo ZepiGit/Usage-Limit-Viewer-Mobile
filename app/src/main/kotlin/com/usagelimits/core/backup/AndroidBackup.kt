@@ -4,6 +4,12 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.usagelimits.core.cliproxy.CliProxyBackupAccount
+import com.usagelimits.core.cliproxy.CliProxyRestoreTarget
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.cliproxy.CliProxySignIn
+import com.usagelimits.core.cliproxy.isCliProxy
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.UsageRepository
@@ -21,7 +27,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
-/** Called on the IO dispatcher. No operation has access to a credential store. */
+/**
+ * Called on the IO dispatcher. No operation can read a credential; [rows] only knows which accounts
+ * have one.
+ */
 internal class AndroidBackup(
     private val context: Context,
     private val database: UsageLimitsDatabase,
@@ -29,11 +38,13 @@ internal class AndroidBackup(
     private val publication: Publication,
     private val usage: UsageRepository,
     private val credits: CreditRepository,
+    private val rows: CliProxyRows,
 ) {
     suspend fun export(password: String): ByteArray {
         val slots = widgetSlots(context)
         val document = database.withTransaction {
-            val accounts = usage.accounts()
+            // Connecting the server again brings its accounts back.
+            val accounts = usage.accounts().filterNot { it.isCliProxy }
             val references = accounts.indices.associate { accounts[it].localId to usageRef(it) }
             val widgets = BackupWidget.capture(database.widgetConfigDao().getAll(), slots, references)
             BackupDocument.capture(accounts, credits.accounts(), settings.settings.first(), widgets)
@@ -81,15 +92,28 @@ internal class AndroidBackup(
 
     internal suspend fun applyDocument(document: BackupDocument, placements: Map<String, List<Int>>): RestoreResult {
         document.validate()
-        return withContext(NonCancellable) {
+        return rows.exclusively {
             var previous: AppSettings? = null
             try {
                 database.withTransaction {
                     val ids = mutableMapOf<String, String>()
                     var added = 0
-                    val existing = usage.accounts().associateBy { it.provider to it.externalAccountId }
+                    var leftOut = 0
+                    // Hidden accounts too, so that none is added a second time.
+                    val stored = rows.read()
+                    val existing = stored.associate { it.account.localId to it.account }
+                    val targets = CliProxySignIn.restoreTargets(
+                        document.usage.map { CliProxyBackupAccount(it.providerId, it.externalId, it.label) },
+                        stored.map { it.row },
+                    )
                     document.usage.forEachIndexed { index, row ->
-                        val match = existing[row.providerId to row.externalId]
+                        val target = targets[index]
+                        if (target == CliProxyRestoreTarget.LeftOut) {
+                            // Without an entry in ids its pins, mutes, rules and layouts are dropped too.
+                            leftOut++
+                            return@forEachIndexed
+                        }
+                        val match = (target as? CliProxyRestoreTarget.Existing)?.let { existing.getValue(it.localId) }
                         val account = if (match != null) {
                             require(match.backupRegion()?.id == row.region)
                             match
@@ -117,16 +141,21 @@ internal class AndroidBackup(
                         ids[creditRef(index)] = creditPinId(id)
                     }
                     val now = System.currentTimeMillis()
+                    val (hidden, visible) = existing.values.filter { it.isCliProxy }.partition { it.isCliProxyHidden }
+                    val hiddenIds = hidden.mapTo(HashSet()) { it.localId }
+                    val syncedIds = visible.mapTo(HashSet()) { it.localId }
                     var skipped = 0
+                    val widgets = database.widgetConfigDao()
                     for (widget in document.widgets) {
                         val id = placements[widget.kind]?.getOrNull(widget.slot)
-                        if (id == null) skipped++ else database.widgetConfigDao().upsert(widget.restore(id, ids, now))
+                        if (id == null) skipped++
+                        else widget.restore(id, ids, now, widgets.get(id), syncedIds + hiddenIds)?.let { widgets.upsert(it) }
                     }
                     val current = settings.settings.first()
                     previous = current
                     // DataStore's single atomic edit is last: a failed edit rolls back all Room writes.
-                    settings.restore(document.settings.restore(ids, current))
-                    RestoreResult(added, skipped)
+                    settings.restore(document.settings.restore(ids, current, synced = syncedIds, hidden = hiddenIds))
+                    RestoreResult(added, skipped, leftOutAccounts = leftOut)
                 }
             } catch (error: Exception) {
                 // Room can still fail while committing after DataStore has returned.
@@ -157,4 +186,10 @@ internal class AndroidBackup(
     }
 }
 
-internal data class RestoreResult(val newAccounts: Int, val skippedWidgets: Int, val scheduleFailed: Boolean = false)
+internal data class RestoreResult(
+    val newAccounts: Int,
+    val skippedWidgets: Int,
+    val scheduleFailed: Boolean = false,
+    /** Accounts whose id another member of the same Codex workspace holds here. */
+    val leftOutAccounts: Int = 0,
+)

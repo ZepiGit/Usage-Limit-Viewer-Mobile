@@ -1,5 +1,5 @@
 {
-  "description": "The automatic order of usage accounts that Overview and the All accounts widget share, against the stored order other consumers keep. Rule: (1) accounts whose connection is reconnectRequired (expired sign-in) come first; every other connection, including unknown with a failed reading, is one group. (2) Within each group, rank by the account headline at now (the account-headline.json rule, reset-due windows included) by its unrounded remaining percentage, lowest first. A headline that is exhausted (provider flag, or exactly 0 left) ranks as 0 whatever its figure. A headline whose percentage is unknown (missing, non-finite or outside 0-100) and not exhausted, a reading with no windows, and no reading at all rank after every known figure in the group. (3) Ties go to the earlier createdAt, then to the id compared by Unicode scalar values (not UTF-16 code units, not locale collation, not canonical equivalence). Display mode never enters the order. The stored order is the order the accounts are listed in and no reading changes it: pins, Provider scope and the export keep it. Custom keeps its saved ids in saved order, an id counted once and an id whose account is gone dropped. Times are epoch milliseconds. Expected lists are written by hand from the rule, never generated from an implementation.",
+  "description": "Overview, All accounts and the Claude mood choice use expected.automatic when accountsManuallyOrdered is false and expected.stored when true. Readings never rewrite stored order. New accounts append, and an account returning from a hidden slot is still at its stored index. Automatic rule: (1) accounts whose connection is reconnectRequired (expired sign-in) come first; every other connection, including unknown with a failed reading, is one group. (2) Within each group, rank by the account headline at now (the account-headline.json rule, reset-due windows included) by its unrounded remaining percentage, lowest first. A headline that is exhausted (provider flag, or exactly 0 left) ranks as 0 whatever its figure. A headline whose percentage is unknown (missing, non-finite or outside 0-100) and not exhausted, a reading with no windows, and no reading at all rank after every known figure in the group. (3) Ties go to the earlier createdAt, then to the id compared by Unicode scalar values (not UTF-16 code units, not locale collation, not canonical equivalence). Display mode never enters the order. The stored order is the order the accounts are listed in and no reading changes it: pins, Provider scope and the export keep it. Custom keeps its saved ids in saved order, an id counted once and an id whose account is gone dropped. Times are epoch milliseconds. Expected lists are written by hand from the rule, never generated from an implementation.",
   "schema": "vectors: array of { name: string (unique, says what the case proves); now: number; accounts: array, in stored order, of { id: string; createdAt: number; connection: \"connected\" | \"reconnectRequired\" | \"unknown\"; reading: null (no reading yet; connection is then \"unknown\") or { fetchedAt: number; status: \"ok\" | \"partial\" | \"failed\"; windows: array of { id: string; scope: \"global\" | \"model\" | \"unknown\"; remainingPercent: number or null; exhausted: boolean; resetAt: number or null } in provider order } }; custom: array of string (a Custom selection's saved ids, in saved order); expected: { automatic: array of string (Overview and All accounts); stored: array of string; custom: array of string } }. Every key is present in every object, null where the value is absent.",
   "vectors": [
     {
@@ -186,6 +186,39 @@
       ],
       "custom": [],
       "expected": { "automatic": ["c", "b", "a"], "stored": ["a", "b", "c"], "custom": [] }
+    },
+    {
+      "name": "manual order remains the stored order when readings change",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "first", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 80, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "second", "createdAt": 1700000002000, "connection": "reconnectRequired", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 1, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "third", "createdAt": 1700000003000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 20, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["second", "third", "first"], "stored": ["first", "second", "third"], "custom": [] }
+    },
+    {
+      "name": "new accounts append after the stored order while hidden accounts retain their place",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "visible-a", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 10, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "hidden-b", "createdAt": 1700000002000, "connection": "unknown", "reading": null },
+        { "id": "visible-c", "createdAt": 1700000003000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 20, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "new-d", "createdAt": 1800000000000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 30, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["visible-a", "visible-c", "new-d", "hidden-b"], "stored": ["visible-a", "hidden-b", "visible-c", "new-d"], "custom": [] }
+    },
+    {
+      "name": "automatic ranking changes do not rewrite the saved order",
+      "now": 1800000000000,
+      "accounts": [
+        { "id": "saved-a", "createdAt": 1700000001000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 90, "exhausted": false, "resetAt": 1800003600000 }] } },
+        { "id": "saved-b", "createdAt": 1700000002000, "connection": "connected", "reading": { "fetchedAt": 1799999400000, "status": "ok", "windows": [{ "id": "weekly", "scope": "global", "remainingPercent": 2, "exhausted": false, "resetAt": 1800003600000 }] } }
+      ],
+      "custom": [],
+      "expected": { "automatic": ["saved-b", "saved-a"], "stored": ["saved-a", "saved-b"], "custom": [] }
     },
     {
       "name": "Custom keeps its saved order against the rank, counts a repeated id once and drops a gone one",

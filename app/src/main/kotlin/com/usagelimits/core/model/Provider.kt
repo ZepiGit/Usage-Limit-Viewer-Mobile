@@ -20,6 +20,9 @@ enum class ProviderId(val id: String, val displayName: String) {
     MINIMAX("minimax", "MiniMax Token Plan"),
     CCODE("ccode", "CCode");
 
+    /** Available to cached detail screens without constructing network clients. */
+    val supportsResetCredits: Boolean get() = this == CODEX
+
     companion object {
         fun fromId(value: String?): ProviderId? = entries.firstOrNull { it.id == value }
     }

@@ -58,6 +58,7 @@ class UsagePublicationRoutingTest {
     private lateinit var container: AppContainer
     private lateinit var vm: UsageViewModel
     private var failSync = false
+    private val requestContexts = Channel<Boolean>(Channel.UNLIMITED)
     /** Percent left the provider reports, by external account id; absent reports no window. */
     private val readings = mutableMapOf<String, Double>()
     private var syncEntered: CompletableDeferred<Unit>? = null
@@ -72,6 +73,7 @@ class UsagePublicationRoutingTest {
             ProviderProfile = error("No profile read in a refresh")
         override suspend fun fetchUsage(account: ProviderAccount,
             credentials: OAuthCredentials): UsageResult {
+            requestContexts.send(kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] == Dispatchers.Default)
             syncEntered?.complete(Unit)
             continueSync?.await()
             if (failSync) throw ProviderException.Offline()
@@ -131,6 +133,7 @@ class UsagePublicationRoutingTest {
                 vm.state.first { it.loaded }
                 if (single) vm.refreshAccount(account.localId) else vm.refresh()
                 syncEntered!!.await()
+                assertEquals("parse the response off the UI dispatcher", true, requestContexts.receive())
                 vm.state.first { it.isRefreshing }
                 continueSync!!.complete(Unit)
                 assertEquals("cache moved", events.receive())
@@ -181,8 +184,7 @@ class UsagePublicationRoutingTest {
     }
 
     /**
-     * Overview has no writer of its own any more (ADR 0004): a new reading reaches it through the
-     * one cache event, reranks it, and leaves the stored order the pins follow untouched.
+     * A new reading reranks automatic Overview without changing the order the pins follow.
      */
     @Test fun `a refresh that changes the rank publishes once and keeps the stored order`() = runBlocking {
         val roomy = container.repository.upsertFromLogin(ProviderId.CODEX, "roomy", null, null, "Plus", emptyMap())

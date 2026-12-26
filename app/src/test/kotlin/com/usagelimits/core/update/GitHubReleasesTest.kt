@@ -116,7 +116,12 @@ class GitHubReleasesTest {
 
     @Test fun `the silent check asks once, with the release media type, and never retries`() {
         val seen = mutableListOf<RecordedRequest>()
-        val source = GitHubUpdateSource(scriptedHttp(503 to "", seen = seen))
+        var clients = 0
+        val source = GitHubUpdateSource {
+            clients++
+            scriptedHttp(503 to "", seen = seen)
+        }
+        assertEquals("no client before the first check", 0, clients)
 
         assertThrows(ProviderException.ServerError::class.java) { runBlocking { source.latest() } }
 

@@ -85,7 +85,7 @@ class UsageLimitsApp : Application(), Configuration.Provider {
             installedVersion = BuildConfig.VERSION_NAME,
             scope = CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
             io = Dispatchers.IO,
-            source = GitHubUpdateSource(container.httpClient),
+            source = GitHubUpdateSource { container.httpClient },
             installer = SessionUpdateInstaller(this),
             readSkipped = { container.settingsStore.skippedUpdateVersion.first() },
             writeSkipped = container.settingsStore::skipUpdate,

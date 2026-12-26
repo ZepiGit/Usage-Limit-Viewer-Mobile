@@ -110,6 +110,7 @@ class GermanWidgetConfigRenderTest {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(fixtureUsage()), null, "Usage Bars", saving = false, error = null,
                     percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+                    accountsManuallyOrdered = false,
                     onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }

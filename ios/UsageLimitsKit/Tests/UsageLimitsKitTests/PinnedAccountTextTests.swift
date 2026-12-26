@@ -5,6 +5,7 @@ final class PinnedAccountTextTests: XCTestCase {
     private struct German: PinnedAccountTexts {
         let error = "Fehler"
         let signInExpired = "Anmeldung abgelaufen"
+        let signInNeeded = "Anmeldung nötig"
         let exhausted = "Ausgeschöpft"
         let unknown = "Unbekannt"
         let outdated = "Veraltet"

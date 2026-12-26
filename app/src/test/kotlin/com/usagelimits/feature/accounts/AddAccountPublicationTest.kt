@@ -92,6 +92,33 @@ class AddAccountPublicationTest {
         assertEquals(app.getString(R.string.auth_unknown, ProviderId.CLAUDE.displayName), failed.message)
     }
 
+    @Test fun `a sign-in that fits no single account says that nothing was changed`() = ambiguousSignIn(
+        "This account cannot be told apart from another one that is already here. Nothing was changed.",
+    )
+
+    @Test
+    @Config(qualifiers = "de")
+    fun `a sign-in that fits no single account is explained in German too`() = ambiguousSignIn(
+        "Dieses Konto lässt sich nicht von einem anderen unterscheiden, das schon hier ist. Es wurde nichts geändert.",
+    )
+
+    private fun ambiguousSignIn(sentence: String) = runBlocking {
+        val workspace = mapOf("chatgpt_account_id" to "workspace-one")
+        // Without an address nothing says which member of the workspace signed in.
+        val codex = container(
+            provider = ProviderId.CODEX, profile = ProviderProfile("workspace-one", null, null, "Plus", workspace),
+        )
+        val member = codex.directSignIn.store(
+            ProviderId.CODEX, ProviderProfile("workspace-one", "ada@example.test", null, "Plus", workspace),
+            OAuthCredentials("fixture", null, null, null),
+        )
+        val vm = AddAccountViewModel(codex).also { viewModels.put("add", it) }
+        startKeyLogin(vm, ProviderId.CODEX)
+        val finished = vm.state.first { it is AddAccountState.Success || it is AddAccountState.Failed }
+        assertEquals(sentence, (finished as AddAccountState.Failed).message)
+        assertEquals(listOf(member), codex.repository.accounts())
+    }
+
     @Test fun `submitting a key shows progress while the provider checks it`() = runBlocking {
         val checking = CompletableDeferred<Unit>()
         val finishCheck = CompletableDeferred<Unit>()
@@ -141,23 +168,24 @@ class AddAccountPublicationTest {
     private fun viewModel(login: suspend () -> OAuthCredentials) =
         AddAccountViewModel(container(login = login)).also { viewModels.put("add", it) }
 
-    private suspend fun startKeyLogin(vm: AddAccountViewModel) {
-        vm.startLogin(app, ProviderId.CLAUDE)
+    private suspend fun startKeyLogin(vm: AddAccountViewModel, provider: ProviderId = ProviderId.CLAUDE) {
+        vm.startLogin(app, provider)
         vm.state.first { it is AddAccountState.AwaitingApiKey }
         vm.submitApiKey("fixture")
     }
 
     private fun container(
         credentials: CredentialStore = MemoryCredentialStore(),
+        provider: ProviderId = ProviderId.CLAUDE,
+        profile: ProviderProfile = ProviderProfile("fixture", "test@example.com", null, "Pro"),
         login: suspend () -> OAuthCredentials = { OAuthCredentials("fixture", null, null, null) },
     ): AppContainer {
-        val provider = object : UsageProvider {
-            override val providerId = ProviderId.CLAUDE
+        val client = object : UsageProvider {
+            override val providerId = provider
             override suspend fun beginLogin() = LoginChallenge.ApiKey("https://example.test", "Key")
             override suspend fun completeLogin(challenge: LoginChallenge, userInput: String?) = login()
             override suspend fun refresh(credentials: OAuthCredentials) = credentials
-            override suspend fun fetchProfile(credentials: OAuthCredentials) =
-                ProviderProfile("fixture", "test@example.com", null, "Pro")
+            override suspend fun fetchProfile(credentials: OAuthCredentials) = profile
             override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials) =
                 UsageResult(listOf(UsageWindow("weekly", "Weekly", WindowCategory.WEEKLY,
                     usedPercent = 95.0, resetAt = System.currentTimeMillis() + 3_600_000,
@@ -165,7 +193,7 @@ class AddAccountPublicationTest {
         }
         return object : AppContainer(app) {
             override val credentialStore = credentials
-            override val providerRegistry = ProviderRegistry(mapOf(ProviderId.CLAUDE to provider))
+            override val providerRegistry = ProviderRegistry(mapOf(provider to client))
             override val publication by lazy {
                 if (!failBoundary) super.publication
                 else com.usagelimits.core.sync.OutOfAppPublication(

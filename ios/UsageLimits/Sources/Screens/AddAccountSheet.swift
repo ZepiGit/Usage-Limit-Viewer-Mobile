@@ -518,8 +518,7 @@ struct AddAccountSheet: View {
             }
             do {
                 _ = try await container.completePastedKeyLogin(provider: provider, key: key, region: region)
-                await store.load()
-                await store.refresh()
+                await store.refreshAfterSignIn()
                 dismiss()
             } catch is CancellationError {
                 // The sheet was closed.
@@ -541,6 +540,7 @@ struct AddAccountSheet: View {
                 return
             }
             do {
+                let settingsBefore = await store.settledSettings()
                 switch attempt {
                 case .deviceCode:
                     let challenge = try await container.beginLogin(provider: provider, region: region)
@@ -576,10 +576,10 @@ struct AddAccountSheet: View {
                     }
                 }
 
+                await store.adoptSettings(changedSince: settingsBefore)
                 // Straight into a refresh: an account that appears with no numbers looks like it
                 // failed, when in fact nothing has asked yet.
-                await store.load()
-                await store.refresh()
+                await store.refreshAfterSignIn()
                 dismiss()
             } catch is CancellationError {
                 // Dismissing only the browser leaves this sheet open. A cancelled
@@ -667,6 +667,9 @@ private func loginMessage(_ provider: ProviderID, _ error: any Error, pastedKey:
         return String(localized: "Port \(Int(port)) is in use, so the sign-in cannot be received. Close whatever is using it and try again.")
     case OAuthCallbackError.missingCode:
         return String(localized: "The sign-in came back without an authorisation code.")
+    case DeviceLoginError.unsupportedOnThisPlatform(let message)
+        where StoredMessage.classify(message) == .signInAmbiguous:
+        return DisplayText.stored(message)
     case LoopbackListener.ListenError.refused(let message):
         return safeStatusText(message, provider: provider.displayName)
     default:
@@ -708,8 +711,9 @@ private func safeStatusText(_ message: String, provider: String?) -> String {
     case .signInExpired?, .accessDenied?, .someUsageUnreadable?, .someBillingNotUpdated?,
          .billingRejectedAuthentication?, .providerBlockDespiteQuota?, .restricted?, .rateLimited(nil)?,
          .rateLimitRequest?, .noCredentials?, .signInWithoutCode?, .signInUnreadable?, .signInCodeExpired?,
-         .signInTimedOut?, .antigravityProjectMissing?, .noKeyEntered?, .xaiNoPrepaidBalance?,
-         .xaiTeamRequired?, .vercelTeamRequired?, .keyLacksAccountScope?, .providerUnreachable?, .keyUnreadable?:
+         .signInTimedOut?, .antigravityProjectMissing?, .signInAmbiguous?, .noKeyEntered?, .xaiNoPrepaidBalance?,
+         .xaiTeamRequired?, .vercelTeamRequired?, .keyLacksAccountScope?, .providerUnreachable?, .keyUnreadable?,
+         .cliProxy?:
         return DisplayText.stored(message)
     default: return provider.map(unreadableResponse) ?? String(localized: "Something went wrong")
     }

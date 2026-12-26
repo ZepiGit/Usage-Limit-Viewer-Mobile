@@ -15,6 +15,7 @@ Every document in this directory, and what it answers.
 | [Credits](credits.md) | Prepaid API balances and the Credits widget. |
 | [Devices](DEVICES.md) | Android and iOS versions, foldables, tablets and widget sizes (this page also holds the foldable layout). |
 | [Device compatibility](compatibility.md) | Pointer to Devices. |
+| [CLIProxyAPI](cliproxyapi.md) | Showing the accounts of your own CLIProxyAPI server. |
 | [Security](security.md) | Where credentials live and what leaves the device. |
 
 ## Connecting a service

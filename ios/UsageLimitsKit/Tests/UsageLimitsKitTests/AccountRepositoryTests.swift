@@ -97,6 +97,29 @@ final class AccountRepositoryTests: XCTestCase {
         XCTAssertEqual(usage.first?.snapshot?.fetchedAt, now)
     }
 
+    func testIndependentCommitsEncodeOnlyChangedRowsAndReopenInStoredOrder() async throws {
+        let seed = AccountRepository(directory: directory)
+        let ids = (0..<21).map { "account-\($0)" }
+        try await seed.merge(ids.map { account($0) })
+        try await seed.reorder(ids: ids.reversed())
+        let time = now
+        let store = AccountRepository(directory: directory, now: { time })
+        for (index, id) in ids.enumerated() {
+            try await store.record(.success(accountID: id, result: result(Double(index))), at: now)
+            let disk = AccountRepository(directory: directory, now: { time })
+            let saved = try await disk.checkedUsage()
+            XCTAssertEqual(saved.map(\.account.id), ids.reversed())
+            let committed = try await store.checkedUsage()
+            XCTAssertEqual(saved, committed)
+            let samples = try await disk.history(accountID: id)
+            XCTAssertEqual(samples.map(\.usedPercent), [Double(index)])
+        }
+        let writes = await store.writes
+        let encodings = await store.rowEncodings
+        XCTAssertEqual(writes, 21)
+        XCTAssertEqual(encodings, 21 + 20)
+    }
+
     func testAPlanReportedBySyncIsRemembered() async throws {
         // The provider is the authority on which plan an account is on, and it only says so
         // during a sync. Discarding it means the subtitle stays blank for ever.
@@ -449,6 +472,26 @@ final class AccountRepositoryTests: XCTestCase {
 
         let ids = await repository.accounts().map(\.id)
         XCTAssertEqual(ids, ["b", "a"])
+    }
+
+    func testDropKeepsHiddenSlotsAndReconcilesAChangedRegister() async throws {
+        let repository = AccountRepository(directory: directory)
+        let synced = account("b", created: 2).with(attributes: [CliProxyAttribute.source: "cliproxy"])
+        let hidden = account("d", created: 4).with(attributes: [CliProxyAttribute.source: "cliproxy"])
+        try await repository.merge([account("a", created: 1), synced, account("c", created: 3),
+            hidden.hiddenByCliProxy(), account("gone", created: 5), account("e", created: 6)])
+        let drop = ["e", "gone", "c", "a", "b"]
+        try await repository.merge([synced.hiddenByCliProxy(), account("new", created: 7)], removing: ["gone"])
+        let live = try await repository.checkedUsage()
+        XCTAssertEqual(OverviewOrder.manual(drop).applying(to: live, id: \.account.id).map(\.account.id),
+            ["e", "c", "a", "new"])
+        try await repository.reorder(ids: drop)
+        let reopened = AccountRepository(directory: directory)
+        let visible = try await reopened.checkedUsage().map(\.account.id)
+        XCTAssertEqual(visible, ["e", "c", "a", "new"])
+        try await reopened.merge([synced, hidden])
+        let returned = try await reopened.checkedUsage().map(\.account.id)
+        XCTAssertEqual(returned, ["e", "b", "c", "d", "a", "new"])
     }
 
     /// Re-authenticating changes the tokens, not where the user put the card.

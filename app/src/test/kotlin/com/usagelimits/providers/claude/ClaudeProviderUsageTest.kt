@@ -57,7 +57,8 @@ class ClaudeProviderUsageTest {
     @Test fun `the profile names the account by uuid and reads the plan`() = runBlocking {
         val seen = mutableListOf<RecordedRequest>()
         val profile = ClaudeProvider(scriptedHttp(200 to """{"account":{"uuid":"uuid-synthetic",
-            "email":"someone@example.com","display_name":"Synthetic","has_claude_pro":true}}""", seen = seen))
+            "email":"someone@example.com","display_name":"Synthetic","has_claude_pro":true},
+            "organization":{"uuid":"org-synthetic"}}""", seen = seen))
             .fetchProfile(credentials)
 
         assertEquals("https://api.anthropic.com/api/oauth/profile", seen.single().request.url.toString())
@@ -66,6 +67,7 @@ class ClaudeProviderUsageTest {
         assertEquals("someone@example.com", profile.email)
         assertEquals("Synthetic", profile.displayName)
         assertEquals("Pro", profile.plan)
+        assertEquals(mapOf("workspace" to "org-synthetic"), profile.attributes)
     }
 
     @Test fun `a profile without a uuid is named by its email`() = runBlocking {

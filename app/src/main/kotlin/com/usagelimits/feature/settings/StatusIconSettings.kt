@@ -18,6 +18,7 @@ import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.MAX_PINNED_ACCOUNTS
 import com.usagelimits.core.model.creditPinId
+import com.usagelimits.core.model.pinnedAccountIds as pinsInUse
 import com.usagelimits.core.model.title
 import com.usagelimits.ui.components.OutlineButton
 import com.usagelimits.ui.components.RuleDivider
@@ -92,15 +93,14 @@ internal fun StatusIconSettings(
             )
         }
         if (enabled) {
-            // Pins of accounts that are gone do not count against the limit or show here; changes
-            // still waiting to be stored do.
-            val pinned = buildSet<String> {
-                fun include(id: String) {
-                    if (pendingPins[id] ?: (id in pinnedAccountIds)) add(id)
-                }
-                accounts.forEach { include(it.account.localId) }
-                credits.forEach { include(creditPinId(it.id)) }
-            }
+            // The pins in use, as the icons show them: more than the limit can be stored after a hidden
+            // account came back. Changes still waiting to be stored count, accounts that are gone do not.
+            val pinned = pinsInUse(
+                enabled = true,
+                pinned = pinnedAccountIds.filter { pendingPins[it] != false } + pendingPins.filterValues { it }.keys,
+                usageAccountIds = accounts.map { it.account.localId },
+                creditAccountIds = credits.map { it.id },
+            )
             val full = pinned.size >= MAX_PINNED_ACCOUNTS
             RuleDivider(Modifier.padding(vertical = 12.dp))
             Text(

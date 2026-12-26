@@ -23,12 +23,21 @@ public struct OverviewProjection: Sendable {
     public struct Entry: Identifiable, Sendable {
         public let account: GlanceAccount
         public let headlineWindowID: String?
+        var resetsToday = false
         public var id: String { account.id }
     }
 
     public let accounts: [Entry]
     public let attentionCount: Int
     public let header: OverviewHeader
+
+    fileprivate func filtered(_ filter: OverviewFilter) -> OverviewProjection {
+        guard filter != .all else { return self }
+        let visible = accounts.filter { entry in
+            filter == .needsAttention ? entry.account.connectionStatus == .reconnectRequired : entry.resetsToday
+        }
+        return OverviewProjection(accounts: visible, attentionCount: attentionCount, header: header)
+    }
 
     /// Secondary identities within the unfiltered account set, independent of its quota rank.
     public static func sameProviderIdentities(
@@ -87,21 +96,97 @@ public extension GlanceSnapshot {
                     nextReset = reset
                 }
             }
-            if filter == .all || (filter == .needsAttention && expired) || (filter == .resetsToday && resetsToday) {
-                visible.append(OverviewProjection.Entry(account: account, headlineWindowID: headline?.sourceWindowID))
-            }
+            visible.append(OverviewProjection.Entry(account: account, headlineWindowID: headline?.sourceWindowID,
+                resetsToday: resetsToday))
         }
         let kind: OverviewHeader.Kind = if attentionCount > 0 { .attention }
             else if everyoneHasRoom { .room }
             else if nextReset != nil { .resetOnly }
             else { .none }
         return OverviewProjection(accounts: visible, attentionCount: attentionCount,
-            header: OverviewHeader(kind: kind, resetAt: nextReset))
+            header: OverviewHeader(kind: kind, resetAt: nextReset)).filtered(filter)
+    }
+}
+
+/// Owned by one store. Countdown text can change between boundaries without changing rank or validity.
+public struct OverviewCache {
+    public struct Presentation {
+        public let glance: GlanceSnapshot
+        public let all: OverviewProjection
+        public let usageByID: [String: AccountUsage]
+        public fileprivate(set) var projection: OverviewProjection
     }
 
-    func nextOverviewUpdate(after now: Date, in zone: TimeZone) -> Date {
-        let dayEnd = nextLocalDay(after: now, in: zone)
-        return presentationBoundaries(after: now).first.map { min($0, dayEnd) } ?? dayEnd
+    private struct Inputs: Equatable {
+        let accounts: [AccountUsage]
+        let pending: OverviewOrder?
+        let manual: Bool
+        let staleAfter: TimeInterval
+        let providerIcons: [String: String]
+        let mode: PercentDisplay
+        let statusIcons: Bool
+        let pins: [String]
+        let zone: TimeZone
+    }
+
+    private var inputs: Inputs?
+    private var validFrom = Date.distantPast
+    private var validUntil = Date.distantPast
+    private var cached: Presentation?
+    private var cachedFilter = OverviewFilter.all
+    private(set) var builds = 0
+
+    public init() {}
+
+    public mutating func presentation(
+        accounts: [AccountUsage], pending: OverviewOrder?, settings: AppSettings,
+        now: Date, zone: TimeZone, filter: OverviewFilter
+    ) -> Presentation {
+        let key = Inputs(accounts: accounts, pending: pending,
+            manual: pending?.isManual ?? settings.accountsManuallyOrdered, staleAfter: settings.staleAfter,
+            providerIcons: settings.providerIcons, mode: settings.percentDisplay,
+            statusIcons: settings.statusIconsEnabled, pins: settings.pinnedAccountKeys, zone: zone)
+        if var result = cached, inputs == key, validFrom <= now, now < validUntil {
+            if filter != cachedFilter {
+                result.projection = result.all.filtered(filter)
+                // Settings also reads the unfiltered list. Don't evict the active screen's filter.
+                if filter != .all {
+                    cached = result
+                    cachedFilter = filter
+                }
+            }
+            return result
+        }
+        let glance = GlanceModel.build(pending?.applying(to: accounts, id: \.account.id) ?? accounts,
+            now: now, scope: .allAccounts, staleAfter: key.staleAfter, providerIcons: key.providerIcons,
+            percentDisplay: key.mode, accountsManuallyOrdered: key.manual, statusIconsEnabled: key.statusIcons,
+            pinnedAccountIDs: PinnedAccounts.resolve(keys: key.pins, accounts: accounts.map(\.account)))
+        let all = glance.overview(filter: .all, at: now, in: zone)
+        let result = Presentation(glance: glance, all: all,
+            usageByID: Dictionary(accounts.lazy.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later }),
+            projection: all.filtered(filter))
+        inputs = key
+        validFrom = now
+        validUntil = Self.nextUpdate(accounts: accounts, staleAfter: key.staleAfter, after: now, in: zone)
+        cachedFilter = filter
+        cached = result
+        builds += 1
+        return result
+    }
+
+    public static func nextUpdate(
+        accounts: [AccountUsage], staleAfter: TimeInterval, after now: Date, in zone: TimeZone
+    ) -> Date {
+        var next = nextLocalDay(after: now, in: zone)
+        for usage in accounts {
+            if let stale = usage.glanceFetchedAt?.addingTimeInterval(staleAfter), stale > now, stale < next {
+                next = stale
+            }
+            for window in usage.snapshot?.windows ?? [] {
+                if let reset = window.resetAt, reset > now, reset < next { next = reset }
+            }
+        }
+        return next
     }
 }
 

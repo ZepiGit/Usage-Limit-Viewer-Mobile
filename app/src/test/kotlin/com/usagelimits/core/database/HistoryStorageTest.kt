@@ -11,6 +11,11 @@ import com.usagelimits.core.model.UsageTrends
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.sync.RateLimitCooldown
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import org.junit.After
@@ -42,6 +47,48 @@ class HistoryStorageTest {
     @After fun close() {
         db.close()
         context.deleteDatabase("usage_limits.db")
+    }
+
+    @Test fun `one changed reading converts one row and keeps the rest of the live cache`() = runBlocking {
+        val ids = List(21) { "id-$it" }
+        val caller = Thread.currentThread()
+        val accounts = object : AccountDao by db.accountDao() {
+            override fun observeAll() = flow {
+                assertNotEquals(caller, Thread.currentThread())
+                emit(ids.map { AccountEntity(it, "codex", it, null, null, null, it, 1, null) })
+            }
+        }
+        val changes = Channel<List<UsageSnapshotEntity>>()
+        val snapshots = object : UsageSnapshotDao by db.usageSnapshotDao() {
+            override fun observeAll() = changes.receiveAsFlow()
+        }
+        val readings = ids.map { id ->
+            val windows = (0..2).joinToString(prefix = "[", postfix = "]") {
+                """{"id":"w$it","label":"Weekly","category":"WEEKLY","usedPercent":40.0}"""
+            }
+            UsageSnapshotEntity(id, 1, "OK", null, windows, "[]")
+        }.toMutableList()
+        val observed = Channel<List<AccountUsage>>()
+        val job = launch { UsageRepository(accounts, snapshots).observeAccountUsage().collect { observed.send(it) } }
+        try {
+            changes.send(readings.toList())
+            var previous = observed.receive()
+            assertEquals(63, previous.sumOf { it.snapshot!!.windows.size })
+            var conversions = 0
+            for (i in ids.indices) {
+                readings[i] = readings[i].copy(fetchedAt = 2)
+                changes.send(readings.map { it.copy() })
+                val next = observed.receive()
+                conversions += ids.indices.count { previous[it] !== next[it] }
+                assertEquals(2L, next[i].snapshot!!.fetchedAt)
+                previous = next
+            }
+            assertEquals(21, conversions)
+            assertEquals(ids, previous.map { it.account.localId })
+            assertTrue(previous.all { it.snapshot!!.fetchedAt == 2L })
+        } finally {
+            job.cancelAndJoin()
+        }
     }
 
     private fun repository(snapshots: UsageSnapshotDao = db.usageSnapshotDao()) = UsageRepository(

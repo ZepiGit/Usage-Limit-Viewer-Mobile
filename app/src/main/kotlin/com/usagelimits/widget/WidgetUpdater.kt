@@ -181,7 +181,7 @@ object WidgetUpdater {
                 WidgetView(
                     WidgetDataBuilder.build(accounts, now(),
                         WidgetScope.fromName(config?.scope), config?.accountId, config?.provider,
-                        Severity.staleAfterMs(settings.syncIntervalMinutes), custom, settings.providerIcons),
+                        Severity.staleAfterMs(settings.syncIntervalMinutes), custom, settings.providerIcons, settings.accountsManuallyOrdered),
                     WidgetStyle.fromStored(
                         config?.backgroundArgb, config?.backgroundOpacity,
                         config?.transparent ?: false, config?.textTone,

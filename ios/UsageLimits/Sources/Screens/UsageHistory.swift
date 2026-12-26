@@ -16,17 +16,31 @@ struct UsageHistory: View {
         let retry: Int
     }
 
+    private struct Update: Equatable {
+        let request: Request
+        let now: Date
+        let calendar: Calendar
+    }
+
+    private struct Loaded {
+        let request: Request
+        let charts: HistoryCharts
+        let values: [String: HistoryCharts.Chart]
+    }
+
     @State private var retry = 0
-    @State private var history: [String: [UsageSample]]?
-    @State private var failed = false
+    @State private var history: Loaded?
+    @State private var failure: Request?
 
     var body: some View {
+        let request = Request(snapshot: snapshot, retry: retry)
+        let update = Update(request: request, now: store.now, calendar: store.presentationCalendar)
         VStack(alignment: .leading, spacing: 8) {
             Text("Daily consumption")
                 .usageFont(.section)
                 .foregroundStyle(colors.ink)
                 .accessibilityAddTraits(.isHeader)
-            if failed || store.container == nil {
+            if failure == request || store.container == nil {
                 UsageCard {
                     Text("Could not read the usage history on this device.")
                         .usageFont(.body)
@@ -35,31 +49,38 @@ struct UsageHistory: View {
                         Button("Retry") { retry += 1 }.buttonStyle(TextActionStyle())
                     }
                 }
-            } else if let history {
+            } else if let history, history.request == request {
                 Text("Observed increases in percentage points over the last seven days. Gaps and resets can hide usage. Bars compare days within each limit.")
                     .usageFont(.small)
                     .foregroundStyle(colors.muted)
-                charts(history)
+                charts(history.values)
             } else {
                 Text("Loading usage").usageFont(.small).foregroundStyle(colors.muted)
                 SkeletonBar(height: 16)
             }
         }
-        .task(id: Request(snapshot: snapshot, retry: retry)) {
-            guard let container = store.container else { return }
-            failed = false
-            history = nil
+        .task(id: update) {
+            guard let container = store.container, failure != request else { return }
             do {
-                let samples = try await container.repository.history(accountID: accountID)
+                let charts: HistoryCharts
+                if let history, history.request == request {
+                    charts = history.charts
+                } else {
+                    let samples = try await container.repository.history(accountID: accountID)
+                    try Task.checkCancellation()
+                    charts = await HistoryCharts(snapshot: snapshot, retained: samples)
+                }
+                let values = try await charts.values(at: update.now, calendar: update.calendar)
                 try Task.checkCancellation()
-                history = Dictionary(grouping: samples, by: \.windowID)
+                failure = nil
+                history = Loaded(request: request, charts: charts, values: values)
             } catch {
-                if !Task.isCancelled { failed = true }
+                if !Task.isCancelled { failure = request }
             }
         }
     }
 
-    private func charts(_ history: [String: [UsageSample]]) -> some View {
+    private func charts(_ history: [String: HistoryCharts.Chart]) -> some View {
         let now = store.now
         let calendar = store.presentationCalendar
         let date = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
@@ -69,15 +90,15 @@ struct UsageHistory: View {
         return UsageCard {
             ForEach(snapshot.windows, id: \.id) { window in
                 if window.id != snapshot.windows.first?.id { LedgerDivider(inset: 0) }
-                let samples = history[window.id] ?? []
-                let days = UsageTrends.daily(samples: samples, windowID: window.id, now: now, calendar: calendar)
+                let chart = history[window.id]
+                let days = chart?.days ?? []
                 let title = windowTitle(window)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: title)
                         .usageFont(.bodyStrong)
                         .foregroundStyle(colors.ink)
                         .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: forecast(window, samples: samples, now: now, stale: stale))
+                    Text(verbatim: forecast(window, estimate: chart?.estimate, now: now, stale: stale))
                         .usageFont(.small)
                         .foregroundStyle(colors.muted)
                     if let peak = days.lazy.compactMap(\.percentagePoints).max() {
@@ -102,7 +123,7 @@ struct UsageHistory: View {
         return String(localized: "\(group) · \(label)")
     }
 
-    private func forecast(_ window: UsageWindow, samples: [UsageSample], now: Date, stale: Bool) -> String {
+    private func forecast(_ window: UsageWindow, estimate: Date?, now: Date, stale: Bool) -> String {
         if window.resetDue(fetchedAt: snapshot.fetchedAt, at: now) {
             return String(localized: "Reset due. Refresh for a new forecast.")
         }
@@ -111,7 +132,7 @@ struct UsageHistory: View {
         }
         if window.severity == .exhausted { return String(localized: "This limit has been reached.") }
         guard window.resetAt != nil else { return String(localized: "No forecast without a reset time.") }
-        guard let date = UsageTrends.forecast(samples: samples, window: window, snapshot: snapshot, now: now) else {
+        guard let date = estimate, date > now else {
             return String(localized: "No reliable forecast before the next reset.")
         }
         let duration = Countdown.format(until: date, from: now, texts: LocalizedCountdownTexts())

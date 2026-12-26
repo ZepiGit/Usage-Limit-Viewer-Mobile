@@ -1,6 +1,6 @@
 # Details
 
-Reference notes for [Usage Limits Mobile](../README.md) 0.6.1. Both native apps have three destinations: **Overview**, **Resets** and **Settings**. Account management starts in Overview; there is no separate Accounts tab.
+Reference notes for [Usage Limits Mobile](../README.md) 0.7.0. Both native apps have three destinations: **Overview**, **Resets** and **Settings**. Account management starts in Overview; there is no separate Accounts tab.
 
 ## Overview, Resets and Settings
 
@@ -10,7 +10,7 @@ Reference notes for [Usage Limits Mobile](../README.md) 0.6.1. Both native apps 
 | Resets | Recorded upcoming resets, grouped by day with a live countdown |
 | Settings | Appearance, display mode, Overview layout, icons, sync and notifications |
 
-Choose **Settings → Overview → Layout** for **List** or **Dials**. List shows every usage window and emphasises the account's **headline**; Dials shows one headline ring per account. Both open the same detail screen. Overview shows expired sign-ins first, then the lowest headline. In List you can filter **All**, **Needs attention** (expired sign-ins only) or **Resets today**. The Left/Used choice is explained in [Widgets](widgets.md#percentages-left-or-used); the headline rules are in [ADR 0002](adr/0002-one-account-headline-per-platform.md).
+Choose **Settings → Overview → Layout** for **List** or **Dials**. List shows every usage window and emphasises the account's **headline**; Dials shows one headline ring per account. Both open the same detail screen. By default, Overview shows expired sign-ins first, then the lowest headline. Tap **Reorder** to put accounts in your own order. In List you can filter **All**, **Needs attention** (expired sign-ins only) or **Resets today**. The Left/Used choice is explained in [Widgets](widgets.md#percentages-left-or-used); the headline rules are in [ADR 0002](adr/0002-one-account-headline-per-platform.md).
 
 The app supports several accounts per service and keeps the last readings after a failed refresh (a passed reset is marked **Reset due**, not a fresh allowance). It never sends a prompt; it only asks each service for your usage. English and German.
 

@@ -759,6 +759,11 @@ final class LocalizedTextsTests: XCTestCase {
             StoredMessage.classify(
                 DeviceLoginError.unsupportedOnThisPlatform("No key was entered.").errorDescription ?? ""),
             .noKeyEntered)
+        XCTAssertEqual(
+            StoredMessage.classify(
+                DeviceLoginError.unsupportedOnThisPlatform(
+                    UsageLimitsContainer.ambiguousSignInMessage).errorDescription ?? ""),
+            .signInAmbiguous)
 
         guard case .rejected(let refused) = redirectOutcome("/callback?error=access_denied&state=s"),
               case .rejected(let withoutCode) = redirectOutcome("/callback?state=s")

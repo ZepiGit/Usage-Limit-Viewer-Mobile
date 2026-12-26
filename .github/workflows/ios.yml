@@ -242,7 +242,9 @@ jobs:
     runs-on: macos-latest
     # Debug and Release builds, 27 iPhone tests and adaptive iPad checks reached 45:07
     # before GitHub cancelled run 44792508707, after XCTest had passed both iPad cases.
-    timeout-minutes: 60
+    # 60 minutes became too few as well: main took 59:36 in run 49187139724, and with 49 iPhone
+    # tests runs 51830760934 and 51830767252 were cancelled during or before the iPad checks.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Show toolchain

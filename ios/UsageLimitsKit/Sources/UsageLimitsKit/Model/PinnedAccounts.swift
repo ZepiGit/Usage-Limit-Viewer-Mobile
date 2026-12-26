@@ -26,6 +26,16 @@ public enum PinnedAccounts {
         return selected
     }
 
+    /// How Settings shows the pin of one account. The switch says whether the account is among the
+    /// pins in use: after a hidden pinned account came back, more can be stored than count.
+    public static func pinSwitch(
+        for key: String, stored: [String], visible: [String]
+    ) -> (isOn: Bool, isEnabled: Bool) {
+        let used = select(enabled: true, pinnedIDs: stored, usageAccountIDs: visible)
+        let isOn = used.contains(key)
+        return (isOn, isOn || used.count < limit)
+    }
+
     /// The ids of the accounts whose current instance a stored pin names (`ProviderAccount.pinKey`).
     /// A pin for an instance that is gone selects nothing, as a pin for an absent id never did.
     public static func resolve(keys: [String], accounts: [ProviderAccount]) -> [String] {

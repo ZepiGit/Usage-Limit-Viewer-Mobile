@@ -97,7 +97,15 @@ final class GlanceSnapshotCodecTests: XCTestCase {
                 status: .ok, windows: [window]))
         }
         let export = GlanceModel.build(accounts, now: now, scope: .allAccounts)
-        var json = try encodedJSON(export)
+        let manual = GlanceModel.build(accounts, now: now, scope: .allAccounts, accountsManuallyOrdered: true)
+        let published = GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(manual.with(credits: [])))
+        let selected = published.selecting(scope: .allAccounts, now: now)
+        XCTAssertEqual(selected.accounts.map(\.id), ["healthy", "tight"])
+        XCTAssertTrue(selected.accountsManuallyOrdered)
+        var json = try encodedJSON(manual)
+        json["accountsManuallyOrdered"] = nil
+        let beforeManualOrder = GlanceSnapshotCodec.decode(try JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(beforeManualOrder.selecting(scope: .allAccounts, now: now).accounts.map(\.id), ["tight", "healthy"])
         json["accounts"] = try XCTUnwrap(json["accounts"] as? [[String: Any]]).map { account in
             account.filter { $0.key != "createdAt" }
         }
@@ -107,6 +115,22 @@ final class GlanceSnapshotCodecTests: XCTestCase {
         let republished = GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(export))
         XCTAssertEqual(republished.accounts.map(\.id), ["healthy", "tight"])
         XCTAssertEqual(republished.selecting(scope: .allAccounts, now: now).accounts.map(\.id), ["tight", "healthy"])
+    }
+
+    func testWhereASignInHappensSurvivesTheFileAndMayBeMissing() throws {
+        let account = ProviderAccount(id: "a", provider: .codex, externalAccountID: "cliproxy:a",
+            email: nil, displayName: nil, plan: nil, credentialReference: "cliproxy:none",
+            createdAt: now, lastSuccessfulSync: nil, attributes: ["source": "cliproxy"])
+        let export = GlanceModel.build([AccountUsage(account: account, snapshot: nil)], now: now, scope: .allAccounts)
+        XCTAssertEqual(
+            GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(export)).accounts.map(\.signInOnServer), [true])
+
+        var json = try encodedJSON(export)
+        json["accounts"] = try XCTUnwrap(json["accounts"] as? [[String: Any]]).map { account in
+            account.filter { $0.key != "signInOnServer" }
+        }
+        let old = GlanceSnapshotCodec.decode(try JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.accounts.map(\.signInOnServer), [false])
     }
 
     func testSnapshotWrittenBeforePercentDisplayStillDecodesAsLeft() throws {

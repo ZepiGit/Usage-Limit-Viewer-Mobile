@@ -80,7 +80,7 @@ internal class AppUpdates(
                 val release = if (cached != null && asked - cached.first in 0 until MIN_FETCH_INTERVAL_MS) {
                     cached.second
                 } else {
-                    source.latest().also { lastAnswer = asked to it }
+                    withContext(io) { source.latest() }.also { lastAnswer = asked to it }
                 }
                 if (release != null && release.version > current && _state.value == UpdateState.Hidden) {
                     // A quick reopen must not offer the version whose skip is still being stored.

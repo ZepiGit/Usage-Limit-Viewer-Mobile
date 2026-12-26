@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -126,6 +127,9 @@ internal fun BackupSettings(state: UsageUiState) {
                 is BackupStep.Restored -> Column(status, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.backup_restored), style = MaterialTheme.typography.titleSmall, color = UsageColors.Ink)
                     if (step.result.newAccounts > 0) Text(stringResource(R.string.backup_reconnect, step.result.newAccounts),
+                        style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
+                    val leftOut = step.result.leftOutAccounts
+                    if (leftOut > 0) Text(pluralStringResource(R.plurals.backup_left_out, leftOut, leftOut),
                         style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)
                     if (step.result.skippedWidgets > 0) Text(stringResource(R.string.backup_skipped, step.result.skippedWidgets),
                         style = MaterialTheme.typography.bodyMedium, color = UsageColors.Muted)

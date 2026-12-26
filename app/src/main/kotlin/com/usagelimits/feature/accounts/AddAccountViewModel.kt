@@ -23,12 +23,16 @@ import com.usagelimits.providers.codex.CodexProvider
 import com.usagelimits.providers.kimi.KimiProvider
 import com.usagelimits.providers.meta.MetaProvider
 import com.usagelimits.providers.xai.XaiProvider
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,7 +97,10 @@ sealed interface AddAccountState {
  * cancellable transaction with its own failure states, and folding it into the shared state
  * would leak half-finished attempts into every screen.
  */
-class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
+class AddAccountViewModel(
+    private val container: AppContainer,
+    private val computation: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
 
     private val _state = MutableStateFlow<AddAccountState>(AddAccountState.PickProvider)
     val state: StateFlow<AddAccountState> = _state.asStateFlow()
@@ -170,13 +177,15 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val provider = container.providerRegistry.forId(providerId)
                     ?: throw ProviderException.Unexpected("Provider unavailable")
-                val challenge = when {
-                    withKey -> (provider as? KeyLoginCapable)?.keyLoginChallenge(region)
-                        ?: throw ProviderException.Unexpected("This provider takes no key")
-                    withDeviceCode -> (provider as? DeviceCodeLoginCapable)?.deviceLoginChallenge()
-                        ?: throw ProviderException.Unexpected("This provider has no device code")
-                    region != null -> provider.beginLogin(region)
-                    else -> provider.beginLogin()
+                val challenge = loginStep {
+                    when {
+                        withKey -> (provider as? KeyLoginCapable)?.keyLoginChallenge(region)
+                            ?: throw ProviderException.Unexpected("This provider takes no key")
+                        withDeviceCode -> (provider as? DeviceCodeLoginCapable)?.deviceLoginChallenge()
+                            ?: throw ProviderException.Unexpected("This provider has no device code")
+                        region != null -> provider.beginLogin(region)
+                        else -> provider.beginLogin()
+                    }
                 }
                 keyLogin = challenge is LoginChallenge.ApiKey
 
@@ -234,34 +243,16 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                     null
                 }
 
-                val credentials = provider.completeLogin(challenge, typed)
-                val profile = provider.fetchProfile(credentials)
+                val credentials = loginStep { provider.completeLogin(challenge, typed) }
+                val account = withContext(computation) {
+                    val profile = provider.fetchProfile(credentials)
 
-                val existed = container.repository.accounts().any {
-                    it.provider == providerId && it.externalAccountId == profile.externalAccountId
-                }
-                val account = withContext(NonCancellable) {
-                    val saved = container.repository.upsertFromLogin(
-                        provider = providerId,
-                        externalAccountId = profile.externalAccountId,
-                        email = profile.email,
-                        displayName = profile.displayName,
-                        plan = profile.plan,
-                        attributes = profile.attributes,
-                    )
-                    try {
-                        // Store credentials only once the account row exists, so a crash cannot leave
-                        // a credential nothing references.
-                        container.credentialStore.save(saved.credentialReference, credentials)
-                    } catch (e: Exception) {
-                        if (!existed) container.repository.deleteAccount(saved.localId)
-                        throw e
-                    }
-                    saved
-                }
+                    val account = container.directSignIn.store(providerId, profile, credentials)
 
-                container.syncEngine.syncAccount(account)
-                container.publication.cacheMoved()
+                    container.syncEngine.syncAccount(account)
+                    container.publication.cacheMoved()
+                    account
+                }
 
                 chosenRegion = null
                 _state.value = AddAccountState.Success(providerId, account.label)
@@ -286,6 +277,13 @@ class AddAccountViewModel(private val container: AppContainer) : ViewModel() {
                 else SignInKeepAliveService.signingIn = false
             }
         }
+    }
+
+    // Redirect login binds a listener in beginLogin and closes it in completeLogin's finally.
+    // Enter both calls immediately, without a cancellable dispatch gap. Network responses
+    // resume on the computation pool, and failures stay inside the login's try/catch.
+    private suspend fun <T> loginStep(step: suspend () -> T): T = coroutineScope {
+        async(computation, start = CoroutineStart.UNDISPATCHED) { step() }.await()
     }
 
     fun cancel() {

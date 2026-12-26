@@ -328,6 +328,7 @@ public extension FileManager {
 
 public struct Text: View {
     public init(_ content: String) {}
+    public init(_ attributedContent: AttributedString) {}
     public init(verbatim: String) {}
     public init(_ date: Date, style: Any) {}
     public var body: some View { ShimLeaf() }
@@ -513,6 +514,7 @@ public struct NavigationLink: View {
     public init(@ViewBuilder destination: () -> any View, @ViewBuilder label: () -> any View) {}
     public init(_ title: String, @ViewBuilder destination: () -> any View) {}
     public init<Value: Hashable>(_ title: String, value: Value?) {}
+    public init<Value: Hashable>(value: Value?, @ViewBuilder label: () -> any View) {}
     public var body: some View { ShimLeaf() }
 }
 
@@ -818,7 +820,14 @@ public struct SecureField: View {
 
 public struct KeyboardTypeShim {
     public static let decimalPad = KeyboardTypeShim()
+    public static let URL = KeyboardTypeShim()
     public static let `default` = KeyboardTypeShim()
+}
+
+/// `UITextContentType`: what the system may offer to fill into a field.
+public struct TextContentTypeShim {
+    public static let URL = TextContentTypeShim()
+    public static let oneTimeCode = TextContentTypeShim()
 }
 
 public struct TextFieldStyleShim {

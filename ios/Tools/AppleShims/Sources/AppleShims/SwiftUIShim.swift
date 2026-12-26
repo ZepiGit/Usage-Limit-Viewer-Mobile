@@ -146,6 +146,7 @@ extension View {
     public func accessibilityLabel(_ value: Any) -> Self { self }
     public func accessibilityHint(_ value: Any) -> Self { self }
     public func accessibilityAction(named name: Any, _ handler: @escaping () -> Void) -> Self { self }
+    public func accessibilityActions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { self }
     public func onTapGesture(count: Int = 1, perform action: @escaping () -> Void) -> Self { self }
     public func accessibilityIdentifier(_ value: String) -> Self { self }
     public func buttonStyle(_ value: ButtonStyleShim) -> Self { self }
@@ -224,6 +225,7 @@ extension View {
     public func labelsHidden() -> Self { self }
     public func textFieldStyle(_ value: TextFieldStyleShim) -> Self { self }
     public func autocorrectionDisabled(_ disabled: Bool = true) -> Self { self }
+    public func textContentType(_ value: TextContentTypeShim?) -> Self { self }
     public func keyboardType(_ value: KeyboardTypeShim) -> Self { self }
     public func textInputAutocapitalization(
         _ value: TextInputAutocapitalizationShim?

@@ -129,7 +129,9 @@ public struct ProviderAccount: Sendable, Codable, Identifiable, Equatable {
     }
 
     /// `m***@example.com` — what the UI shows instead of the full address.
-    public var maskedEmail: String? {
+    public var maskedEmail: String? { Self.masked(email) }
+
+    static func masked(_ email: String?) -> String? {
         guard let email, let at = email.firstIndex(of: "@"), at != email.startIndex else {
             return email
         }
@@ -139,6 +141,8 @@ public struct ProviderAccount: Sendable, Codable, Identifiable, Equatable {
     public var label: String {
         if let displayName, !displayName.isEmpty { return displayName }
         if let maskedEmail { return maskedEmail }
+        // Its external id is made up and names nothing the user knows.
+        if isCliProxy { return provider.displayName }
         return String(externalAccountID.prefix(12))
     }
 }

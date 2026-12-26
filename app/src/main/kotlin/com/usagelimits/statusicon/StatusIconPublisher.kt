@@ -18,6 +18,7 @@ import androidx.core.content.edit
 import androidx.core.graphics.drawable.IconCompat
 import com.usagelimits.R
 import com.usagelimits.UsageLimitsActivity
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.CreditEntry
@@ -257,6 +258,7 @@ class StatusIconPublisher(
         val presentation = headline?.presentation(validity, settings.percentDisplay)
         val icon = statusIcon(presentation, validity, needsReauthentication)
         val title = when {
+            needsReauthentication && usage.account.isCliProxy -> texts.serverSignInRequired()
             needsReauthentication -> texts.reconnectRequired()
             icon.content == StatusIconContent.Error -> texts.refreshFailed()
             else -> texts.reading(icon, presentation ?: WindowPresentation.absent(settings.percentDisplay))

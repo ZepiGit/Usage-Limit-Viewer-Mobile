@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.database.RoomTransactionRunner
 import com.usagelimits.core.database.UsageLimitsDatabase
@@ -62,9 +64,13 @@ class BackupRestoreTest {
             val runner = RoomTransactionRunner(db)
             val usage = UsageRepository(db.accountDao(), db.usageSnapshotDao(), transactions = runner)
             val credits = CreditRepository(db.creditDao(), transactions = runner)
-            val service = AndroidBackup(context, db, store, publication, usage, credits)
+            val service = AndroidBackup(context, db, store, publication, usage, credits,
+                CliProxyRows(usage, MemoryCredentialStore()))
             val connected = usage.upsertFromLogin(ProviderId.CODEX, "existing", "work@example.org", "Work", "pro",
                 mapOf("local" to "keep"))
+            val second = usage.upsertFromLogin(ProviderId.CODEX, "second", null, "Second", null, emptyMap())
+            usage.reorderAccounts(listOf(second.localId, connected.localId))
+            store.setAccountsManuallyOrdered(true)
             val old = CreditAccount("credit-moonshot-9854d87e646df67a", CreditProviderId.MOONSHOT, "Old", "keep-reference",
                 mapOf("region" to "cn", "local" to "keep"), createdAt = 42)
             credits.upsert(old)
@@ -87,6 +93,9 @@ class BackupRestoreTest {
             assertEquals(RestoreResult(2, 0), service.applyDocument(BackupDocument.decode(backup.encode()), placements))
             assertEquals(connected, usage.account(connected.localId))
             val added = usage.accounts().single { it.provider == ProviderId.CLAUDE }
+            assertEquals("old accounts keep their order and the restored one goes last",
+                listOf(second, connected, added), usage.accounts())
+            assertTrue("restoring V1 keeps this device's manual mode", store.settings.first().accountsManuallyOrdered)
             assertNotEquals(usageRef(1), added.localId)
             assertNull(usage.snapshot(added.localId))
             val china = checkNotNull(credits.account(old.id))

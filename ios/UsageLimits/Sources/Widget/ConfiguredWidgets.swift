@@ -288,7 +288,7 @@ struct ConfiguredRingGrid: View {
                                             WidgetProviderMark(account: account, date: entry.date, size: 18, ink: ink)
                                             Text(verbatim: account.title).usageFont(.smallStrong).lineLimit(1)
                                         }
-                                        if account.connectionStatus == .reconnectRequired { Text("Reconnect").usageFont(.micro) }
+                                        if account.connectionStatus == .reconnectRequired { Text(verbatim: DisplayText.reconnect(signInOnServer: account.signInOnServer)).usageFont(.micro).lineLimit(2) }
                                         else if let message = account.statusMessage { Text(verbatim: DisplayText.stored(message)).usageFont(.micro).lineLimit(2) }
                                         // Passed resets need an overdue label; future-day resets need a date, not only a time.
                                         else if let reset = GlanceText.resetLine(of: limit, in: account, now: entry.date) {

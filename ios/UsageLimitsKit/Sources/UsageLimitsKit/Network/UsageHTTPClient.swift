@@ -77,6 +77,16 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse)
 }
 
+/// A failure a transport has already settled, such as one a proxy reports in its own words.
+///
+/// `UsageHTTPClient` hands it to the caller as it is: another attempt would not change it, and
+/// folding it into `HTTPError.transport` would replace its wording.
+protocol SettledTransportError: LocalizedError, Sendable {
+    /// Whether nothing more may be asked for this account. A client that reads several hosts or
+    /// views must then give up instead of trying the next one.
+    var stopsFurtherRequests: Bool { get }
+}
+
 /// The production transport, backed by URLSession.
 ///
 /// The unchecked conformance is sound: URLSession is documented thread-safe
@@ -235,9 +245,9 @@ public actor UsageHTTPClient {
     }
 
     /// Runs a single attempt and classifies the result. Throws only
-    /// `CancellationError` — by construction, so the catch-alls below can
-    /// never mistake a caller's exit for a flaky socket — and folds every
-    /// other failure into the verdict.
+    /// `CancellationError` and `SettledTransportError` — by construction, so
+    /// the catch-alls below can never mistake a caller's exit for a flaky
+    /// socket — and folds every other failure into the verdict.
     private func verdict(
         for request: URLRequest, attemptIndex: Int, budget: Int, devicePoll: Bool
     ) async throws -> Verdict {
@@ -294,6 +304,8 @@ public actor UsageHTTPClient {
             // Must pierce the catch-all below: a cancelled caller wants out,
             // not another attempt.
             throw cancellation
+        } catch let settled as any SettledTransportError {
+            throw settled
         } catch let failure as HTTPError {
             // A transport may fail fast with an HTTPError of its own; pass it
             // through untouched instead of double-wrapping it.

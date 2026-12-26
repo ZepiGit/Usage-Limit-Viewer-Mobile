@@ -144,7 +144,8 @@ class OverlappingAlertPublicationTest {
         val gate = Gate()
         val readGate = gate.takeIf { hold == Hold.IN_CACHE_READ }
         val publisher = NotificationPublisher(
-            context, SettingsStore(DefaultSettings), InMemoryNotificationDao(), now = { now },
+            context, SettingsStore(DefaultSettings, kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)),
+            InMemoryNotificationDao(), now = { now },
             transactions = GatedRunner(gate.takeIf { hold == Hold.AFTER_CLAIM }),
         )
 

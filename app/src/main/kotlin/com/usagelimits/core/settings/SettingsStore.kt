@@ -14,6 +14,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.notifications.AlertPolicy
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -44,10 +47,7 @@ data class AppSettings(
     val resetApproachingMinutes: Int = DEFAULT_RESET_LEAD_MINUTES,
     val notifyOnResetCreditExpiring: Boolean = true,
     val resetCreditExpiryLeadMinutes: Int = DEFAULT_CREDIT_LEAD_MINUTES,
-    /**
-     * Whether the user dragged an account in a build that still allowed it. Kept as stored and
-     * no longer written; no view reads it (ADR 0004).
-     */
+    /** Use the stored account order instead of ranking Overview by reading (ADR 0004). */
     val accountsManuallyOrdered: Boolean = false,
     /** Show the plan tier — Plus, Pro, Max — beside the provider name. */
     val showSubscriptionTier: Boolean = true,
@@ -133,15 +133,28 @@ private val Context.dataStore by preferencesDataStore(
  * directly, and writes are transactional. Nothing sensitive is stored here — credentials live
  * in the Keystore-backed store.
  */
-class SettingsStore internal constructor(private val dataStore: DataStore<Preferences>) {
+class SettingsStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    computation: CoroutineDispatcher = Dispatchers.Default,
+) {
     constructor(context: Context) : this(context.applicationContext.dataStore)
 
     // Distinct, because the diagnostics below share this file: a timestamp written after
     // every sync would otherwise re-emit an unchanged AppSettings into every collector,
     // including the widgets' own observe flow.
-    val settings: Flow<AppSettings> = dataStore.data.map { it.toSettings() }.distinctUntilChanged()
+    private var decoded: Pair<Preferences, AppSettings>? = null
 
-    val diagnostics: Flow<SyncDiagnostics> = dataStore.data.map { it.toDiagnostics() }.distinctUntilChanged()
+    // DataStore snapshots are immutable. Reuse an identical snapshot across the activity, VM and
+    // publishers, but always read DataStore first: a new subscriber must never replay old settings.
+    @Synchronized
+    private fun settingsFor(prefs: Preferences): AppSettings {
+        decoded?.let { if (it.first === prefs) return it.second }
+        return prefs.toSettings().also { decoded = prefs to it }
+    }
+
+    val settings: Flow<AppSettings> = dataStore.data.map(::settingsFor).distinctUntilChanged().flowOn(computation)
+
+    val diagnostics: Flow<SyncDiagnostics> = dataStore.data.map { it.toDiagnostics() }.distinctUntilChanged().flowOn(computation)
 
     /** Last observed OS eligibility, not a display preference: it must not repaint widgets. */
     internal val statusIconEligibility: Flow<Boolean?> = dataStore.data
@@ -208,6 +221,8 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
 
     suspend fun setShowSubscriptionTier(show: Boolean) = edit { it[Keys.SHOW_TIER] = show }
 
+    suspend fun setAccountsManuallyOrdered(enabled: Boolean) = edit { it[Keys.ACCOUNTS_MANUAL_ORDER] = enabled }
+
     suspend fun setOverviewLayout(layout: OverviewLayout) = edit { it[Keys.OVERVIEW_LAYOUT] = layout.name }
 
     suspend fun setOverviewCreditLayout(layout: OverviewCreditLayout) = edit {
@@ -234,13 +249,36 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     }
 
     /** The key is already scoped: a raw usage ID or `credit:` followed by the credit ID. */
-    suspend fun forgetAccount(id: String) = edit { prefs ->
+    suspend fun forgetAccount(id: String) = forgetAccounts(setOf(id))
+
+    /** As [forgetAccount], for several in one write. */
+    suspend fun forgetAccounts(ids: Set<String>) = edit { prefs ->
         val pins = prefs.pinnedIds()
-        if (id in pins) prefs[Keys.PINNED_ACCOUNTS] = pins.filterNot { it == id }.joinToString(PINNED_SEPARATOR)
-        prefs[Keys.MUTED_ACCOUNTS]?.let { if (id in it) prefs[Keys.MUTED_ACCOUNTS] = it - id }
+        if (pins.any { it in ids }) {
+            prefs[Keys.PINNED_ACCOUNTS] = pins.filterNot { it in ids }.joinToString(PINNED_SEPARATOR)
+        }
+        prefs[Keys.MUTED_ACCOUNTS]?.let { muted -> if (muted.any { it in ids }) prefs[Keys.MUTED_ACCOUNTS] = muted - ids }
         val policy = prefs.alertPolicy()
-        if (id in policy.accountOverrides) {
-            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = policy.accountOverrides - id).stored()
+        if (policy.accountOverrides.keys.any { it in ids }) {
+            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = policy.accountOverrides - ids).stored()
+        }
+    }
+
+    /** [ids] turned out to be the account [current]: their pins, mutes and alert rules become its own. */
+    internal suspend fun replaceAccounts(ids: Set<String>, current: String) = edit { prefs ->
+        val pins = prefs.pinnedIds()
+        if (pins.any { it in ids }) {
+            prefs[Keys.PINNED_ACCOUNTS] =
+                pins.map { if (it in ids) current else it }.distinct().joinToString(PINNED_SEPARATOR)
+        }
+        prefs[Keys.MUTED_ACCOUNTS]?.let { muted ->
+            if (muted.any { it in ids }) prefs[Keys.MUTED_ACCOUNTS] = muted - ids + current
+        }
+        val policy = prefs.alertPolicy()
+        val rule = ids.firstNotNullOfOrNull { policy.accountOverrides[it] }
+        if (rule != null) {
+            val rules = mapOf(current to rule) + (policy.accountOverrides - ids)
+            prefs[Keys.ALERT_POLICY] = policy.copy(accountOverrides = rules).stored()
         }
     }
 

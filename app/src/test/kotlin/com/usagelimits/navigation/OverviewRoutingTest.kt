@@ -6,7 +6,10 @@ import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -78,7 +81,7 @@ import org.robolectric.shadows.ShadowLooper
 /**
  * The app shell with the real Room store and view model: three tabs, account links that resolve
  * cold and warm, an unavailable account with a way back, removal, and the filter that goes back to
- * All when another tab is chosen. Motion is off so each step lands on its frame.
+ * All when another tab is chosen. Only scroll restoration needs the outgoing screen to animate.
  *
  * The publication is a recorder that says when it was asked to publish, so a removal is awaited
  * to its end (the account row gone, then its pin released and the presentation published). The
@@ -99,6 +102,7 @@ class OverviewRoutingTest {
     private lateinit var container: AppContainer
     private lateinit var accountReads: ControlledAccountReads
     private var controlAccountReads = false
+    private var registries = 0
     private val signInBegins = java.util.concurrent.atomic.AtomicInteger()
     private val loginChallenge: LoginChallenge = LoginChallenge.ApiKey("https://example.test", "Synthetic key")
     private lateinit var initialSettings: com.usagelimits.core.settings.AppSettings
@@ -128,8 +132,10 @@ class OverviewRoutingTest {
                 UsageRepository(if (controlAccountReads) accountReads else database.accountDao(), database.usageSnapshotDao(), transactions = transactions)
             }
             override val credentialStore = MemoryCredentialStore()
-            override val providerRegistry = ProviderRegistry(listOf(ProviderId.CODEX, ProviderId.ZAI, ProviderId.OPENCODE)
-                .associateWith { provider(it) })
+            override val providerRegistry by lazy {
+                registries++
+                ProviderRegistry(listOf(ProviderId.CODEX, ProviderId.ZAI, ProviderId.OPENCODE).associateWith { provider(it) })
+            }
             override val publication: Publication = object : Publication {
                 override suspend fun cacheMoved() = Unit
                 override suspend fun presentationChanged() { presentations.incrementAndGet() }
@@ -171,18 +177,19 @@ class OverviewRoutingTest {
         request = ExternalRequest.OpenAccount(accountId)
     }
 
-    private suspend fun account(name: String, left: Double, provider: ProviderId = ProviderId.CODEX, expired: Boolean = false) = container.repository
-        .upsertFromLogin(provider, name, null, name, "Plus", emptyMap()).also {
+    private suspend fun account(name: String, left: Double, provider: ProviderId = ProviderId.CODEX, expired: Boolean = false,
+        attributes: Map<String, String> = emptyMap()) = container.repository
+        .upsertFromLogin(provider, name, null, name, "Plus", attributes).also {
             val now = System.currentTimeMillis()
             container.repository.saveSnapshot(UsageSnapshot(it.localId, now, SnapshotStatus.OK, listOf(
                 UsageWindow("week", "Weekly", WindowCategory.WEEKLY, 100.0 - left, 604_800, now + 3_600_000, false)),
                 connectionStatus = if (expired) ConnectionStatus.RECONNECT_REQUIRED else ConnectionStatus.CONNECTED))
         }
 
-    private fun showShell(now: () -> Long = System::currentTimeMillis) {
+    private fun showShell(motion: Boolean = false, now: () -> Long = System::currentTimeMillis) {
         compose.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(LocalViewModelStoreOwner provides owner, LocalMotionEnabled provides false) {
-                UsageLimitsTheme {
+            UsageLimitsTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalViewModelStoreOwner provides owner, LocalMotionEnabled provides motion) {
                     UsageLimitsNavigation(container, WindowSizeClass.calculateFromSize(DpSize(393.dp, 800.dp)),
                         request = request, onRequestHandled = { handled -> if (request === handled) request = null },
                         now = now)
@@ -213,12 +220,45 @@ class OverviewRoutingTest {
         assertEquals(0, compose.onAllNodes(hasText("Accounts") and tab).fetchSemanticsNodes().size)
     }
 
+    @Test fun `a scrolled Overview keeps its first account and offset after opening an account`() =
+        checkScrollReturn(viaTab = false)
+
+    @Test fun `a scrolled Overview keeps its first account and offset after switching tabs`() =
+        checkScrollReturn(viaTab = true)
+
+    private fun checkScrollReturn(viaTab: Boolean) {
+        runBlocking { for (index in 1..22) account("Account $index", index.toDouble()) }
+        // Overview must get a frame to recompose on the way out before its list state is saved.
+        showShell(motion = true)
+        compose.waitDrained { shown("Reorder") }
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToIndex(7)
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 70f) }
+        fun firstRow() = compose.onAllNodesWithText("Account ", substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().filter { it.boundsInRoot.height > 0 }.minBy { it.positionInRoot.y }
+            .let { it.config[SemanticsProperties.Text].single().text to it.positionInRoot.y }
+        val before = firstRow()
+        if (viaTab) {
+            compose.onNode(hasText("Settings") and tab).performClick()
+            compose.waitDrained { shown("Appearance") }
+            compose.onNode(hasText("Overview") and tab).performClick()
+        } else {
+            compose.onNodeWithText(before.first).performClick()
+            compose.waitDrained { shown("Remove account") }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        }
+        compose.waitForIdle()
+        assertEquals(before, firstRow())
+    }
+
     @Test fun `a cold link waits for the store and opens the account's detail`() {
         val alpha = runBlocking { account("Alpha", 60.0) }
         open(alpha.localId)
         showShell()
         compose.waitDrained { shown("Remove account") }
         assertEquals("the request is consumed once", null, request)
+        assertTrue("cached Codex detail still offers reset credits", shown("Reset credits"))
+        assertEquals("cached detail does not build the provider registry", 0, registries)
     }
 
     @Test fun `a warm link opens the account over a filter that hides it, and back keeps that filter`() {
@@ -446,6 +486,40 @@ class OverviewRoutingTest {
         assertEquals(1, signInBegins.get())
         compose.onNodeWithText("Cancel").performClick()
         compose.waitDrained { shown("Reconnect account") }
+    }
+
+    @Test fun `a synced account that needs a sign-in leads to the CLIProxyAPI page and back`() {
+        val synced = runBlocking { account("Synced", 60.0, expired = true, attributes = mapOf("source" to "cliproxy")) }
+        open(synced.localId)
+        showShell()
+        val openSettings = app.getString(R.string.cliproxy_open_settings)
+        compose.waitDrained { shown(openSettings) }
+        compose.onNodeWithText(openSettings).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
+        assertEquals("no provider sign-in was started", 0, signInBegins.get())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitDrained { shown(openSettings) }
+    }
+
+    @Test fun `Overview opens the server page and back returns to Overview`() {
+        showShell()
+        val sync = app.getString(R.string.overview_sync_cliproxy)
+        compose.waitDrained { shown(sync) }
+        compose.onNodeWithText(sync).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitDrained { shown(sync) }
+        assertEquals(true, shown(app.getString(R.string.overview_add_account)))
+    }
+
+    @Test fun `Settings opens the CLIProxyAPI page`() {
+        showShell()
+        compose.waitDrained { compose.onAllNodes(tab).fetchSemanticsNodes().size == 3 }
+        compose.onNode(hasText("Settings") and tab).performClick()
+        compose.waitDrained { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("CLIProxyAPI"))
+        compose.onNode(hasText("CLIProxyAPI") and hasClickAction()).performClick()
+        compose.waitDrained { shown(app.getString(R.string.cliproxy_intro)) }
     }
 
     @Test fun `changing the saved Overview layout List to Dials to List resets a filtered list to All`() {

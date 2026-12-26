@@ -240,7 +240,7 @@ class WidgetConfigPreviewTest {
 
     /**
      * The preview of an All accounts widget shows the two accounts the placed widget would, in
-     * Overview's order (ADR 0004), not the stored one; Custom keeps its saved order.
+     * Overview's selected order (ADR 0004); Custom keeps its saved order.
      */
     @Test
     fun `the All accounts preview leads with the account Overview ranks first`() {
@@ -258,10 +258,12 @@ class WidgetConfigPreviewTest {
         fun configured(scope: String, custom: String = "[]") = WidgetConfigEntity(7, scope, null, null, 1L,
             customAccountIdsJson = custom, layoutMetricsJson = WidgetMetrics().toJson())
         var config by mutableStateOf(configured("ALL_ACCOUNTS"))
+        var manual by mutableStateOf(false)
         compose.setContent {
             UsageLimitsTheme {
                 androidx.compose.runtime.key(config) {
                     WidgetConfigScreen(stored, config, "Usage Bars", saving = false, error = null,
+                        accountsManuallyOrdered = manual, nowMs = fetchedAt,
                         percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
                         onCancel = {}, onSave = { _, _, _, _, _ -> })
                 }
@@ -273,6 +275,10 @@ class WidgetConfigPreviewTest {
         assertEquals(1, top("Kimi Fixture").size)
         assertTrue("the roomiest is trimmed", top("OpenAI Codex Fixture").none())
         assertTrue("Claude (12 left) leads Kimi (50 left)", top("Claude Fixture").single() < top("Kimi Fixture").single())
+
+        compose.runOnIdle { manual = true }
+        assertTrue("manual order keeps Codex before Kimi", top("OpenAI Codex Fixture").single() < top("Kimi Fixture").single())
+        assertTrue("Claude is now trimmed", top("Claude Fixture").none())
 
         // Saved Kimi, Claude, Codex: against both the stored order (Codex, Kimi) and the rank (Claude, Kimi).
         compose.runOnIdle { config = configured("CUSTOM", """["kimi","claude","codex"]""") }
@@ -287,7 +293,7 @@ class WidgetConfigPreviewTest {
         compose.setContent {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(fixtureUsage()), null, "Usage Bars", saving = false, error = null,
-                    percentDisplay = appMode, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+                    percentDisplay = appMode, syncIntervalMinutes = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES, accountsManuallyOrdered = false,
                     onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }
@@ -318,7 +324,7 @@ class WidgetConfigPreviewTest {
         compose.setContent {
             UsageLimitsTheme {
                 WidgetConfigScreen(listOf(usage), null, "Account Rings", saving = false, error = null,
-                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = interval, nowMs = now,
+                    percentDisplay = PercentDisplay.LEFT, syncIntervalMinutes = interval, nowMs = now, accountsManuallyOrdered = false,
                     onCancel = {}, onSave = { _, _, _, _, _ -> })
             }
         }

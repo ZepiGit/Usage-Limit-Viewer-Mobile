@@ -4,21 +4,32 @@ import android.content.Context
 import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.KeystoreCredentialStore
 import com.usagelimits.core.backup.AndroidBackup
+import com.usagelimits.core.cliproxy.CliProxyClient
+import com.usagelimits.core.cliproxy.CliProxyClientFactory
+import com.usagelimits.core.cliproxy.CliProxyRows
+import com.usagelimits.core.cliproxy.CliProxyService
+import com.usagelimits.core.cliproxy.CliProxyStore
+import com.usagelimits.core.cliproxy.CliProxySync
+import com.usagelimits.core.cliproxy.DirectSignIn
+import com.usagelimits.core.cliproxy.isCliProxyHidden
 import com.usagelimits.core.model.creditPinId
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.RoomTransactionRunner
+import com.usagelimits.core.database.TransactionRunner
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.network.HttpClient
 import com.usagelimits.core.settings.SettingsStore
 import com.usagelimits.core.credits.CreditAccountService
 import com.usagelimits.core.database.CreditRepository
 import com.usagelimits.core.sync.CreditSyncEngine
+import com.usagelimits.core.sync.FullSync
 import com.usagelimits.core.sync.SyncEngine
 import com.usagelimits.core.sync.NotificationPublisher
 import com.usagelimits.core.sync.OutOfAppPublication
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.providers.credits.CreditRegistry
 import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.statusicon.PinIds
 import com.usagelimits.statusicon.StatusIconChanges
 import com.usagelimits.statusicon.StatusIconPublisher
 import kotlinx.coroutines.flow.first
@@ -46,7 +57,7 @@ open class AppContainer(context: Context) {
     protected val database: UsageLimitsDatabase by lazy { UsageLimitsDatabase.build(appContext) }
 
     /** One runner for everything that must serialise against the database's other writers. */
-    val transactions by lazy { RoomTransactionRunner(database) }
+    open val transactions: TransactionRunner by lazy { RoomTransactionRunner(database) }
 
     open val repository: UsageRepository by lazy {
         UsageRepository(
@@ -86,6 +97,38 @@ open class AppContainer(context: Context) {
         CreditAccountService(creditRepository, credentialStore, creditRegistry)
     }
 
+    internal open val cliProxyStore: CliProxyStore by lazy { CliProxyStore(appContext) }
+
+    internal val cliProxyRows by lazy { CliProxyRows(repository, credentialStore) }
+
+    internal open val cliProxySync: CliProxySync by lazy { newCliProxySync() }
+
+    /** [newClient] is replaced by tests only. */
+    internal fun newCliProxySync(
+        nowMs: () -> Long = System::currentTimeMillis,
+        newClient: CliProxyClientFactory = { address, key, maySend, report ->
+            CliProxyClient(address, key, maySend, report)
+        },
+    ) = CliProxySync(
+        cliProxyStore, credentialStore, repository, cliProxyRows, transactions, syncEngine,
+        forgetAccounts = settingsStore::forgetAccounts,
+        removeWithNotifications = { ids, delete -> notificationPublisher.removeAccounts(ids, delete) },
+        publish = { publication.cacheMoved() },
+        nowMs = nowMs,
+        newClient = newClient,
+    )
+
+    internal open val cliProxy: CliProxyService by lazy { cliProxySync }
+
+    internal val fullSync by lazy { FullSync(repository, syncEngine, creditSyncEngine, cliProxySync) }
+
+    internal val directSignIn by lazy {
+        DirectSignIn(
+            repository, credentialStore, cliProxyRows, transactions, widgetConfigDao,
+            replaceAccounts = settingsStore::replaceAccounts,
+        )
+    }
+
     val notificationPublisher by lazy {
         NotificationPublisher(appContext, settingsStore, notificationDao, transactions = transactions)
     }
@@ -100,11 +143,15 @@ open class AppContainer(context: Context) {
             readPinned = { settingsStore.settings.first().pinnedAccountIds },
             writePinned = settingsStore::setPinnedAccounts,
             writeEnabled = settingsStore::setStatusIconsEnabled,
-            availablePinIds = {
-                buildSet {
-                    repository.accounts().mapTo(this) { it.localId }
-                    creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
-                }
+            readPinIds = {
+                val (hidden, visible) = repository.allAccounts().partition { it.isCliProxyHidden }
+                PinIds(
+                    visible = buildSet {
+                        visible.mapTo(this) { it.localId }
+                        creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
+                    },
+                    hidden = hidden.mapTo(mutableSetOf()) { it.localId },
+                )
             },
             writeLockScreenVisibility = settingsStore::setShowCreditPinsOnLockScreen,
             forgetAccount = settingsStore::forgetAccount,
@@ -114,7 +161,7 @@ open class AppContainer(context: Context) {
     }
 
     internal val backup by lazy {
-        AndroidBackup(appContext, database, settingsStore, publication, repository, creditRepository)
+        AndroidBackup(appContext, database, settingsStore, publication, repository, creditRepository, cliProxyRows)
     }
 
     open val publication: Publication by lazy {

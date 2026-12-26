@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.usagelimits.core.cliproxy.CliProxySync
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
-import com.usagelimits.core.database.inOverviewOrder
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.R
 import com.usagelimits.core.di.AppContainer
 import com.usagelimits.core.model.CreditEntry
@@ -27,6 +29,7 @@ import com.usagelimits.core.settings.OverviewCreditLayout
 import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.core.settings.OverviewShowFirst
 import com.usagelimits.core.settings.SyncDiagnostics
+import com.usagelimits.core.sync.SyncOutcome
 import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.core.sync.userMessage
 import com.usagelimits.ui.text.storedMessageText
@@ -38,8 +41,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -93,6 +100,8 @@ data class UsageUiState(
      * shows them at once, so a toggle does not spring back while earlier changes are published.
      */
     val pendingPins: Map<String, Boolean> = emptyMap(),
+    /** A failed latest drop invalidates the optimistic order, even if its snackbar is still up. */
+    val orderFailure: Long = 0,
 ) {
     val accountCount: Int get() = accounts.size
 
@@ -105,10 +114,10 @@ data class UsageUiState(
     val staleAfterMs: Long get() = Severity.staleAfterMs(settings.syncIntervalMinutes)
 
     /**
-     * The accounts in Overview's automatic order at [nowMs], the one All accounts widgets use too
+     * The accounts in Overview's selected order at [nowMs], the one All accounts widgets use too
      * (ADR 0004). [accounts] keeps the stored order for pins and the other consumers.
      */
-    fun overviewAccountsAt(nowMs: Long): List<AccountUsage> = accounts.inOverviewOrder(nowMs)
+    fun overviewAccountsAt(nowMs: Long): List<AccountUsage> = accounts.overviewOrder(settings.accountsManuallyOrdered, nowMs)
 
     /** Newest data wins for the "last updated" line — it describes the screen as a whole. */
     val lastUpdated: Long?
@@ -155,6 +164,7 @@ class UsageViewModel internal constructor(
 
     private val refreshing = MutableStateFlow(false)
     private val transientMessage = MutableStateFlow<String?>(null)
+    private val orderFailure = MutableStateFlow(0L)
 
     /** The latest pin request per account not yet done; see [UsageUiState.pendingPins]. */
     private val pinRequests = MutableStateFlow<Map<String, PinRequest>>(emptyMap())
@@ -165,11 +175,11 @@ class UsageViewModel internal constructor(
         },
         container.settingsStore.settings,
         refreshing,
-        transientMessage,
+        combine(transientMessage, orderFailure) { message, failure -> message to failure },
         combine(container.settingsStore.diagnostics, pinRequests) { diagnostics, pending -> diagnostics to pending.mapValues { it.value.pinned } },
-    ) { (read, credits), settings, isRefreshing, message, (diagnostics, pending) ->
+    ) { (read, credits), settings, isRefreshing, (message, failure), (diagnostics, pending) ->
         UsageUiState(read.accounts, settings, isRefreshing, message, diagnostics, credits,
-            accountStorageUnreadable = read.unreadable, pendingPins = pending)
+            accountStorageUnreadable = read.unreadable, pendingPins = pending, orderFailure = failure)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UsageUiState(loaded = false))
 
     private val _resetCreditInFlight = MutableStateFlow<String?>(null)
@@ -189,6 +199,60 @@ class UsageViewModel internal constructor(
 
     fun retryAccountStorage() { container.repository.retryAccountRead() }
 
+    private val orderMutex = Mutex()
+    private var latestOrder = 0L
+
+    fun reorderAccounts(idsInOrder: List<String>) = saveOrder(idsInOrder)
+
+    fun setAutomaticAccountOrder() = saveOrder(null)
+
+    private fun saveOrder(ids: List<String>?) {
+        val request = ++latestOrder
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Leaving the screen must not cancel a queued drop or its widget update.
+            withContext(NonCancellable) {
+                orderMutex.withLock {
+                    try {
+                        if (ids == null) container.settingsStore.setAccountsManuallyOrdered(false)
+                        else storeManualOrder(ids)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (latestOrder == request) orderFailure.value = request
+                        transientMessage.value = appContext.getString(R.string.message_order_save_failed)
+                        return@withLock
+                    }
+                    container.publication.presentationChanged()
+                }
+            }
+        }
+    }
+
+    private suspend fun storeManualOrder(ids: List<String>) {
+        var enabledManualOrder = false
+        try {
+            container.transactions.inTransaction {
+                container.repository.reorderAccounts(ids)
+                if (!container.settingsStore.settings.first().accountsManuallyOrdered) {
+                    container.settingsStore.setAccountsManuallyOrdered(true)
+                    enabledManualOrder = true
+                }
+            }
+        } catch (error: Exception) {
+            // Room can fail to commit after DataStore has already saved the preference.
+            if (enabledManualOrder) container.settingsStore.setAccountsManuallyOrdered(false)
+            throw error
+        }
+    }
+
+    // One dispatcher boundary around the entire pass, including the comparison and its
+    // non-cancellable final publication. No dispatch gap between an early publish and its record.
+    private suspend fun <T> manualRefresh(pass: suspend (publish: suspend () -> Unit) -> T): T =
+        withContext(Dispatchers.Default) {
+            SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
+            SyncWorker.publishingPass(container, SyncWorker.cachedState(container), pass)
+        }
+
     fun refresh() {
         if (state.value.accountStorageUnreadable) {
             retryAccountStorage()
@@ -198,16 +262,18 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             refreshing.value = true
             try {
-                SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                val outcomes = container.syncEngine.syncAll() + container.creditSyncEngine.syncAll()
+                val results = manualRefresh { publish -> container.fullSync.all(publish = publish) }
+                val (server, outcomes) = results.partition { it.accountId == CliProxySync.SERVER_ID }
                 val failures = outcomes.count { !it.success }
+                val notStored = server.firstOrNull { it.accountsNotStored }
                 transientMessage.value = when {
+                    notStored != null -> serverFailure(notStored)
+                    failures == 0 && server.isNotEmpty() -> serverFailure(server.first())
                     outcomes.isEmpty() -> null
                     failures == 0 -> null
                     failures == outcomes.size -> appContext.getString(R.string.message_refresh_failed)
                     else -> appContext.getString(R.string.message_refresh_partly_failed, failures, outcomes.size)
                 }
-                container.publication.cacheMoved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -221,6 +287,11 @@ class UsageViewModel internal constructor(
         }
     }
 
+    /** A failure of the CLIProxyAPI server itself, which no account shows. */
+    private fun serverFailure(outcome: SyncOutcome): String =
+        outcome.message?.let { storedMessageText(appContext.resources, it) }
+            ?: appContext.getString(R.string.message_refresh_failed)
+
     fun refreshAccount(accountId: String) {
         if (state.value.accountStorageUnreadable) {
             retryAccountStorage()
@@ -230,9 +301,8 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             refreshing.value = true
             try {
-                SyncWorker.reconcileForManualRefresh(appContext, container.settingsStore.settings)
-                container.syncEngine.syncAccount(accountId)
-                container.publication.cacheMoved()
+                val outcome = manualRefresh { publish -> container.fullSync.account(accountId, publish) }
+                if (outcome.accountId == CliProxySync.SERVER_ID) transientMessage.value = serverFailure(outcome)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -257,19 +327,22 @@ class UsageViewModel internal constructor(
         viewModelScope.launch {
             _resetCreditInFlight.value = accountId
             try {
-                val account = container.repository.account(accountId) ?: return@launch
-                val provider = container.providerRegistry.forId(account.provider) ?: return@launch
-                if (!provider.supportsResetCredits) return@launch
+                val outcome = withContext(Dispatchers.Default) {
+                    val account = container.repository.account(accountId) ?: return@withContext null
+                    // It has no sign-in in the app to spend a credit with.
+                    if (account.isCliProxy) return@withContext null
+                    val provider = container.providerRegistry.forId(account.provider) ?: return@withContext null
+                    if (!account.provider.supportsResetCredits) return@withContext null
 
-                val credentials = container.syncEngine.validCredentials(account)
-                provider.consumeResetCredit(account, credentials)
+                    val credentials = container.syncEngine.validCredentials(account)
+                    provider.consumeResetCredit(account, credentials)
 
-                // The spend has HAPPENED at the provider from here on. The follow-up sync is
-                // what makes it visible, and it can fail on its own — and when it does, the
-                // message must not say "applied" over a card still showing the pre-spend quota
-                // and an unspent-looking credit, or the user will try again.
-                val outcome = container.syncEngine.syncAccount(account)
-                container.publication.cacheMoved()
+                    // The spend has HAPPENED at the provider from here on. The follow-up sync is
+                    // what makes it visible, and it can fail on its own — and when it does, the
+                    // message must not say "applied" over a card still showing the pre-spend quota
+                    // and an unspent-looking credit, or the user will try again.
+                    container.syncEngine.syncAccount(account).also { container.publication.cacheMoved() }
+                } ?: return@launch
                 transientMessage.value = if (outcome.success) {
                     appContext.getString(R.string.message_reset_applied)
                 } else {
@@ -328,7 +401,16 @@ class UsageViewModel internal constructor(
             // was just removed — widgets do not observe the database, they are told.
             withContext(NonCancellable) {
                 try {
-                    val account = container.repository.account(accountId) ?: return@withContext
+                    // Hidden ones too: a pass can hide the account between the tap and this read.
+                    val account = container.repository.allAccounts().firstOrNull { it.localId == accountId }
+                        ?: return@withContext
+                    if (account.isCliProxy) {
+                        // Without a credential there is nothing else to delete. False means that it
+                        // was signed in directly meanwhile, so it stays.
+                        check(container.cliProxySync.removeAccount(accountId))
+                        releaseRemovedAccount(accountId)
+                        return@withContext
+                    }
                     // Under the same lock a refresh holds, which this did not take before. A
                     // refresh checks that the reference still exists and then writes the rotated
                     // pair back; a delete landing between those two steps was undone by the write,
@@ -339,8 +421,13 @@ class UsageViewModel internal constructor(
                         // Credentials go first: if this crashed between the two, an orphaned
                         // account row is recoverable, an orphaned credential is not visible to
                         // the user at all.
-                        container.credentialStore.delete(account.credentialReference)
-                        container.repository.deleteAccount(accountId)
+                        // Together, so that no CLIProxyAPI pass or sign-in sees the row without its
+                        // credential and takes it over.
+                        container.cliProxyRows.exclusively {
+                            check(container.repository.account(accountId)?.isCliProxy != true)
+                            container.credentialStore.delete(account.credentialReference)
+                            container.repository.deleteAccount(accountId)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

@@ -121,10 +121,8 @@ internal class StatusIconEvidenceDriver(
         settings.setNotifyOnAuthExpired(false)
         settings.setNotifyOnResetApproaching(false)
         settings.setNotifyOnResetCreditExpiring(false)
-        // Added newest-first, then arranged by the repository writer into the order a build with
-        // Overview dragging left behind: a pre-upgrade stored order that differs from the order
-        // of addition, from the pin order the runner uses and from the automatic rank. Fixture
-        // set-up, not user behaviour; nothing in the app writes this order any more.
+        // Stored order, addition order, pin order and automatic rank must all differ.
+        settings.setAccountsManuallyOrdered(false)
         val added = FIXTURES.asReversed().map { fixture ->
             repository.upsertFromLogin(fixture.provider, fixture.alias, null,
                 "${fixture.provider.displayName} (synthetic)", null, mapOf("screenshotFixture" to "true"))
@@ -225,8 +223,9 @@ internal class StatusIconEvidenceDriver(
             .put("pinOrder", JSONArray(pinnedAccountIds(settings.statusIconsEnabled, settings.pinnedAccountIds,
                 accounts.map { it.localId }).mapNotNull { byId[it] }))
             .put("enabled", settings.statusIconsEnabled)
-            .put("overview", aliasesOf(UsageUiState(usage).overviewAccountsAt(rankedAt).map { it.account.localId }))
-            .put("allAccounts", aliasesOf(WidgetDataBuilder.build(usage, rankedAt, WidgetScope.ALL_ACCOUNTS, null, null)
+            .put("overview", aliasesOf(UsageUiState(usage, settings).overviewAccountsAt(rankedAt).map { it.account.localId }))
+            .put("allAccounts", aliasesOf(WidgetDataBuilder.build(usage, rankedAt, WidgetScope.ALL_ACCOUNTS, null, null,
+                accountsManuallyOrdered = settings.accountsManuallyOrdered)
                 .accounts.map { it.accountId }))
             .put("localIds", JSONObject(aliases.toMap()))
         if (command == "seed-credits" && error == null) {

@@ -29,7 +29,7 @@ class WidgetDataBuilderTest {
             longWindow("month", "Monthly included", WindowCategory.MONTHLY, null),
         ).let { it.copy(snapshot = it.snapshot!!.copy(status = SnapshotStatus.PARTIAL,
             errorMessage = "Optional billing endpoint failed")) }
-        val data = WidgetDataBuilder.build(listOf(partial), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val data = WidgetDataBuilder.build(listOf(partial), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertTrue(data.hasPartialUpdate)
         assertTrue(data.accounts.single().partialUpdate)
         assertEquals(Severity.HEALTHY, data.accounts.single().severity)
@@ -42,7 +42,7 @@ class WidgetDataBuilderTest {
         val partial = withWindows(longWindow("week", "Weekly", WindowCategory.WEEKLY, 100.0))
             .let { it.copy(snapshot = it.snapshot!!.copy(status = SnapshotStatus.PARTIAL,
                 errorMessage = "Optional billing endpoint failed")) }
-        val data = WidgetDataBuilder.build(listOf(partial), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val data = WidgetDataBuilder.build(listOf(partial), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertTrue(data.hasPartialUpdate)
         assertEquals(Severity.EXHAUSTED, data.overallSeverity)
         assertEquals(0.0, ringLimit(data.accounts.single())!!.remainingPercent!!, 0.001)
@@ -57,7 +57,7 @@ class WidgetDataBuilderTest {
             usage("other", ProviderId.CLAUDE, usedPercent = 20.0, status = SnapshotStatus.FAILED),
         // Custom keeps its saved order, so the roomier account leads and a pooled minimum (80)
         // would differ from the lead's own figure. All accounts would rank "other" first (ADR 0004).
-        ), now, WidgetScope.CUSTOM, null, null, customAccountIds = listOf("lead", "other"))
+        ), now, WidgetScope.CUSTOM, null, null, customAccountIds = listOf("lead", "other"), accountsManuallyOrdered = false)
         assertEquals("2 accounts", data.selectionStatusLabel)
         assertEquals(100.0, data.summaryLineLong!!.remainingPercent!!, 0.001)
         assertEquals(Severity.ERROR, data.overallSeverity)
@@ -69,7 +69,7 @@ class WidgetDataBuilderTest {
             longWindow("global", "Weekly", WindowCategory.WEEKLY, 63.0),
             longWindow("fable", "Weekly (Fable)", WindowCategory.WEEKLY, 100.0)
                 .copy(scope = com.usagelimits.core.model.UsageScope.MODEL),
-        )), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        )), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertEquals(Severity.LIMITED, data.accounts.single().severity)
         assertEquals(37.0, ringLimit(data.accounts.single())!!.remainingPercent!!, 0.001)
         assertEquals(listOf("Weekly (Fable)"), data.accounts.single().restrictions)
@@ -81,6 +81,7 @@ class WidgetDataBuilderTest {
         val data = WidgetDataBuilder.build(
             listOf(withWindows(longWindow("fable", "Weekly (Fable)", WindowCategory.WEEKLY, 100.0))),
             now, WidgetScope.ALL_ACCOUNTS, null, null,
+            accountsManuallyOrdered = false,
         )
         assertEquals("Weekly (Fable)", data.summaryLineLong?.label)
     }
@@ -89,7 +90,7 @@ class WidgetDataBuilderTest {
     fun `the summary age belongs to the account whose numbers are shown`() {
         val lead = usage("lead", ProviderId.CODEX, usedPercent = 20.0, fetchedAt = now - 60_000)
         val other = usage("other", ProviderId.CLAUDE, usedPercent = 10.0, fetchedAt = now)
-        val data = WidgetDataBuilder.build(listOf(lead, other), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val data = WidgetDataBuilder.build(listOf(lead, other), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertEquals(now - 60_000, data.updatedAt)
     }
 
@@ -150,14 +151,14 @@ class WidgetDataBuilderTest {
 
     @Test
     fun `account scope selects exactly one account`() {
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "b", null)
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "b", null, accountsManuallyOrdered = false)
         assertEquals(1, snapshot.accountCount)
         assertEquals("b", snapshot.accounts.single().accountId)
     }
 
     @Test
     fun `provider scope selects every account of that provider`() {
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.PROVIDER, null, "codex")
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.PROVIDER, null, "codex", accountsManuallyOrdered = false)
         assertEquals(2, snapshot.accountCount)
         assertTrue(snapshot.accounts.map { it.accountId }.containsAll(listOf("a", "b")))
     }
@@ -165,16 +166,16 @@ class WidgetDataBuilderTest {
     @Test
     fun `provider scope with no account of that provider names the missing sign-in`() {
         val otherProviders = all.filter { it.account.provider != ProviderId.CLAUDE }
-        val snapshot = WidgetDataBuilder.build(otherProviders, now, WidgetScope.PROVIDER, null, "claude")
+        val snapshot = WidgetDataBuilder.build(otherProviders, now, WidgetScope.PROVIDER, null, "claude", accountsManuallyOrdered = false)
         assertEquals(0, snapshot.accountCount)
         assertEquals("No Claude account connected. Add one in the app.", snapshot.emptyMessage)
         assertEquals(Severity.UNKNOWN, snapshot.overallSeverity)
-        assertEquals(null, WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "missing", null).emptyMessage)
+        assertEquals(null, WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "missing", null, accountsManuallyOrdered = false).emptyMessage)
     }
 
     @Test
     fun `most critical scope leads with the worst account`() {
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
         // "b" is at 10% remaining — the one worth showing first.
         assertEquals("b", snapshot.accounts.first().accountId)
     }
@@ -194,7 +195,7 @@ class WidgetDataBuilderTest {
             usage("out", ProviderId.XAI, usedPercent = 100.0),
         )
 
-        val snapshot = WidgetDataBuilder.build(mixed, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(mixed, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         // Known exhaustion outranks error or stale readings whose quota may be healthy.
         assertEquals("out", snapshot.accounts.first().accountId)
@@ -211,7 +212,7 @@ class WidgetDataBuilderTest {
             usage("tight", ProviderId.XAI, usedPercent = 97.0),
         )
 
-        val snapshot = WidgetDataBuilder.build(mixed, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(mixed, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals("tight", snapshot.accounts.first().accountId)
         // The unreadable accounts still reach the user, through the one signal that is not
@@ -227,7 +228,7 @@ class WidgetDataBuilderTest {
             usage("tight", ProviderId.CLAUDE, usedPercent = 70.0),
         )
 
-        val snapshot = WidgetDataBuilder.build(band, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(band, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals(listOf("tight", "roomy"), snapshot.accounts.map { it.accountId })
     }
@@ -248,7 +249,7 @@ class WidgetDataBuilderTest {
             ),
         )
 
-        val snapshot = WidgetDataBuilder.build(ramp, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(ramp, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals(
             listOf("exhausted", "low", "medium", "healthy", "error", "stale"),
@@ -258,7 +259,7 @@ class WidgetDataBuilderTest {
 
     @Test
     fun `all accounts scope keeps every account`() {
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertEquals(3, snapshot.accountCount)
     }
 
@@ -266,7 +267,7 @@ class WidgetDataBuilderTest {
     fun `the summary belongs to the leading account`() {
         // Not a pooled minimum. On a tile showing two of six accounts, a pooled figure could be
         // the sixth account's window — a number the reader cannot locate anywhere on screen.
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals("b", snapshot.accounts.first().accountId)
         assertEquals(10.0, snapshot.summaryLineShort!!.remainingPercent!!, 0.001)
@@ -305,6 +306,7 @@ class WidgetDataBuilderTest {
 
         val snapshot = WidgetDataBuilder.build(
             listOf(weeklyOnly, monthlyOnly), now, WidgetScope.MOST_CRITICAL, null, null,
+            accountsManuallyOrdered = false,
         )
 
         assertEquals("monthly", snapshot.accounts.first().accountId)
@@ -359,6 +361,7 @@ class WidgetDataBuilderTest {
 
         val snapshot = WidgetDataBuilder.build(
             listOf(healthySoon, spentSoon), now, WidgetScope.MOST_CRITICAL, null, null,
+            accountsManuallyOrdered = false,
         )
 
         assertEquals("spent", snapshot.accounts.first().accountId)
@@ -379,16 +382,16 @@ class WidgetDataBuilderTest {
         )
 
         assertEquals(
-            WidgetDataBuilder.build(before, now, WidgetScope.MOST_CRITICAL, null, null)
+            WidgetDataBuilder.build(before, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
                 .accounts.map { it.accountId },
-            WidgetDataBuilder.build(after, now, WidgetScope.MOST_CRITICAL, null, null)
+            WidgetDataBuilder.build(after, now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
                 .accounts.map { it.accountId },
         )
     }
 
     @Test
     fun `an unmatched account id yields the empty snapshot`() {
-        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "missing", null)
+        val snapshot = WidgetDataBuilder.build(all, now, WidgetScope.ACCOUNT, "missing", null, accountsManuallyOrdered = false)
         assertEquals(0, snapshot.accountCount)
     }
 
@@ -409,7 +412,7 @@ class WidgetDataBuilderTest {
                 ),
             ),
         )
-        val rows = WidgetDataBuilder.build(listOf(overtaken), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val rows = WidgetDataBuilder.build(listOf(overtaken), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
             .accounts.single().rows.associateBy { it.category }
 
         assertTrue(rows.getValue(WindowCategory.FIVE_HOUR).resetElapsed)
@@ -420,7 +423,7 @@ class WidgetDataBuilderTest {
 
         // Fetched after the reset: the provider already described the new window.
         val confirmed = overtaken.copy(snapshot = overtaken.snapshot!!.copy(fetchedAt = now - 30_000))
-        val confirmedRow = WidgetDataBuilder.build(listOf(confirmed), now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val confirmedRow = WidgetDataBuilder.build(listOf(confirmed), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
             .accounts.single().rows.first { it.category == WindowCategory.FIVE_HOUR }
         assertFalse(confirmedRow.resetElapsed)
     }
@@ -437,7 +440,7 @@ class WidgetDataBuilderTest {
             )),
         )
         val low = usage("low", ProviderId.CLAUDE, usedPercent = 90.0)
-        val data = WidgetDataBuilder.build(listOf(reset, low), now, WidgetScope.MOST_CRITICAL, null, null)
+        val data = WidgetDataBuilder.build(listOf(reset, low), now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals("low", data.accounts.first().accountId)
         assertEquals(Severity.HEALTHY, data.accounts.first { it.accountId == "reset" }.severity)
@@ -456,14 +459,14 @@ class WidgetDataBuilderTest {
             )),
         )
         val other = usage("other", ProviderId.CLAUDE, usedPercent = 45.0)
-        val data = WidgetDataBuilder.build(listOf(reset, other), now, WidgetScope.MOST_CRITICAL, null, null)
+        val data = WidgetDataBuilder.build(listOf(reset, other), now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals("other", data.accounts.first().accountId)
         assertEquals(60.0, ringLimit(data.accounts.first { it.accountId == "reset" })!!.remainingPercent!!, 0.001)
 
         // Nothing live left: the elapsed row stays, drawn as "reset due" rather than dropped.
         val allReset = reset.copy(snapshot = reset.snapshot!!.copy(windows = reset.snapshot!!.windows.take(1)))
-        val ring = ringLimit(WidgetDataBuilder.build(listOf(allReset), now, WidgetScope.ALL_ACCOUNTS, null, null).accounts.single())!!
+        val ring = ringLimit(WidgetDataBuilder.build(listOf(allReset), now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false).accounts.single())!!
         assertTrue(ring.resetElapsed)
     }
 
@@ -485,7 +488,7 @@ class WidgetDataBuilderTest {
                 fetchedAt = now - 2 * Severity.STALE_AFTER_MS,
             ),
         )
-        val snapshot = WidgetDataBuilder.build(old, now, WidgetScope.ALL_ACCOUNTS, null, null)
+        val snapshot = WidgetDataBuilder.build(old, now, WidgetScope.ALL_ACCOUNTS, null, null, accountsManuallyOrdered = false)
         assertEquals(Severity.STALE, snapshot.overallSeverity)
     }
 
@@ -533,6 +536,7 @@ class WidgetDataBuilderTest {
             WidgetScope.ALL_ACCOUNTS,
             null,
             null,
+            accountsManuallyOrdered = false,
         )
 
         val labels = data.accounts.single().rows.map { it.label }
@@ -554,6 +558,7 @@ class WidgetDataBuilderTest {
             WidgetScope.ALL_ACCOUNTS,
             null,
             null,
+            accountsManuallyOrdered = false,
         )
 
         assertEquals("Weekly", data.summaryLineLong?.label)
@@ -576,6 +581,7 @@ class WidgetDataBuilderTest {
             WidgetScope.ALL_ACCOUNTS,
             null,
             null,
+            accountsManuallyOrdered = false,
         )
 
         assertEquals("Weekly", data.summaryLineLong?.label)
@@ -607,7 +613,7 @@ class WidgetDataBuilderTest {
             ),
         )
 
-        val snapshot = WidgetDataBuilder.build(listOf(usage), now, WidgetScope.MOST_CRITICAL, null, null)
+        val snapshot = WidgetDataBuilder.build(listOf(usage), now, WidgetScope.MOST_CRITICAL, null, null, accountsManuallyOrdered = false)
 
         assertEquals(now + 2_000, snapshot.nextResetAt)
     }

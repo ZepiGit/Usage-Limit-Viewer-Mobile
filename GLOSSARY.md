@@ -10,6 +10,14 @@ An app and home-screen widgets that show how much of each AI provider allowance 
 One identity at one provider whose usage windows or credit balance the app reads.
 _Avoid_: Login, profile, subscription, connection
 
+**Synced account**:
+An account the app reads through the person's CLIProxyAPI server instead of its own sign-in. When a complete account list from the server shows it as disabled or leaves it out, it is **hidden**: stored with its history and pins, and shown only in Settings under CLIProxyAPI, as disabled or no longer on the server. An incomplete list hides nothing, and neither does a file the app could not identify.
+_Avoid_: Proxy account, imported account
+
+**Direct account**:
+An account signed in within the app.
+_Avoid_: Local account, native account
+
 **Headline**:
 The one usage window that speaks for an account at a given moment: the most critical one, with windows that are not reset due preferred when there are any and global windows ahead of model-specific ones. An account without usage windows has no headline.
 _Avoid_: Most critical window, representative, lead window
@@ -51,6 +59,9 @@ _Avoid_: Reset pending, expired window
 **Overview layout**:
 The choice between **List**, which shows every usage window, and **Dials**, which shows one headline ring per account. This is separate from the display mode.
 _Avoid_: Display mode for List/Dials
+
+**Overview order**:
+The order shared by List, Dials and the All accounts widget. **Automatic order** ranks expired sign-ins first, then lower remaining allowance within each group. **Reorder** lets the person choose the stored account order instead. Pins always follow the stored order.
 
 **Needs attention**:
 The Overview List filter for expired sign-ins only. Low or exhausted allowance does not qualify.

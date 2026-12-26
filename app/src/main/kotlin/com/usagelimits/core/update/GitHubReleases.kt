@@ -30,7 +30,9 @@ internal interface UpdateSource {
     suspend fun download(release: AvailableRelease, target: File, onProgress: (received: Long, total: Long?) -> Unit): String
 }
 
-internal class GitHubUpdateSource(private val http: HttpClient) : UpdateSource {
+internal class GitHubUpdateSource(client: () -> HttpClient) : UpdateSource {
+    private val http by lazy(client)
+
     // No X-GitHub-Api-Version: installed versions must keep finding updates for years, and a
     // pinned version that is later retired would fail every check of every old install.
     // Unversioned requests get GitHub's default version, and the fields read here

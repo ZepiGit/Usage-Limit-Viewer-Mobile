@@ -1,7 +1,7 @@
 package com.usagelimits.feature.overview
 
 import com.usagelimits.core.database.AccountUsage
-import com.usagelimits.core.database.inOverviewOrder
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.ReadingValidity
@@ -35,7 +35,7 @@ data class OverviewProjection(
 /**
  * The Overview list, its filter and its header at [nowMs] in [zone].
  *
- * The rank is 01a's (ADR 0004) and comes first; a filter only drops rows from it. Needs attention
+ * The selected order (ADR 0004) comes first; a filter only drops rows from it. Needs attention
  * keeps expired sign-ins and nothing else: low or exhausted allowance is not a sign-in problem.
  * Resets today keeps an account with any recorded reset strictly after now and strictly before
  * the next local day starts in [zone], whatever its connection, validity or window scope.
@@ -54,13 +54,14 @@ fun List<AccountUsage>.overviewAt(
     nowMs: Long,
     zone: ZoneId,
     staleAfterMs: Long,
+    manuallyOrdered: Boolean = false,
 ): OverviewProjection {
     val dayEnd = nextLocalDayStart(nowMs, zone)
     var attentionCount = 0
     var everyoneHasRoom = isNotEmpty()
     var nextReset: Long? = null
     val entries = ArrayList<OverviewEntry>(size)
-    for (usage in inOverviewOrder(nowMs)) {
+    for (usage in overviewOrder(manuallyOrdered, nowMs)) {
         val snapshot = usage.snapshot
         val expired = snapshot?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
         if (expired) attentionCount++

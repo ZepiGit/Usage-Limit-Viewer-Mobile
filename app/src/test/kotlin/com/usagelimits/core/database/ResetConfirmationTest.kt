@@ -115,6 +115,15 @@ class ResetConfirmationTest {
         assertTrue("only Claude owns a cheer", repository().claimPendingResetConfirmations().isEmpty())
     }
 
+    @Test fun `the mark of a hidden account is dropped and not claimed later`() = runBlocking {
+        val shown = account().copy(attributes = mapOf("source" to "cliproxy"))
+        confirm(shown.localId)
+        repository().saveAccount(shown.copy(attributes = shown.attributes + ("cliproxyHidden" to "true")))
+        assertEquals("hidden", emptySet<String>(), repository().claimPendingResetConfirmations())
+        repository().saveAccount(shown)
+        assertEquals("shown again", emptySet<String>(), repository().claimPendingResetConfirmations())
+    }
+
     @Test fun `snapshot failure rolls back the confirmation in the same Room transaction`() = runBlocking {
         val account = account()
         repository().saveSnapshot(reading(account.localId, 1000, 2000))

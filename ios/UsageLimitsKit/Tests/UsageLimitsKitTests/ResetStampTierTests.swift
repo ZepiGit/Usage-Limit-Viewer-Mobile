@@ -32,6 +32,30 @@ final class ResetStampTierTests: XCTestCase {
         }
     }
 
+    func testOverviewConfiguresOnlyThreeStampFormsUntilTheEnvironmentChanges() throws {
+        let stamps = StampFormatters()
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let german = Locale(identifier: "de_DE")
+        for index in 0..<105 {
+            let date = now.addingTimeInterval(Double([0, 2, 8][index % 3] * 86_400 + index))
+            _ = stamps.string(from: date, now: now, calendar: calendar, locale: german)
+        }
+        XCTAssertEqual(stamps.configurations, 3)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        for language in ["de_DE", "en_US", "en_US@hours=h23"] {
+            let expected = DateFormatter()
+            expected.calendar = calendar
+            expected.timeZone = calendar.timeZone
+            expected.locale = Locale(identifier: language)
+            expected.timeStyle = .short
+            XCTAssertEqual(stamps.string(from: now, now: now, calendar: calendar, locale: expected.locale),
+                expected.string(from: now))
+        }
+        XCTAssertEqual(stamps.configurations, 6)
+    }
+
     private struct VectorFile: Decodable {
         let vectors: [Vector]
         init(from decoder: Decoder) throws {

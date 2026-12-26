@@ -16,9 +16,10 @@ public final class UNMutableNotificationContent {
 }
 
 public final class UNNotificationRequest {
+    public let identifier: String
     public let content = UNMutableNotificationContent()
-    public init() {}
-    public init(identifier: String, content: UNMutableNotificationContent, trigger: Any?) {}
+    public init() { identifier = "" }
+    public init(identifier: String, content: UNMutableNotificationContent, trigger: Any?) { self.identifier = identifier }
 }
 
 public struct UNAuthorizationOptions: OptionSet, Sendable {
@@ -57,5 +58,7 @@ public final class UNUserNotificationCenter {
     public func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
     public func add(_ request: UNNotificationRequest) async throws {}
     public func removeAllPendingNotificationRequests() {}
+    public func getDeliveredNotifications(completionHandler: @escaping @Sendable ([UNNotification]) -> Void) {}
+    public func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
     public weak var delegate: (any UNUserNotificationCenterDelegate)?
 }

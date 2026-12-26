@@ -123,6 +123,9 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
     public let resetDates: [Date]
     public let connectionStatus: ConnectionStatus
     public let statusMessage: String?
+    /// Whether a new sign-in happens on a CLIProxyAPI server and not in the app. All the widget
+    /// file says about a server.
+    public let signInOnServer: Bool
 
     public init(
         id: String,
@@ -141,9 +144,11 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
         iconAssetName: String? = nil,
         statusMessage: String? = nil,
         createdAt: Date? = nil,
-        accountLabel: String? = nil
+        accountLabel: String? = nil,
+        signInOnServer: Bool = false
     ) {
         self.id = id
+        self.signInOnServer = signInOnServer
         self.createdAt = createdAt
         self.title = title
         self.subtitle = subtitle
@@ -164,7 +169,7 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, rows, severity, baseSeverity, baseSeverityAfterResets, candidates, fetchedAt, providerID, connectionStatus, resetDates, iconAssetName, statusMessage
-        case createdAt, quotaSeverity, accountLabel
+        case createdAt, quotaSeverity, accountLabel, signInOnServer
     }
 
     /// Lenient on the optional keys: a snapshot written before them must still decode, or every
@@ -187,6 +192,7 @@ public struct GlanceAccount: Sendable, Equatable, Identifiable, Codable {
         iconAssetName = try c.decodeIfPresent(String.self, forKey: .iconAssetName)
         connectionStatus = try c.decodeIfPresent(ConnectionStatus.self, forKey: .connectionStatus) ?? .unknown
         statusMessage = try c.decodeIfPresent(String.self, forKey: .statusMessage)
+        signInOnServer = try c.decodeIfPresent(Bool.self, forKey: .signInOnServer) ?? false
         resetDates = try c.decodeIfPresent([Date].self, forKey: .resetDates) ?? rows.compactMap(\.resetAt)
     }
 
@@ -294,6 +300,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     /// is the only thing it knows about the app. Deliberately not defaulted in the initialiser,
     /// so a new construction site cannot silently drop the user's choice back to `left`.
     public let percentDisplay: PercentDisplay
+    public let accountsManuallyOrdered: Bool
     public let statusIconsEnabled: Bool
     public let pinnedAccountIDs: [String]
     public let lockScreenCreditID: String?
@@ -311,6 +318,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         staleAfter: TimeInterval = Severity.staleAfter,
         credits: [GlanceCredit] = [],
         percentDisplay: PercentDisplay,
+        accountsManuallyOrdered: Bool = false,
         statusIconsEnabled: Bool,
         pinnedAccountIDs: [String],
         lockScreenCreditID: String? = nil,
@@ -318,6 +326,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     ) {
         self.lockScreenCreditUnavailable = lockScreenCreditUnavailable
         self.lockScreenCreditID = lockScreenCreditUnavailable ? nil : lockScreenCreditID
+        self.accountsManuallyOrdered = accountsManuallyOrdered
         self.statusIconsEnabled = statusIconsEnabled
         self.pinnedAccountIDs = pinnedAccountIDs
         self.percentDisplay = percentDisplay
@@ -338,7 +347,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         case summaryLineShort = "headlineShort"
         case summaryLineLong = "headlineLong"
         case staleAfter, credits, percentDisplay, statusIconsEnabled, pinnedAccountIDs, lockScreenCreditID
-        case lockScreenCreditUnavailable
+        case accountsManuallyOrdered, lockScreenCreditUnavailable
     }
 
     /// Lenient on `staleAfter` and `percentDisplay`, which older files do not have. The
@@ -358,6 +367,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
         staleAfter = try c.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
             ?? Severity.staleAfter
         credits = try c.decodeIfPresent([GlanceCredit].self, forKey: .credits) ?? []
+        accountsManuallyOrdered = try c.decodeIfPresent(Bool.self, forKey: .accountsManuallyOrdered) ?? false
         statusIconsEnabled = try c.decodeIfPresent(Bool.self, forKey: .statusIconsEnabled) ?? false
         pinnedAccountIDs = try c.decodeIfPresent([String].self, forKey: .pinnedAccountIDs) ?? []
         lockScreenCreditUnavailable = try c.decodeIfPresent(Bool.self, forKey: .lockScreenCreditUnavailable) ?? false
@@ -370,6 +380,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
     /// Overview and All accounts rank the same accounts without changing the register order.
     /// Older App Group snapshots keep their entire cache order until the app republishes.
     public func overviewOrderedAccounts(at date: Date) -> [GlanceAccount] {
+        if accountsManuallyOrdered { return accounts }
         var ranked: [(index: Int, reconnect: Bool, remaining: Double, createdAt: Date)] = []
         ranked.reserveCapacity(accounts.count)
         for (index, account) in accounts.enumerated() {
@@ -394,6 +405,7 @@ public struct GlanceSnapshot: Sendable, Equatable, Codable {
             nextResetAt: nextResetAt, overallSeverity: overallSeverity,
             summaryLineShort: summaryLineShort, summaryLineLong: summaryLineLong,
             staleAfter: staleAfter, credits: credits, percentDisplay: percentDisplay,
+            accountsManuallyOrdered: accountsManuallyOrdered,
             statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
             lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
@@ -425,6 +437,10 @@ public struct AccountUsage: Sendable, Equatable {
         self.account = account
         self.snapshot = snapshot
         self.automaticSyncNotBefore = automaticSyncNotBefore
+    }
+
+    var glanceFetchedAt: Date? {
+        snapshot.flatMap { $0.failed && $0.windows.isEmpty ? nil : $0.fetchedAt }
     }
 
     /// Legacy failed snapshots can retain a real measurement even without a recorded success date.
@@ -478,6 +494,7 @@ public enum GlanceModel {
         customAccountIDs: [String] = [],
         providerIcons: [String: String] = [:],
         percentDisplay: PercentDisplay = .left,
+        accountsManuallyOrdered: Bool = false,
         statusIconsEnabled: Bool = false,
         pinnedAccountIDs: [String] = [],
         lockScreenCreditID: String? = nil,
@@ -503,6 +520,7 @@ public enum GlanceModel {
                 accounts: [], accountCount: 0, updatedAt: nil, nextResetAt: nil,
                 overallSeverity: .stale, summaryLineShort: nil, summaryLineLong: nil,
                 staleAfter: staleAfter, percentDisplay: percentDisplay,
+                accountsManuallyOrdered: accountsManuallyOrdered,
                 statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
                 lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
         }
@@ -550,6 +568,7 @@ public enum GlanceModel {
             summaryLineLong: lead?.rows.first { $0.category != .fiveHour },
             staleAfter: staleAfter,
             percentDisplay: percentDisplay,
+            accountsManuallyOrdered: accountsManuallyOrdered,
             statusIconsEnabled: statusIconsEnabled, pinnedAccountIDs: pinnedAccountIDs,
             lockScreenCreditID: lockScreenCreditID, lockScreenCreditUnavailable: lockScreenCreditUnavailable)
     }
@@ -720,12 +739,13 @@ public enum GlanceModel {
             baseSeverityAfterResets: afterResets,
             // Scoped ones too: which pool leads is decided at render time, among windows still open.
             candidates: allWindows.map(row),
-            fetchedAt: usage.snapshot.flatMap { $0.failed && $0.windows.isEmpty ? nil : $0.fetchedAt }, providerID: usage.account.provider.rawValue,
+            fetchedAt: usage.glanceFetchedAt, providerID: usage.account.provider.rawValue,
             connectionStatus: usage.snapshot?.connectionStatus ?? .unknown,
             resetDates: usage.snapshot?.windows.compactMap(\.resetAt),
             iconAssetName: ProviderIconCatalog.selected(for: usage.account.provider, id: providerIcons[usage.account.provider.rawValue]).assetName,
             statusMessage: usage.snapshot?.statusMessage,
-            createdAt: usage.account.createdAt, accountLabel: usage.account.label)
+            createdAt: usage.account.createdAt, accountLabel: usage.account.label,
+            signInOnServer: usage.account.isCliProxy)
     }
 
     private static func row(_ window: UsageWindow) -> GlanceRow {

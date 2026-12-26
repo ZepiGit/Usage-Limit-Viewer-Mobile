@@ -40,7 +40,7 @@ android {
         // of an already published release, and an installer that sees a lower code refuses the
         // update. See `app.versionCode`.
         versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: storedVersionCode
-        versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.6.1"
+        versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -87,6 +87,14 @@ android {
             // only; the release workflow requires its real signing settings before building.
             signingConfig = if (releaseSigningConfigured) signingConfigs.getByName("release")
                 else signingConfigs.getByName("debug")
+        }
+        create("perf") {
+            initWith(getByName("release"))
+            // Install over debug without losing the account database, Keystore or placed widgets.
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            matchingFallbacks += "release"
         }
     }
 

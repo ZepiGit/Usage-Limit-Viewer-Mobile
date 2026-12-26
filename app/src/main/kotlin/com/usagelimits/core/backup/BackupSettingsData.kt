@@ -48,6 +48,7 @@ internal data class BackupAlertPolicyV1(
         require(providerOverrides.keys.all(::knownAlertProvider))
     }
 
+    /** An account that is not in [ids] was not restored, and its rule goes with it. */
     fun restore(ids: Map<String, String>, replaced: Set<String>, current: AlertPolicy): AlertPolicy = current.copy(
         quietHoursEnabled = quietHoursEnabled,
         quietStartMinute = quietStartMinute,
@@ -55,7 +56,7 @@ internal data class BackupAlertPolicyV1(
         notifyOnLowCredit = notifyOnLowCredit,
         providerOverrides = providerOverrides,
         accountOverrides = current.accountOverrides.filterKeys { it !in replaced } +
-            accountOverrides.mapKeys { ids.getValue(it.key) },
+            buildMap<String, Boolean> { for ((reference, enabled) in accountOverrides) ids[reference]?.let { put(it, enabled) } },
     )
 }
 
@@ -97,8 +98,23 @@ internal data class BackupSettingsData(
         require(providerIcons.all(::knownIcon))
     }
 
-    fun restore(ids: Map<String, String>, current: AppSettings): AppSettings {
+    /**
+     * [synced] and [hidden] are the visible and hidden accounts of a CLIProxyAPI server. A backup
+     * knows nothing about them, so those it did not match keep their pins; hidden ones do not count
+     * against the limit. Accounts that are not in [ids] were not restored and lose theirs.
+     */
+    fun restore(
+        ids: Map<String, String>,
+        current: AppSettings,
+        synced: Set<String> = emptySet(),
+        hidden: Set<String> = emptySet(),
+    ): AppSettings {
         val replaced = ids.values.toSet()
+        val restoredPins = pins.mapNotNull(ids::get).distinct()
+        var free = MAX_PINNED_ACCOUNTS - restoredPins.count { it !in hidden }
+        val keptPins = current.pinnedAccountIds.filter { id ->
+            id !in replaced && (id in hidden || (id in synced && free-- > 0))
+        }
         return current.copy(
             syncIntervalMinutes = syncIntervalMinutes,
             notifyBelow20Percent = notifyBelow20Percent,
@@ -111,11 +127,11 @@ internal data class BackupSettingsData(
             notifyOnResetCreditExpiring = notifyOnResetCreditExpiring,
             resetCreditExpiryLeadMinutes = resetCreditExpiryLeadMinutes,
             showSubscriptionTier = showSubscriptionTier,
-            mutedAccountIds = current.mutedAccountIds - replaced + muted.map(ids::getValue),
+            mutedAccountIds = current.mutedAccountIds - replaced + muted.mapNotNull(ids::get),
             providerIcons = providerIcons,
             percentDisplay = percentDisplay,
             statusIconsEnabled = statusIconsEnabled,
-            pinnedAccountIds = pins.map(ids::getValue),
+            pinnedAccountIds = restoredPins + keptPins,
             showCreditPinsOnLockScreen = false,
             appTheme = appTheme,
             textFont = textFont,

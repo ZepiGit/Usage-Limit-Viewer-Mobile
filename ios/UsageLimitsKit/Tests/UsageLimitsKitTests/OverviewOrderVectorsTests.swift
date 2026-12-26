@@ -11,20 +11,30 @@ final class OverviewOrderVectorsTests: XCTestCase {
             let now = date(vector.now)
             let accounts = vector.accounts.map(\.usage)
             for mode in [PercentDisplay.left, .used] {
-                let context = "\(vector.name), \(mode)"
-                let cache = GlanceModel.build(accounts, now: now, scope: .allAccounts, percentDisplay: mode)
-                XCTAssertEqual(cache.overviewOrderedAccounts(at: now).map(\.id), vector.expected.automatic, "Overview: \(context)")
-                let published = GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(cache))
-                XCTAssertEqual(published.accounts.map(\.id), vector.expected.stored, "Export: \(context)")
-                let request = ConfiguredWidgetCapture(source: .loaded(published), preset: .notRead,
-                    scope: .allAccounts, accountID: nil, providerID: nil, transparent: false)
-                XCTAssertEqual(request.selectedSnapshot(at: now).accounts.map(\.id), vector.expected.automatic,
-                    "All accounts: \(context)")
-                XCTAssertEqual(published.selecting(scope: .provider, now: now, providerID: ProviderID.codex.rawValue)
-                    .accounts.map(\.id), vector.expected.stored, "Provider: \(context)")
-                let custom = ConfiguredWidgetCapture(source: .loaded(published), preset: .matched(accountIDs: vector.custom),
-                    scope: .custom, accountID: nil, providerID: nil, transparent: false)
-                XCTAssertEqual(custom.selectedSnapshot(at: now).accounts.map(\.id), vector.expected.custom, "Custom: \(context)")
+                for manual in [false, true] {
+                    let context = "\(vector.name), \(mode), manual=\(manual)"
+                    let expected = manual ? vector.expected.stored : vector.expected.automatic
+                    let cache = GlanceModel.build(accounts, now: now, scope: .allAccounts, percentDisplay: mode,
+                        accountsManuallyOrdered: manual)
+                    let overview = cache.overview(filter: .all, at: now, in: .gmt)
+                    XCTAssertEqual(overview.accounts.map(\.id), expected, "Overview: \(context)")
+                    let expired = Set(vector.accounts.filter { $0.connection == .reconnectRequired }.map(\.id))
+                    let filtered = cache.overview(filter: .needsAttention, at: now, in: .gmt)
+                    XCTAssertEqual(filtered.accounts.map(\.id), expected.filter(expired.contains), context)
+                    XCTAssertEqual(filtered.attentionCount, expired.count, context)
+                    XCTAssertEqual(filtered.header, overview.header, context)
+                    let published = GlanceSnapshotCodec.decode(try GlanceSnapshotCodec.encode(cache))
+                    XCTAssertEqual(published.accounts.map(\.id), vector.expected.stored, "Export: \(context)")
+                    let request = ConfiguredWidgetCapture(source: .loaded(published), preset: .notRead,
+                        scope: .allAccounts, accountID: nil, providerID: nil, transparent: false)
+                    XCTAssertEqual(request.selectedSnapshot(at: now).accounts.map(\.id), expected,
+                        "All accounts: \(context)")
+                    XCTAssertEqual(published.selecting(scope: .provider, now: now, providerID: ProviderID.codex.rawValue)
+                        .accounts.map(\.id), vector.expected.stored, "Provider: \(context)")
+                    let custom = ConfiguredWidgetCapture(source: .loaded(published), preset: .matched(accountIDs: vector.custom),
+                        scope: .custom, accountID: nil, providerID: nil, transparent: false)
+                    XCTAssertEqual(custom.selectedSnapshot(at: now).accounts.map(\.id), vector.expected.custom, "Custom: \(context)")
+                }
             }
         }
     }

@@ -15,8 +15,6 @@ struct OverviewBlocks<Usage: View, Credits: View>: View {
     }
 }
 
-enum OverviewCreditRoute: Hashable { case manage }
-
 struct OverviewCredits: View {
     @Environment(\.usageAppearance) private var appearance
     private var colors: UsagePalette { appearance.colors }
@@ -72,7 +70,7 @@ struct OverviewCredits: View {
                         CreditCard(entry: entry, now: now, staleAfter: staleAfter, preview: preview)
                     }
                     if !preview {
-                        NavigationLink("Manage credit accounts", value: OverviewCreditRoute.manage)
+                        NavigationLink("Manage credit accounts", value: OverviewRoute.manageCredits)
                             .buttonStyle(TextActionStyle())
                             .accessibilityIdentifier("overview-manage-credit-accounts")
                     }

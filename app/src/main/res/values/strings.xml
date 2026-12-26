@@ -193,6 +193,13 @@
 
     <!-- Overview screen and account cards (feature/overview/OverviewScreen.kt). -->
     <string name="overview_add_account">Add account</string>
+    <string name="overview_reorder">Reorder</string>
+    <string name="overview_automatic_order">Automatic order</string>
+    <string name="overview_sync_cliproxy">Sync CLIProxyAPI</string>
+    <string name="overview_move_account">Move %1$s</string>
+    <string name="overview_move_up">Move up</string>
+    <string name="overview_move_down">Move down</string>
+    <string name="message_order_save_failed">Could not save account order. Try again.</string>
     <string name="overview_section_credits">Credits</string>
     <string name="overview_no_credits">No prepaid balances tracked.</string>
     <string name="overview_add_credit">Add credit balance</string>
@@ -558,6 +565,7 @@
     <string name="stored_login_cancelled">Sign-in was cancelled</string>
     <string name="stored_login_port_in_use">Port %1$d is in use, so the sign-in cannot be received. Close whatever is using it and try again.</string>
     <string name="stored_login_listener_unavailable">The sign-in could not open a local listener for the browser\'s reply. Try again.</string>
+    <string name="stored_account_ambiguous">This account cannot be told apart from another one that is already here. Nothing was changed.</string>
     <string name="stored_refresh_failed">Refresh failed</string>
     <string name="stored_unexpected">Unexpected error while refreshing</string>
     <string name="stored_dns">Could not look up %1$s. Check the connection, or a DNS filter that may block it.</string>
@@ -641,7 +649,10 @@
     <string name="update_failed_install">Android did not install the update.</string>
     <string name="update_action_close">Close</string>
 
-    <string name="whats_new_title">What’s new in %1$s</string>
-    <string name="whats_new_design">Did a little skadoodlido on the design</string>
-    <string name="whats_new_dismiss">Got it</string>
+    <string name="whats_new_title" translatable="false">What’s new in %1$s</string>
+    <string name="whats_new_sync" translatable="false">CLIProxyAPI sync: connect your server once and all enabled, supported accounts appear automatically.</string>
+    <string name="whats_new_connect" translatable="false">On Overview, tap Sync CLIProxyAPI below Add account.</string>
+    <string name="whats_new_reorder" translatable="false">To put your accounts in your own order, tap Reorder on Overview.</string>
+    <string name="whats_new_scroll" translatable="false">Overview scrolls more smoothly.</string>
+    <string name="whats_new_dismiss" translatable="false">Got it</string>
 </resources>

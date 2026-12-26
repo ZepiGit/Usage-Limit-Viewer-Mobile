@@ -140,6 +140,17 @@ class StatusIconSettingsTest {
     }
 
     @Test
+    fun `of four stored pins only the three in use are on`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        render(AppSettings(statusIconsEnabled = true, pinnedAccountIds = listOf("d", "a", "b", "c")))
+        scrollTo("3 of 3 pinned")
+        compose.onNodeWithText("3 of 3 pinned").assertIsDisplayed()
+        scrollTo("Kimi spare")
+        compose.onNodeWithContentDescription("Pin Kimi spare. 3 of 3 are pinned; unpin one first.").assertIsOff()
+        compose.onNodeWithContentDescription("Pin Grok side").assertIsOn()
+    }
+
+    @Test
     fun `a balance pin reports its credit key and does not opt into lock screen disclosure`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         render(AppSettings(statusIconsEnabled = true), credits = listOf(credit))

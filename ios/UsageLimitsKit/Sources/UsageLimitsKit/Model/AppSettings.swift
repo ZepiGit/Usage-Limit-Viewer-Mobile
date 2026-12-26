@@ -23,8 +23,7 @@ public struct AppSettings: Sendable, Equatable, Codable {
 
     public var notifications: NotificationSettings
 
-    /// Records whether the user has dragged an account to change the order.
-    /// The overview uses the stored order regardless of this flag.
+    /// Overview and All accounts use register order instead of ranking by the current readings.
     public var accountsManuallyOrdered: Bool
 
     /// Show the plan tier — Plus, Pro, Max — beside the provider name.

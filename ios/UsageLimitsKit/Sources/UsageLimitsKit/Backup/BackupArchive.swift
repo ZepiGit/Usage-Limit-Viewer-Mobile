@@ -63,7 +63,11 @@ public struct BackupArchive: Codable, Sendable {
 
     init(accounts: [ProviderAccount], credits: [CreditAccount], settings: AppSettings, layouts: [WidgetPreset]) throws {
         version = 1
-        let pins = Set(settings.pinnedAccountKeys)
+        // Accounts of a CLIProxyAPI server come back with the server, not with a backup.
+        let accounts = accounts.filter { !$0.isCliProxy }
+        // More can be stored: a pinned account can come back from the server beside three others.
+        let pins = Set(PinnedAccounts.select(
+            enabled: true, pinnedIDs: settings.pinnedAccountKeys, usageAccountIDs: accounts.map(\.pinKey)))
         let notifications = settings.notifications
         let overrides = notifications.alertPolicy.accountOverrides
         usage = accounts.map { account in

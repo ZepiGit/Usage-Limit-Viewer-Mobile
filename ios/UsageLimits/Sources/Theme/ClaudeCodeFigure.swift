@@ -55,12 +55,13 @@ private struct ClaudeCodePlaybackFigure: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.claudeAnimationVisible) private var visible
     @Environment(\.hoorayViewport) private var viewport
+    @Environment(\.measuringHooray) private var measuring
 
     var body: some View {
         let start = playback.startedAt(accountID)
         ClaudeCodeAnimatedFigure(mood: start == nil ? mood : .hooray, size: size, ink: ink,
             animate: animate, amplitude: amplitude, presentationStart: start)
-            .hooraySlot(accountID: accountID, viewport: viewport, visible: visible && scenePhase == .active)
+            .hooraySlot(accountID: accountID, viewport: viewport, visible: measuring && visible && scenePhase == .active)
     }
 }
 

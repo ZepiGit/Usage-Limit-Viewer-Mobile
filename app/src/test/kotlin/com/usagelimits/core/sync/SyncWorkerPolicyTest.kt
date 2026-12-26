@@ -77,6 +77,13 @@ class SyncWorkerPolicyTest {
     }
 
     @Test
+    fun `a periodic pass that could not store the accounts of a server asks for a retry beside a success`() {
+        val mixed = listOf(SyncOutcome("a", true), SyncOutcome("server", false, "x", accountsNotStored = true))
+        assertEquals(ListenableWorker.Result.retry(), SyncWorker.resultFor(mixed, periodic = true))
+        assertEquals(ListenableWorker.Result.success(), SyncWorker.resultFor(mixed, periodic = false))
+    }
+
+    @Test
     fun `a cache younger than the interval needs no fetch`() {
         val fresh = listOf(usage("a", fetchedAt = now - 5 * 60_000), usage("b", fetchedAt = now - 20 * 60_000))
         assertFalse(SyncWorker.cacheNeedsSync(fresh, interval, now))

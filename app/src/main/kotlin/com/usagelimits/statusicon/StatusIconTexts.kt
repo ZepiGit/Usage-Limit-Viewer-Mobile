@@ -35,6 +35,9 @@ interface StatusIconTexts {
     /** The title of an account that needs signing in again. */
     fun reconnectRequired(): String
 
+    /** The same for an account that is signed in on a CLIProxyAPI server. */
+    fun serverSignInRequired(): String
+
     /** The title of an account whose last sync failed. */
     fun refreshFailed(): String
 
@@ -57,6 +60,8 @@ class ResourceStatusIconTexts(private val resources: Resources) : StatusIconText
     override fun channelDescription(): String = resources.getString(R.string.status_icon_channel_description)
 
     override fun reconnectRequired(): String = resources.getString(R.string.status_icon_text_reconnect)
+
+    override fun serverSignInRequired(): String = resources.getString(R.string.status_sign_in_needed)
 
     override fun refreshFailed(): String = resources.getString(R.string.status_icon_text_refresh_failed)
 

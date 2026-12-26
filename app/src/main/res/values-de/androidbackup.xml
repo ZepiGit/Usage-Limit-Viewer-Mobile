@@ -24,6 +24,10 @@
     <string name="backup_restore">Wiederherstellen</string>
     <string name="backup_restored">Sicherung wiederhergestellt.</string>
     <string name="backup_reconnect">Neue Konten: %1$d. Melde dich unter „Konten“ erneut an oder füge denselben Schlüssel mit der ursprünglichen Region und dem ursprünglichen Team hinzu.</string>
+    <plurals name="backup_left_out">
+        <item quantity="one">%1$d Konto wurde nicht wiederhergestellt, weil hier ein anderes Mitglied desselben Workspace angemeldet ist.</item>
+        <item quantity="other">%1$d Konten wurden nicht wiederhergestellt, weil hier ein anderes Mitglied desselben Workspace angemeldet ist.</item>
+    </plurals>
     <string name="backup_skipped">Widget-Layouts ohne passendes Widget: %1$d. Platziere die Widgets und stelle die Sicherung erneut wieder her, um diese Layouts zu übernehmen.</string>
     <string name="backup_schedule_failed">Öffne die App erneut, um das wiederhergestellte Aktualisierungsintervall zu übernehmen.</string>
     <string name="backup_restore_failed">Wiederherstellung fehlgeschlagen. Prüfe freien Speicherplatz und Kontoeinstellungen und versuche es erneut.</string>

@@ -1,5 +1,7 @@
 package com.usagelimits.feature.overview
 
+import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -42,13 +44,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -58,6 +63,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -80,10 +86,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CliProxyMessage
+import com.usagelimits.core.cliproxy.isCliProxy
 import com.usagelimits.core.database.AccountUsage
+import com.usagelimits.core.database.overviewOrder
 import com.usagelimits.core.model.ConnectionStatus
 import com.usagelimits.core.model.CreditEntry
 import com.usagelimits.core.model.PercentDisplay
+import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.SnapshotStatus
@@ -99,6 +109,7 @@ import com.usagelimits.core.settings.OverviewLayout
 import com.usagelimits.core.sync.RATE_LIMITED_PAUSE_MESSAGE
 import com.usagelimits.core.sync.RateLimitCooldown
 import com.usagelimits.core.time.Countdown
+import com.usagelimits.core.time.CountdownTexts
 import com.usagelimits.feature.UsageUiState
 import com.usagelimits.feature.accounts.signInMessage
 import com.usagelimits.feature.settings.usageSyncStatus
@@ -122,10 +133,12 @@ import com.usagelimits.ui.components.SegmentLegend
 import com.usagelimits.ui.components.UsageBar
 import com.usagelimits.ui.percentFlipLabelRes
 import com.usagelimits.ui.percentSpokenClauseRes
-import com.usagelimits.ui.text.percentFigureText
+import com.usagelimits.ui.text.percentFigure
 import com.usagelimits.ui.text.rememberCountdownTexts
 import com.usagelimits.ui.text.textWithResetStamp
 import com.usagelimits.ui.text.windowLabelRes
+import com.usagelimits.ui.theme.LocalUsagePalette
+import com.usagelimits.ui.theme.UsagePalette
 import com.usagelimits.ui.theme.SeverityPalette
 import com.usagelimits.ui.theme.UsageColors
 import com.usagelimits.ui.theme.UsageMotion
@@ -133,6 +146,7 @@ import com.usagelimits.ui.theme.UsageType
 import com.usagelimits.ui.theme.itemMotion
 import java.time.ZoneId
 import java.util.Locale
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /** The gap between Overview's blocks; the List rows inside one card touch. */
 internal val BlockGap = 12.dp
@@ -163,6 +177,9 @@ fun OverviewScreen(
     onManageCredits: (() -> Unit)? = null,
     isCurrentDestination: Boolean = true,
     onRetryStorage: () -> Unit = onRefresh,
+    onReorder: (List<String>) -> Unit = {},
+    onAutomaticOrder: () -> Unit = {},
+    onSyncCliProxy: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val compactCredits = state.settings.showCompactCredits(state.credits)
@@ -179,17 +196,46 @@ fun OverviewScreen(
     val listMotion = if (contentShown) UsageMotion.current else UsageMotion.Reduced
 
     val dials = state.settings.overviewLayout == OverviewLayout.DIALS
-    val activeFilter = if (dials) OverviewFilter.ALL else filter
-    val projection = remember(state.accounts, activeFilter, nowMs, zone, state.staleAfterMs) {
-        state.accounts.overviewAt(activeFilter, nowMs, zone, state.staleAfterMs)
-    }
     val hasAccounts = state.loaded && state.accounts.isNotEmpty()
-    val lines = if (dials) emptyMap() else listWindowLines(projection.entries, state, nowMs, zone)
-    val columns = if (dials) null else rememberGridColumns(lines.values)
+    val canArrange = state.loaded && !state.accountStorageUnreadable && state.accounts.size >= 2
+    // End the session on exit, but keep the actions row in the saved list's index count.
+    var arrangement by remember(canArrange, isCurrentDestination, state.orderFailure) { mutableStateOf<OverviewArrangement?>(null) }
+    var pending by remember(state.orderFailure) { mutableStateOf<List<String>?>(null) }
+    var switchingToAutomatic by remember(state.orderFailure) { mutableStateOf(false) }
+    val session = arrangement
+    val save by rememberUpdatedState(onReorder)
+    val manual = state.settings.accountsManuallyOrdered && !switchingToAutomatic
+    val activeFilter = if (dials || session != null) OverviewFilter.ALL else filter
+    val ordered = remember(state.accounts, pending) { pending?.let(state.accounts::arrangedBy) ?: state.accounts }
+    val boundary = remember(ordered, nowMs, zone, state.staleAfterMs) {
+        ordered.nextOverviewBoundary(nowMs, zone, state.staleAfterMs, emptyList())
+    }
+    // The next boundary also identifies the interval when the system clock moves backwards.
+    val presentationTime = remember(ordered, zone, state.staleAfterMs, boundary) { nowMs }
+    val projection = remember(ordered, activeFilter, presentationTime, zone, state.staleAfterMs, manual, pending != null) {
+        ordered.overviewAt(activeFilter, presentationTime, zone, state.staleAfterMs, manual || pending != null)
+    }
+    LaunchedEffect(state.accounts, session, state.settings.accountsManuallyOrdered, pending, switchingToAutomatic) {
+        session?.sync(state.accounts)
+        if (manual && ordered == state.accounts) pending = null
+        if (!state.settings.accountsManuallyOrdered) switchingToAutomatic = false
+    }
+    val reorderState = if (session != null) rememberReorderableLazyListState(listState) { from, to ->
+        session.cross(from.key.toString(), to.key.toString())
+    } else null
+    val showList = !dials && session == null
+    val identities = if (dials || session != null) remember(state.accounts) {
+        dialIdentities(state.accounts.map { it.account })
+    } else emptyMap()
+    val arrangementLabels = if (session != null) remember(state.accounts) {
+        uniqueArrangementLabels(state.accounts)
+    } else emptyMap()
+    val lines = if (showList) listWindowLines(projection.entries, state.settings.percentDisplay, presentationTime, zone, state.staleAfterMs) else emptyMap()
 
     BoxWithConstraints(modifier.fillMaxSize().background(UsageColors.Ground)) {
+        val columns = if (showList) rememberGridColumns(lines, constraints.maxWidth) else null
         val contentWidth = maxWidth - 32.dp
-        val grid = if (dials) adaptiveGrid(contentWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap) else null
+        val grid = if (dials && session == null) adaptiveGrid(contentWidth, LocalDensity.current.fontScale, 2, 134.dp, BlockGap) else null
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -198,6 +244,35 @@ fun OverviewScreen(
             item(key = "header") {
                 OverviewHeader(state, projection, nowMs, zone, contentWidth, showModeChip = hasAccounts,
                     onRefresh = onRefresh, onPercentDisplayChange = onPercentDisplayChange)
+            }
+            if (canArrange) {
+                item(key = "reorder-actions") {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (session == null) {
+                            TextAction(stringResource(R.string.overview_reorder), {
+                                val initial = if (activeFilter == OverviewFilter.ALL) projection.entries.map { it.usage }
+                                    else ordered.overviewOrder(manual || pending != null, nowMs)
+                                onFilterChange(OverviewFilter.ALL)
+                                arrangement = OverviewArrangement(initial) { ids ->
+                                    pending = ids
+                                    save(ids)
+                                }
+                            }, color = UsageColors.Muted)
+                        } else {
+                            if (manual) TextAction(stringResource(R.string.overview_automatic_order), {
+                                pending = null
+                                switchingToAutomatic = true
+                                arrangement = null
+                                onAutomaticOrder()
+                            }, color = UsageColors.Muted)
+                            TextAction(stringResource(R.string.action_done), { arrangement = null })
+                        }
+                    }
+                }
+            }
+            if (session != null && reorderState != null) {
+                arrangeAccounts(session, identities, arrangementLabels, reorderState, listMotion)
+                return@LazyColumn
             }
 
             // Until the first emission `accounts` is empty only because nothing has arrived, so the
@@ -223,25 +298,34 @@ fun OverviewScreen(
             if (state.accounts.isEmpty()) {
                 if (!state.accountStorageUnreadable) {
                     item(key = "empty") {
-                        EmptyOverview(onAddAccount, onAddCredit, itemMotion(listMotion).padding(top = BlockGap),
+                        EmptyOverview(onAddAccount, onAddCredit, onSyncCliProxy, itemMotion(listMotion).padding(top = BlockGap),
                             hasCredits = state.credits.isNotEmpty(),
                             showAddCredit = !state.settings.overviewShowCredits || (compactCredits && !creditsExpanded))
                     }
                 }
             } else if (grid != null) {
-                overviewDials(projection.entries, state.settings, nowMs, zone, state.staleAfterMs, grid,
+                overviewDials(projection.entries, identities, state.settings.percentDisplay, state.settings.syncIntervalMinutes,
+                    nowMs, zone, state.staleAfterMs, grid,
                     listMotion, onAccountClick, onAddAccount)
             } else {
                 item(key = "filters") {
                     FilterChips(filter, projection.attentionCount, onFilterChange, itemMotion(listMotion).padding(top = 4.dp))
                 }
-                accountList(projection.entries, state, nowMs, zone, lines, checkNotNull(columns), listMotion, onRefresh, onAccountClick)
+                accountList(projection.entries, state.settings.showSubscriptionTier, state.settings.syncIntervalMinutes,
+                    state.isRefreshing, nowMs, zone, lines, checkNotNull(columns), listMotion, onRefresh, onAccountClick)
                 item(key = "caption") {
                     Text(stringResource(R.string.overview_headline_caption), itemMotion(listMotion).padding(top = BlockGap),
                         style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
                 }
                 item(key = "add-account") {
                     OutlineButton(stringResource(R.string.overview_add_account), onAddAccount,
+                        itemMotion(listMotion).padding(top = BlockGap).fillMaxWidth(),
+                        leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
+                }
+            }
+            if (hasAccounts) {
+                item(key = "sync-cliproxy") {
+                    OutlineButton(stringResource(R.string.overview_sync_cliproxy), onSyncCliProxy,
                         itemMotion(listMotion).padding(top = BlockGap).fillMaxWidth(),
                         leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
                 }
@@ -263,7 +347,7 @@ internal fun OverviewLayoutPreview(
     accounts: List<AccountUsage>, credits: List<CreditEntry>, settings: AppSettings, nowMs: Long, zone: ZoneId,
 ) {
     val state = UsageUiState(accounts = accounts, settings = settings)
-    val entries = accounts.overviewAt(OverviewFilter.ALL, nowMs, zone, state.staleAfterMs).entries
+    val entries = accounts.overviewAt(OverviewFilter.ALL, nowMs, zone, state.staleAfterMs, settings.accountsManuallyOrdered).entries
     if (settings.creditsFirst) OverviewCreditsPreview(credits, settings, nowMs, state.staleAfterMs)
     if (settings.overviewLayout == OverviewLayout.DIALS) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -274,7 +358,7 @@ internal fun OverviewLayoutPreview(
                         horizontalArrangement = Arrangement.spacedBy(BlockGap)) {
                         for (entry in row) {
                             key(entry.usage.account.localId) {
-                                OverviewDialTile(entry, settings, nowMs, zone, state.staleAfterMs,
+                                OverviewDialTile(entry, settings.percentDisplay, settings.syncIntervalMinutes, nowMs, zone, state.staleAfterMs,
                                     Modifier.weight(1f), compact = true)
                             }
                         }
@@ -283,24 +367,82 @@ internal fun OverviewLayoutPreview(
             }
         }
     } else {
-        val lines = listWindowLines(entries, state, nowMs, zone)
-        val columns = rememberGridColumns(lines.values, compact = true)
-        for ((index, entry) in entries.withIndex()) {
-            if (index > 0) RuleDivider()
-            key(entry.usage.account.localId) {
-                OverviewAccountRow(entry, state, nowMs, zone, lines.getValue(entry.usage.account.localId), columns,
-                    MaterialTheme.shapes.medium, compact = true)
+        val lines = listWindowLines(entries, settings.percentDisplay, nowMs, zone, state.staleAfterMs)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = rememberGridColumns(lines, constraints.maxWidth, compact = true)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((index, entry) in entries.withIndex()) {
+                    if (index > 0) RuleDivider()
+                    key(entry.usage.account.localId) {
+                        OverviewAccountRow(entry.usage, settings.showSubscriptionTier, settings.syncIntervalMinutes, nowMs, zone,
+                            lines.getValue(entry.usage.account.localId).groups, columns,
+                            MaterialTheme.shapes.medium, compact = true)
+                    }
+                }
             }
         }
     }
     if (settings.overviewShowCredits && !settings.creditsFirst) OverviewCreditsPreview(credits, settings, nowMs, state.staleAfterMs)
 }
 
+internal enum class OverviewWork { WINDOW, WIDTH, ROW, GROUP, GRID_FIT }
+internal val LocalOverviewWork = staticCompositionLocalOf<((OverviewWork) -> Unit)?> { null }
+
+private class WindowText(
+    val resources: Resources, val locale: Locale, val texts: CountdownTexts, val palette: UsagePalette,
+    val work: ((OverviewWork) -> Unit)?,
+)
+
+private class PreparedWindows(
+    val entry: OverviewEntry, val nextReset: Long?, val stale: Boolean, val groups: Map<String?, List<WindowLine>>,
+)
+
+/** A single generation: a new reading for one account keeps the other rows and their measurements. */
+private class WindowCache {
+    var rows: Map<String, PreparedWindows> = emptyMap()
+}
+
 @Composable
-private fun listWindowLines(entries: List<OverviewEntry>, state: UsageUiState, nowMs: Long, zone: ZoneId) =
-    entries.associate { entry ->
-        entry.usage.account.localId to key(entry.usage.account.localId) { windowLines(entry, state, nowMs, zone) }
+private fun listWindowLines(
+    entries: List<OverviewEntry>, mode: PercentDisplay, nowMs: Long, zone: ZoneId, staleAfterMs: Long,
+): Map<String, PreparedWindows> {
+    val configuration = LocalConfiguration.current
+    val resources = LocalResources.current
+    val texts = rememberCountdownTexts()
+    val palette = LocalUsagePalette.current
+    val work = LocalOverviewWork.current
+    val text = remember(configuration, resources, texts, palette, work) {
+        WindowText(resources, configuration.locales[0], texts, palette, work)
     }
+    val dayEnd = remember(nowMs, zone) { nextLocalDayStart(nowMs, zone) }
+    val cache = remember(text, zone, dayEnd, mode) { WindowCache() }
+    return remember(entries, cache, nowMs, staleAfterMs) {
+        entries.associate { entry ->
+            val id = entry.usage.account.localId
+            val snapshot = entry.usage.snapshot
+            val stale = snapshot?.status == SnapshotStatus.FAILED || snapshot?.isStaleAt(nowMs, staleAfterMs) == true
+            val nextReset = snapshot?.windows?.minOfOrNull { it.resetAt?.takeIf { it > nowMs } ?: Long.MAX_VALUE }
+            val old = cache.rows[id]
+            val row = if (old != null && old.entry == entry && old.nextReset == nextReset && old.stale == stale) old
+                else {
+                    val lines = text.windowLines(entry, mode, nowMs, zone, stale)
+                    work?.invoke(OverviewWork.GROUP)
+                    PreparedWindows(entry, nextReset, stale, lines.groupBy { it.group })
+                }
+            id to row
+        }.also { cache.rows = it }
+    }
+}
+
+/** Between these boundaries absolute stamps, the refresh estimate, mood and validity are identical. */
+@Composable
+internal fun rememberRowTime(usage: AccountUsage, nowMs: Long, zone: ZoneId, interval: Int, staleAfterMs: Long): Long {
+    val snapshot = usage.snapshot
+    val estimate = RefreshEstimate(snapshot?.lastAttemptAt, interval, usage.backgroundNotBefore, nowMs)
+    val nextReset = snapshot?.windows?.minOfOrNull { it.resetAt?.takeIf { it > nowMs } ?: Long.MAX_VALUE }
+    return remember(usage, zone, nextLocalDayStart(nowMs, zone), nextReset, snapshot?.isStaleAt(nowMs, staleAfterMs),
+        estimate.nextAt, estimate.cooldownUntil) { nowMs }
+}
 
 /**
  * The List card. Each row is its own lazy item, so a row that moves in the rank takes the list's
@@ -308,10 +450,12 @@ private fun listWindowLines(entries: List<OverviewEntry>, state: UsageUiState, n
  */
 private fun LazyListScope.accountList(
     entries: List<OverviewEntry>,
-    state: UsageUiState,
+    showTier: Boolean,
+    interval: Int,
+    refreshing: Boolean,
     nowMs: Long,
     zone: ZoneId,
-    lines: Map<String, List<WindowLine>>,
+    lines: Map<String, PreparedWindows>,
     columns: GridColumns,
     listMotion: UsageMotion,
     onRefresh: () -> Unit,
@@ -333,14 +477,22 @@ private fun LazyListScope.accountList(
         contentType = { _, _ -> "overview-account" }) { index, entry ->
         val first = index == 0
         val last = index == entries.lastIndex
-        val shape = RoundedCornerShape(
-            topStart = if (first) CardRadius else 0.dp, topEnd = if (first) CardRadius else 0.dp,
-            bottomStart = if (last) CardRadius else 0.dp, bottomEnd = if (last) CardRadius else 0.dp,
-        )
+        val shape = remember(first, last) {
+            RoundedCornerShape(
+                topStart = if (first) CardRadius else 0.dp, topEnd = if (first) CardRadius else 0.dp,
+                bottomStart = if (last) CardRadius else 0.dp, bottomEnd = if (last) CardRadius else 0.dp,
+            )
+        }
         Column(itemMotion(listMotion).padding(top = if (first) BlockGap else 0.dp)) {
             if (!first) Box(Modifier.fillMaxWidth().background(UsageColors.Surface).padding(horizontal = 16.dp)) { RuleDivider() }
             val id = entry.usage.account.localId
-            OverviewAccountRow(entry, state, nowMs, zone, lines.getValue(id), columns, shape, onRefresh) { onAccountClick(id) }
+            val row = lines.getValue(id)
+            val usage = row.entry.usage
+            val time = rememberRowTime(usage, nowMs, zone, interval, Severity.staleAfterMs(interval))
+            val retry = usage.snapshot?.status == SnapshotStatus.FAILED &&
+                usage.snapshot.connectionStatus != ConnectionStatus.RECONNECT_REQUIRED
+            OverviewAccountRow(usage, showTier, interval, time, zone, row.groups, columns,
+                shape, onRefresh.takeIf { retry }, retry && refreshing) { onAccountClick(id) }
         }
     }
 }
@@ -550,21 +702,23 @@ private fun Modifier.drawChipFill(color: androidx.compose.ui.graphics.Color, alp
  */
 @Composable
 private fun OverviewAccountRow(
-    entry: OverviewEntry,
-    state: UsageUiState,
+    usage: AccountUsage,
+    showTier: Boolean,
+    interval: Int,
     nowMs: Long,
     zone: ZoneId,
-    lines: List<WindowLine>,
+    groups: Map<String?, List<WindowLine>>,
     columns: GridColumns,
     shape: Shape,
     onRetry: (() -> Unit)? = null,
+    refreshing: Boolean = false,
     compact: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    val usage = entry.usage
+    LocalOverviewWork.current?.invoke(OverviewWork.ROW)
     val snapshot = usage.snapshot
     val expired = snapshot?.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
-    val severity = snapshot?.severityAt(nowMs, state.staleAfterMs) ?: Severity.STALE
+    val severity = snapshot?.severityAt(nowMs, Severity.staleAfterMs(interval)) ?: Severity.STALE
     val windows = snapshot?.windows.orEmpty()
     val interaction = remember { MutableInteractionSource() }
     Column(
@@ -587,7 +741,7 @@ private fun OverviewAccountRow(
             // Title and mark take the free width, so the chevron ends every row at the same x.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    usage.account.title(state.settings.showSubscriptionTier),
+                    usage.account.title(showTier),
                     Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = if (compact) 13.sp else 15.sp, lineHeight = if (compact) 18.sp else 20.sp),
@@ -600,14 +754,10 @@ private fun OverviewAccountRow(
                 Icon(AppIcons.ChevronRight, contentDescription = null, tint = UsageColors.Faint, modifier = Modifier.size(20.dp))
             }
         }
-        val indent = when {
-            LocalDensity.current.fontScale >= LargeTextFontScale -> 0.dp
-            compact -> 28.dp
-            else -> 38.dp
-        }
+        val indent = columns.indent
         Column(Modifier.padding(start = indent), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!compact) {
-                Text(usage.account.maskedEmail ?: usage.account.label,
+                Text(usage.account.overviewListLabel,
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Faint)
             }
             val message = storedStatusMessage(usage, nowMs, hasWindows = windows.isNotEmpty())
@@ -623,10 +773,10 @@ private fun OverviewAccountRow(
                     (severity == Severity.STALE || severity == Severity.ERROR || severity == Severity.UNKNOWN)) {
                     Text(stringResource(SeverityPalette.labelRes(severity)), style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
                 }
-                WindowGrid(lines, columns)
+                WindowGrid(groups, columns)
             }
             if (expired) {
-                Text(stringResource(R.string.overview_sign_in_expired),
+                Text(stringResource(usage.account.signInLostRes),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.NegativeText)
             }
             if (windows.isNotEmpty() && message != null) {
@@ -643,11 +793,11 @@ private fun OverviewAccountRow(
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             if (!compact) {
-                Text(usageSyncStatus(usage, nowMs, state.settings.syncIntervalMinutes, zone),
+                Text(usageSyncStatus(usage, nowMs, interval, zone),
                     style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
             }
             if (snapshot?.status == SnapshotStatus.FAILED && !expired && onRetry != null) {
-                TextAction(stringResource(R.string.action_retry), onRetry, color = UsageColors.Muted, enabled = !state.isRefreshing)
+                TextAction(stringResource(R.string.action_retry), onRetry, color = UsageColors.Muted, enabled = !refreshing)
             }
         }
     }
@@ -662,7 +812,7 @@ private fun OverviewAccountRow(
 private fun AccountMark(usage: AccountUsage, expired: Boolean, size: Dp) {
     val mark = if (expired) Severity.ERROR else usage.snapshot?.quotaSeverity ?: Severity.UNKNOWN
     if (mark == Severity.HEALTHY || mark == Severity.UNKNOWN) return
-    val label = if (expired) stringResource(R.string.status_reconnect) else stringResource(SeverityPalette.labelRes(mark))
+    val label = if (expired) stringResource(usage.account.reconnectLabelRes) else stringResource(SeverityPalette.labelRes(mark))
     val color = SeverityPalette.accent(mark)
     Box(
         Modifier.size(size).semantics { contentDescription = label }
@@ -702,34 +852,34 @@ private class WindowLine(
  * stack instead of cutting a column (see [WindowLines]).
  */
 /** The window lines of one row, worked out once, so the card can size its columns from every row. */
-@Composable
-private fun windowLines(entry: OverviewEntry, state: UsageUiState, nowMs: Long, zone: ZoneId): List<WindowLine> {
+private fun WindowText.windowLines(
+    entry: OverviewEntry, mode: PercentDisplay, nowMs: Long, zone: ZoneId, stale: Boolean,
+): List<WindowLine> {
     val snapshot = entry.usage.snapshot ?: return emptyList()
     val expired = snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED
-    val stale = snapshot.status == SnapshotStatus.FAILED || snapshot.isStaleAt(nowMs, state.staleAfterMs)
-    val mode = state.settings.percentDisplay
     val other = if (mode == PercentDisplay.LEFT) PercentDisplay.USED else PercentDisplay.LEFT
-    val spokenSide = stringResource(percentSpokenClauseRes(mode))
-    val staleWord = stringResource(SeverityPalette.labelRes(Severity.STALE))
-    val conflictNote = stringResource(R.string.usage_conflicting_availability)
+    val spokenSide = resources.getString(percentSpokenClauseRes(mode))
+    val staleWord = resources.getString(SeverityPalette.labelRes(Severity.STALE))
+    val conflictNote = resources.getString(R.string.usage_conflicting_availability)
     return snapshot.windows.map { window ->
+        work?.invoke(OverviewWork.WINDOW)
         val validity = when {
             stale || expired -> ReadingValidity.STALE
             else -> window.readingValidity(stale = false, fetchedAt = snapshot.fetchedAt, nowMs = nowMs)
         }
         val severity = if (validity == ReadingValidity.CURRENT) window.severity else Severity.STALE
         val p = window.presentation(validity, mode)
-        val figure = percentFigureText(p.token)
-        val otherFigure = percentFigureText(window.presentation(validity, other).token)
-        val label = windowLabel(window)
+        val figure = percentFigure(p.token, resources)
+        val otherFigure = percentFigure(window.presentation(validity, other).token, resources)
+        val label = windowLabel(window, resources)
         val headline = window.id == entry.headlineWindowId
-        val stamp = resetStamp(window, validity, nowMs, zone)
+        val stamp = resetStamp(window, validity, nowMs, zone, locale, texts)
         // A pool's windows can share a label ("Weekly" in two pools), so the pool is spoken with it.
-        val amount = if (p.hasFigure) "$figure $spokenSide" else stringResource(SeverityPalette.labelRes(Severity.UNKNOWN))
+        val amount = if (p.hasFigure) "$figure $spokenSide" else resources.getString(SeverityPalette.labelRes(Severity.UNKNOWN))
         val reading = listOfNotNull(window.group, "$label, $amount").joinToString(", ")
-        val legends = segmentLegends(window)
+        val legends = segmentLegends(window, resources)
         val spoken = (listOfNotNull(
-            if (headline) stringResource(R.string.overview_headline_spoken, reading) else reading,
+            if (headline) resources.getString(R.string.overview_headline_spoken, reading) else reading,
             stamp,
             staleWord.takeIf { validity == ReadingValidity.STALE && !expired },
         ) + legends + listOfNotNull(conflictNote.takeIf { window.hasConflictingAvailability })).joinToString(", ")
@@ -737,9 +887,9 @@ private fun windowLines(entry: OverviewEntry, state: UsageUiState, nowMs: Long, 
             window = window, label = label, figure = figure, legends = legends, otherFigure = otherFigure,
             current = validity == ReadingValidity.CURRENT && !expired,
             figureColor = when {
-                !p.hasFigure || expired -> UsageColors.Faint
-                !headline -> UsageColors.Muted
-                else -> SeverityPalette.figureColor(severity)
+                !p.hasFigure || expired -> palette.Faint
+                !headline -> palette.Muted
+                else -> palette.figureColor(severity)
             },
             stamp = stamp, presentation = p, emphasised = headline && !expired, spoken = spoken,
         )
@@ -750,15 +900,14 @@ private fun windowLines(entry: OverviewEntry, state: UsageUiState, nowMs: Long, 
  * The widths, in px, of the widest label, figure and stamp across every row of the card. Each
  * row's grid takes at least these, so bars start and figures end in one column card-wide.
  */
-private class GridColumns(
+private data class GridColumns(
     val label: Int, val figure: Int, val stamp: Int, val compact: Boolean,
     val labelStyle: TextStyle, val headlineStyle: TextStyle, val figureStyle: TextStyle,
-) {
-    val gap = if (compact) 8.dp else 10.dp
-}
+    val indent: Dp, val gap: Dp, val available: Dp, val fits: Boolean,
+)
 
 @Composable
-private fun rememberGridColumns(lines: Collection<List<WindowLine>>, compact: Boolean = false): GridColumns {
+private fun rememberGridColumns(rows: Map<String, PreparedWindows>, widthPx: Int, compact: Boolean = false): GridColumns {
     val measurer = rememberTextMeasurer()
     val stampStyle = UsageType.Stamp
     val typography = MaterialTheme.typography
@@ -766,26 +915,51 @@ private fun rememberGridColumns(lines: Collection<List<WindowLine>>, compact: Bo
     val headlineStyle = labelStyle.copy(fontWeight = typography.labelMedium.fontWeight)
     val gridFigure = UsageType.GridFigure
     val figureStyle = if (compact) gridFigure.copy(fontSize = 11.sp, lineHeight = 14.sp) else gridFigure
-    fun width(text: String, style: TextStyle) = measurer.measure(text, style, maxLines = 1, softWrap = false).size.width
-    return with(LocalDensity.current) {
-        var label = (if (compact) 50.dp else 58.dp).roundToPx()
-        var figure = (if (compact) 34.dp else 42.dp).roundToPx()
-        var stamp = if (compact) 0 else 66.dp.roundToPx()
-        for (row in lines) for (line in row) {
-            label = maxOf(label, width(line.label, if (line.emphasised) headlineStyle else labelStyle))
-            // Reserve both sides so a mode flip never moves the bars or changes the stacking breakpoint.
-            figure = maxOf(figure, width(line.figure, figureStyle), width(line.otherFigure, figureStyle))
-            if (!compact && line.stamp != null) stamp = maxOf(stamp, width(line.stamp, stampStyle))
-        }
-        GridColumns(label, figure, stamp, compact, labelStyle, headlineStyle, figureStyle)
+    val work = LocalOverviewWork.current
+    val density = LocalDensity.current
+    val widths = remember(measurer, LocalConfiguration.current, work) {
+        android.util.LruCache<Pair<String, TextStyle>, Int>(512)
     }
+    fun width(text: String, style: TextStyle): Int {
+        val key = text to style
+        widths.get(key)?.let { return it }
+        work?.invoke(OverviewWork.WIDTH)
+        return measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.also { widths.put(key, it) }
+    }
+    val columns = remember(rows, widths, widthPx, density, compact, labelStyle, headlineStyle, figureStyle, stampStyle) {
+        with(density) {
+            var label = (if (compact) 50.dp else 58.dp).roundToPx()
+            var figure = (if (compact) 34.dp else 42.dp).roundToPx()
+            var stamp = if (compact) 0 else 66.dp.roundToPx()
+            for (row in rows.values) for (group in row.groups.values) for (line in group) {
+                label = maxOf(label, width(line.label, if (line.emphasised) headlineStyle else labelStyle))
+                // Reserve both sides so a mode flip never moves the bars or changes the stacking breakpoint.
+                figure = maxOf(figure, width(line.figure, figureStyle), width(line.otherFigure, figureStyle))
+                if (!compact && line.stamp != null) stamp = maxOf(stamp, width(line.stamp, stampStyle))
+            }
+            work?.invoke(OverviewWork.GRID_FIT)
+            val indent = when {
+                fontScale >= LargeTextFontScale -> 0.dp
+                compact -> 28.dp
+                else -> 38.dp
+            }
+            // Subtract each inset in pixels, just as LazyColumn and the row's padding modifiers do.
+            val padding = if (compact) 2 * 8.dp.roundToPx() else 4 * 16.dp.roundToPx()
+            val available = (widthPx - padding - indent.roundToPx()).coerceAtLeast(0)
+            val gap = if (compact) 8.dp else 10.dp
+            val gaps = if (compact) 2 else 3
+            val fits = label + 24.dp.roundToPx() + figure + stamp + gaps * gap.roundToPx() <= available
+            GridColumns(label, figure, stamp, compact, labelStyle, headlineStyle, figureStyle,
+                indent, gap, available.toDp(), fits)
+        }
+    }
+    return remember(columns) { columns }
 }
 
 @Composable
-private fun WindowGrid(lines: List<WindowLine>, columns: GridColumns) {
+private fun WindowGrid(groups: Map<String?, List<WindowLine>>, columns: GridColumns) {
     // Ungrouped windows first, as the account's own limits; then each pool under its name, so two
     // pools whose windows share a label ("Weekly") do not look alike.
-    val groups = lines.groupBy { it.group }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         groups[null]?.let { WindowLines(it, columns) }
         for ((group, pool) in groups) {
@@ -803,22 +977,14 @@ private fun WindowGrid(lines: List<WindowLine>, columns: GridColumns) {
  */
 @Composable
 private fun WindowLines(lines: List<WindowLine>, columns: GridColumns) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val available = maxWidth
-        val fits = with(LocalDensity.current) {
-            val gaps = if (columns.compact) 2 else 3
-            columns.label + 24.dp.roundToPx() + columns.figure + columns.stamp +
-                gaps * columns.gap.roundToPx() <= constraints.maxWidth
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (line in lines) {
-                key(line.id) {
-                    if (fits) GridLine(line, columns) else StackedLine(line, columns, available)
-                    if (line.legends.isNotEmpty()) {
-                        SegmentLegend(line.window, line.legends, Modifier.clearAndSetSemantics {}, current = line.current)
-                    }
-                    if (line.window.hasConflictingAvailability) ConflictingAvailabilityNote(Modifier.clearAndSetSemantics {})
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (line in lines) {
+            key(line.id) {
+                if (columns.fits) GridLine(line, columns) else StackedLine(line, columns, columns.available)
+                if (line.legends.isNotEmpty()) {
+                    SegmentLegend(line.window, line.legends, Modifier.clearAndSetSemantics {}, current = line.current)
                 }
+                if (line.window.hasConflictingAvailability) ConflictingAvailabilityNote(Modifier.clearAndSetSemantics {})
             }
         }
     }
@@ -933,11 +1099,28 @@ private fun StackedLine(line: WindowLine, columns: GridColumns, available: Dp) {
 
 @Composable
 internal fun resetStamp(window: UsageWindow?, validity: ReadingValidity, nowMs: Long, zone: ZoneId): String? {
-    val texts = rememberCountdownTexts()
-    val locale = currentLocale()
+    return resetStamp(window, validity, nowMs, zone, currentLocale(), rememberCountdownTexts())
+}
+
+private fun resetStamp(
+    window: UsageWindow?, validity: ReadingValidity, nowMs: Long, zone: ZoneId, locale: Locale, texts: CountdownTexts,
+): String? {
     return if (validity == ReadingValidity.RESET_DUE) texts.resetDue()
         else window?.resetAt?.let { Countdown.absoluteResetStamp(it, nowMs, zone, locale, texts) }
 }
+
+internal val ProviderAccount.overviewListLabel: String
+    get() = maskedEmail ?: label
+
+/** The short mark of an account whose sign-in is lost; a synced one is repaired on the server. */
+@get:StringRes
+internal val ProviderAccount.reconnectLabelRes: Int
+    get() = if (isCliProxy) R.string.status_sign_in_needed else R.string.status_reconnect
+
+/** The line beside the figures such an account keeps. */
+@get:StringRes
+internal val ProviderAccount.signInLostRes: Int
+    get() = if (isCliProxy) R.string.overview_sign_in_needed else R.string.overview_sign_in_expired
 
 @Composable
 internal fun usageErrorMessage(usage: AccountUsage, stored: String, nowMs: Long): String =
@@ -952,6 +1135,9 @@ internal fun storedStatusMessage(usage: AccountUsage, nowMs: Long, hasWindows: B
     if (snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED &&
         stored == NotificationEvaluator.SIGN_IN_EXPIRED_MESSAGE) return null
     val text = usageErrorMessage(usage, stored, nowMs)
+    // The line about the needed sign-in already says that the figures are the last known ones.
+    if (snapshot.connectionStatus == ConnectionStatus.RECONNECT_REQUIRED &&
+        stored == CliProxyMessage.SIGN_IN_REQUIRED.sentence) return text
     return when (snapshot.status) {
         SnapshotStatus.PARTIAL -> stringResource(R.string.error_partial_update, text)
         SnapshotStatus.FAILED -> if (hasWindows) stringResource(R.string.error_showing_last_known, text) else text
@@ -960,14 +1146,16 @@ internal fun storedStatusMessage(usage: AccountUsage, nowMs: Long, hasWindows: B
 }
 
 @Composable
-internal fun windowLabel(window: UsageWindow): String {
+internal fun windowLabel(window: UsageWindow): String = windowLabel(window, LocalResources.current)
+
+private fun windowLabel(window: UsageWindow, resources: Resources): String {
     val appLabel = windowLabelRes(window.label, window.category, window.scope)
     return when {
         window.scope != UsageScope.GLOBAL -> window.label
-        appLabel != null -> stringResource(appLabel)
-        window.group != null && window.category == WindowCategory.FIVE_HOUR -> stringResource(R.string.window_label_five_hour)
-        window.group != null && window.category == WindowCategory.WEEKLY -> stringResource(R.string.window_label_weekly)
-        window.group != null && window.category == WindowCategory.MONTHLY -> stringResource(R.string.window_label_monthly)
+        appLabel != null -> resources.getString(appLabel)
+        window.group != null && window.category == WindowCategory.FIVE_HOUR -> resources.getString(R.string.window_label_five_hour)
+        window.group != null && window.category == WindowCategory.WEEKLY -> resources.getString(R.string.window_label_weekly)
+        window.group != null && window.category == WindowCategory.MONTHLY -> resources.getString(R.string.window_label_monthly)
         else -> window.label
     }
 }
@@ -980,6 +1168,7 @@ internal fun windowLabel(window: UsageWindow): String {
 private fun EmptyOverview(
     onAddAccount: () -> Unit,
     onAddCredit: () -> Unit,
+    onSyncCliProxy: () -> Unit,
     modifier: Modifier,
     hasCredits: Boolean,
     showAddCredit: Boolean,
@@ -998,6 +1187,8 @@ private fun EmptyOverview(
             stringResource(R.string.overview_add_account), onAddAccount, Modifier.fillMaxWidth(),
             leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) },
         )
+        InkButton(stringResource(R.string.overview_sync_cliproxy), onSyncCliProxy, Modifier.fillMaxWidth(),
+            leading = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp)) })
         if (showAddCredit) {
             OutlineButton(stringResource(R.string.overview_track_credit), onAddCredit, Modifier.fillMaxWidth())
         }

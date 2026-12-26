@@ -123,6 +123,44 @@ final class UsageTrendsTests: XCTestCase {
         }
     }
 
+    func testChartsReuseDailyTotalsWithoutFreezingForecastOrFutureReadings() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = now.addingTimeInterval(7200)
+        let window = UsageWindow(id: "a", label: "a", category: .other, usedPercent: 80,
+            periodSeconds: nil, resetAt: reset, exhausted: false)
+        let snapshot = UsageSnapshot(accountID: "acct", fetchedAt: now, status: .ok, windows: [window])
+        let samples = [40.0, 60, 80].enumerated().map { index, used in
+            UsageSample(windowID: "a", fetchedAt: now.addingTimeInterval(Double(index - 2) * 600),
+                resetAt: reset, usedPercent: used)
+        }
+        let charts = await HistoryCharts(snapshot: snapshot, retained: samples)
+        let early = try await charts.values(at: now.addingTimeInterval(-1), calendar: calendar)
+        XCTAssertEqual(early["a"]?.days.last?.percentagePoints, 20)
+        let current = try await charts.values(at: now, calendar: calendar)
+        XCTAssertEqual(current["a"]?.days.last?.percentagePoints, 40)
+        XCTAssertEqual(current["a"]?.estimate, now.addingTimeInterval(600))
+        for _ in 0..<21 {
+            let repeated = try await charts.values(at: now, calendar: calendar)
+            XCTAssertEqual(repeated, current)
+        }
+        let forecastCount = await charts.forecasts
+        XCTAssertEqual(forecastCount, 2)
+        let expired = try await charts.values(at: now.addingTimeInterval(600), calendar: calendar)
+        XCTAssertNil(expired["a"]?.estimate)
+        XCTAssertEqual(expired["a"]?.days, current["a"]?.days)
+        let dailyCount = await charts.dailyCalculations
+        XCTAssertEqual(dailyCount, 2)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let shifted = try await charts.values(at: now, calendar: calendar)
+        XCTAssertEqual(shifted["a"]?.days.last?.day, calendar.startOfDay(for: now))
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: now))
+        let next = try await charts.values(at: tomorrow, calendar: calendar)
+        XCTAssertEqual(next["a"]?.days.last?.day, calendar.startOfDay(for: tomorrow))
+        XCTAssertNil(next["a"]?.days.last?.percentagePoints)
+    }
+
     func testRetentionKeepsOnlyDistinctCurrentObservationsAndBoundsDenseHistories() throws {
         let table = try vectors()
         let rule = table.retention

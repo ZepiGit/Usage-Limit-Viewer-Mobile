@@ -37,7 +37,9 @@ public actor AccountRepository {
                 resetCreditCount: result.resetCreditCount,
                 applicableResetCreditCount: result.applicableResetCreditCount,
                 errorMessage: result.errorMessage,
-                connectionStatus: result.connectionStatus)
+                // Beside such a sentence the answer says nothing about the sign-in on the server.
+                connectionStatus: StoredMessage.comesFromCliProxy(result.errorMessage)
+                    ? previous?.connectionStatus ?? .unknown : result.connectionStatus)
             snapshot = reading
             if account.provider == .claude, pendingResetConfirmationAt == nil,
                !reading.confirmedResetWindowIDs(previous: previous).isEmpty {
@@ -54,6 +56,14 @@ public actor AccountRepository {
             retainHistory(adding: UsageTrends.samples(snapshot: reading), at: time)
         }
 
+        /// Takes over `new`, which has this row's id.
+        mutating func resave(_ new: ProviderAccount) {
+            let changesSides = account.isCliProxy != new.isCliProxy
+            account = AccountRepository.resaved(new, over: account)
+            // The last reading was made with the other sign-in, the app's own or the server's.
+            if changesSides { snapshot = snapshot?.withoutConnection() }
+        }
+
         mutating func retainHistory(adding new: [UsageSample] = [], at time: Date) {
             guard samples != nil || !new.isEmpty else { return }
             let kept = UsageTrends.retained(samples: (samples ?? []) + new, now: time)
@@ -64,7 +74,11 @@ public actor AccountRepository {
     private let fileURL: URL
     private let now: @Sendable () -> Date
     private var records: [String: Stored] = [:]
+    private var encodedRows: [String: Data] = [:]
+    private(set) var rowEncodings = 0
     private var isLoaded = false
+    /// How often the file was replaced. Only the tests read it.
+    private(set) var writes = 0
     /// Set while the file exists and could not be read or decoded. Cleared by a successful load.
     private var lastLoadFailure: AccountStoreError?
 
@@ -116,9 +130,12 @@ public actor AccountRepository {
 
     // MARK: - Reading
 
+    // Every read leaves out the accounts a CLIProxyAPI server disabled or dropped, except
+    // `allUsage()`.
+
     public func accounts() -> [ProviderAccount] {
         ensureLoaded()
-        return ordered().map(\.account)
+        return visible().map(\.account)
     }
 
     public func usage() -> [AccountUsage] {
@@ -137,15 +154,30 @@ public actor AccountRepository {
         return orderedUsage()
     }
 
+    /// `checkedUsage()` with the hidden accounts, for whoever changes the register as a whole:
+    /// the server's list, a sign-in, a backup.
+    func allUsage() throws -> [AccountUsage] {
+        try requireLoaded()
+        return ordered().map(Self.reading)
+    }
+
     private func orderedUsage() -> [AccountUsage] {
-        ordered().map {
-            AccountUsage(account: $0.account, snapshot: $0.snapshot, automaticSyncNotBefore: $0.automaticSyncNotBefore)
-        }
+        visible().map(Self.reading)
+    }
+
+    private static func reading(_ stored: Stored) -> AccountUsage {
+        AccountUsage(
+            account: stored.account, snapshot: stored.snapshot, automaticSyncNotBefore: stored.automaticSyncNotBefore)
+    }
+
+    private func visible() -> [Stored] {
+        ordered().filter { !$0.account.isCliProxyHidden }
     }
 
     public func history(accountID: String) throws -> [UsageSample] {
         try requireLoaded()
-        guard let samples = records[accountID]?.samples else { return [] }
+        guard let stored = records[accountID], !stored.account.isCliProxyHidden,
+              let samples = stored.samples else { return [] }
         return UsageTrends.retained(samples: samples, now: now())
     }
 
@@ -182,10 +214,7 @@ public actor AccountRepository {
         var stored: Stored
         if let existing = records[account.id] {
             stored = existing
-            stored.account = account.with(instanceID: existing.account.instanceID)
-            if let success = existing.account.lastSuccessfulSync, success != account.lastSuccessfulSync {
-                stored.account = stored.account.withSync(plan: account.plan, lastSuccessfulSync: success)
-            }
+            stored.resave(account)
         } else {
             stored = Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
         }
@@ -193,6 +222,39 @@ public actor AccountRepository {
         if let initialUsage { stored.record(initialUsage, at: time ?? now()) }
         updated[account.id] = stored
         try persist(updated)
+    }
+
+    /// `account` as the row that already holds it stores it.
+    private static func resaved(_ account: ProviderAccount, over existing: ProviderAccount) -> ProviderAccount {
+        let kept = account.with(instanceID: existing.instanceID)
+        guard let success = existing.lastSuccessfulSync, success != account.lastSuccessfulSync else { return kept }
+        return kept.withSync(plan: account.plan, lastSuccessfulSync: success)
+    }
+
+    /// Saves and deletes several accounts in one file replacement, or changes nothing. A saved
+    /// account that exists keeps its instance, reading, history and place.
+    ///
+    /// - Parameter signedIn: saved accounts whose sign-in works by now, so that an earlier reading must
+    ///   not ask for a new one any more.
+    func merge(
+        _ accounts: [ProviderAccount], removing ids: [String] = [], signedIn: Set<String> = []
+    ) throws {
+        try requireLoaded()
+        var updated = records
+        var isChanged = false
+        for id in ids where updated.removeValue(forKey: id) != nil { isChanged = true }
+        for account in accounts {
+            var stored = updated[account.id]
+                ?? Stored(account: account.with(instanceID: UUID().uuidString), snapshot: nil, sortOrder: nil)
+            let previous = stored
+            stored.resave(account)
+            if signedIn.contains(account.id) { stored.snapshot = stored.snapshot?.withoutNeededSignIn() }
+            guard updated[account.id] == nil || stored.account != previous.account
+                || stored.snapshot != previous.snapshot else { continue }
+            updated[account.id] = stored
+            isChanged = true
+        }
+        if isChanged { try persist(updated) }
     }
 
     /// Restore metadata and order without replacing locally measured usage or cooldowns.
@@ -234,21 +296,46 @@ public actor AccountRepository {
     /// two apart, which it could not if the windows were simply gone.
     public func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date? = nil,
                        accountInstanceID: String? = nil) throws {
+        try record(outcome, at: time, accountCreatedAt: accountCreatedAt,
+                   accountInstanceID: accountInstanceID, synced: nil)
+    }
+
+    /// - Parameter synced: whether the reading came through the CLIProxyAPI server. It is dropped
+    ///   when the account has changed sides since, because it says nothing about the other one.
+    func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date?,
+                accountInstanceID: String?, synced: Bool?) throws {
+        let reading = SyncReading(
+            outcome: outcome, time: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID)
+        try record([reading], synced: synced)
+    }
+
+    /// Records several readings in one file replacement. One that no longer applies is left out;
+    /// without any that does, nothing is written.
+    func record(_ readings: [SyncReading], synced: Bool?) throws {
         try requireLoaded()
         var updated = records
-        switch outcome {
-        case .success(let accountID, let result):
-            guard var stored = updated[accountID],
-                  accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
-                    && stored.account.instanceID == accountInstanceID) else { return }
+        var reusable = encodedRows
+        var isChanged = false
+        for reading in readings where Self.apply(reading, synced: synced, to: &updated) {
+            isChanged = true
+            reusable[reading.outcome.accountID] = nil
+        }
+        if isChanged { try persist(updated, reusing: reusable) }
+    }
+
+    /// Returns false, with `updated` as it was, when the reading is about no account that is there now.
+    private static func apply(_ reading: SyncReading, synced: Bool?, to updated: inout [String: Stored]) -> Bool {
+        let time = reading.time
+        guard var stored = updated[reading.outcome.accountID],
+              synced == nil || stored.account.isCliProxy == synced,
+              reading.accountCreatedAt == nil || (stored.account.createdAt == reading.accountCreatedAt
+                && stored.account.instanceID == reading.accountInstanceID) else { return false }
+        switch reading.outcome {
+        case .success(_, let result):
             stored.record(result, at: time)
-            updated[accountID] = stored
 
         case .failure(let accountID, let message), .rateLimited(let accountID, let message, _):
-            guard var stored = updated[accountID],
-                  accountCreatedAt == nil || (stored.account.createdAt == accountCreatedAt
-                    && stored.account.instanceID == accountInstanceID) else { return }
-            if case .rateLimited(_, _, let retryAfter) = outcome {
+            if case .rateLimited(_, _, let retryAfter) = reading.outcome {
                 stored.automaticSyncNotBefore = RateLimitCooldown.deadline(from: time, retryAfter: retryAfter)
             }
             let previous = stored.snapshot
@@ -264,13 +351,14 @@ public actor AccountRepository {
                 resetCreditCount: previous?.resetCreditCount,
                 applicableResetCreditCount: previous?.applicableResetCreditCount,
                 errorMessage: message,
-                connectionStatus: Self.connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
+                connectionStatus: reading.keepsConnection
+                    ? previous?.connectionStatus ?? .unknown
+                    : connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
                 lastAttemptAt: time)
             stored.retainHistory(at: time)
-            updated[accountID] = stored
         }
-
-        try persist(updated)
+        updated[reading.outcome.accountID] = stored
+        return true
     }
 
     /// The connection state a failed read leaves. An expired sign-in asks for a new one. A refused
@@ -278,43 +366,43 @@ public actor AccountRepository {
     /// asked for no longer holds: an earlier build stored every 403 as an expired sign-in.
     /// Anything else says nothing about the sign-in and keeps what was known.
     private static func connectionStatus(afterFailure message: String, previous: ConnectionStatus?) -> ConnectionStatus {
+        if message == CliProxyMessage.signInRequired.text { return .reconnectRequired }
         if ConnectionStatus.legacy(status: .failed, message: message) == .reconnectRequired { return .reconnectRequired }
         if message == StoredMessage.accessDeniedMessage, previous == .reconnectRequired { return .unknown }
         return previous ?? .unknown
     }
 
     /// Clears all pending marks in the same atomic register replacement before returning them.
+    /// The mark of a hidden account is cleared too, so that its return does not celebrate an old reset.
     public func claimPendingResetConfirmations() throws -> Set<String> {
         try requireLoaded()
         var updated = records
         var claimed = Set<String>()
+        var isChanged = false
         for (id, var stored) in records where stored.pendingResetConfirmationAt != nil {
             stored.pendingResetConfirmationAt = nil
             updated[id] = stored
-            claimed.insert(id)
+            isChanged = true
+            if !stored.account.isCliProxyHidden { claimed.insert(id) }
         }
-        if !claimed.isEmpty { try persist(updated) }
+        if isChanged { try persist(updated) }
         return claimed
     }
 
-    /// Writes the order the user dragged the accounts into.
-    ///
-    /// The whole list is renumbered rather than two entries swapped, because a partial write
-    /// leaves an order that is neither the old one nor the new one — and the list is short
-    /// enough that renumbering it costs nothing.
-    ///
-    /// Ids this caller does not know about are left alone: an account added on another screen
-    /// while the overview was open keeps whatever place it had rather than being renumbered to
-    /// the front. Same rule as the Android repository.
-    public func reorder(ids: [String]) throws {
+    /// Renumber the whole register, leaving a hidden account in its slot even when it was
+    /// visible at the start of the drag. Return the previous order in case saving the flag fails.
+    @discardableResult
+    public func reorder(ids: [String]) throws -> [String] {
         try requireLoaded()
+        let before = ordered().map(\.account.id)
+        let visible = ids.filter { records[$0]?.account.isCliProxyHidden == false }
+        let order = OverviewOrder.manual(visible).applying(to: before, id: \.self)
         var updated = records
-        for (index, id) in ids.enumerated() {
-            guard var stored = updated[id] else { continue }
-            stored.sortOrder = index
-            updated[id] = stored
+        for (index, id) in order.enumerated() {
+            updated[id]?.sortOrder = index
         }
         try persist(updated)
+        return before
     }
 
     // MARK: - Persistence
@@ -329,17 +417,31 @@ public actor AccountRepository {
     ///
     /// There is deliberately no suspension point between the write and the commit, so no other
     /// call on this actor can observe the interval between them.
-    private func persist(_ updated: [String: Stored]) throws {
+    private func persist(_ updated: [String: Stored], reusing rows: [String: Data] = [:]) throws {
         let ordered = updated.values.sorted { Self.sortKey($0) < Self.sortKey($1) }
+        // Refresh commits each reply independently. Only that path knows which rows, including
+        // their histories, stayed untouched. All other mutations start with an empty cache.
+        let encoder = SnapshotJSON.encoder()
+        var encoded = rows
+        let parts = try ordered.map { row in
+            if let bytes = rows[row.account.id] { return bytes }
+            let bytes = try encoder.encode(row)
+            encoded[row.account.id] = bytes
+            rowEncodings += 1
+            return bytes
+        }
+        var data = Data(capacity: parts.reduce(2) { $0 + $1.count + 1 })
+        data.append(UInt8(ascii: "["))
+        for part in parts {
+            if data.count > 1 { data.append(UInt8(ascii: ",")) }
+            data.append(part)
+        }
+        data.append(UInt8(ascii: "]"))
+        try data.write(to: fileURL, options: ContainerFile.writingOptions)
 
-        // Atomic, because the widget process can be reading the same container while this
-        // writes. A half-written file decodes to nothing, and a list that empties itself
-        // occasionally is worse than one that lags.
-        try SnapshotJSON.encoder()
-            .encode(ordered)
-            .write(to: fileURL, options: ContainerFile.writingOptions)
-
+        encodedRows = encoded
         records = updated
+        writes += 1
     }
 
     /// What a read attempt found.
@@ -375,6 +477,17 @@ public actor AccountRepository {
     }
 }
 
+/// One outcome with the time it was made and the account it was made for.
+struct SyncReading: Sendable {
+    let outcome: SyncOutcome
+    let time: Date
+    /// Nil applies to whatever account has the id now.
+    let accountCreatedAt: Date?
+    let accountInstanceID: String?
+    /// For a failure without a usage request, which says nothing about the sign-in.
+    var keepsConnection = false
+}
+
 /// Why the account register could not be used.
 public enum AccountStoreError: Error, Equatable, Sendable {
     /// The file is present and could not be opened — data protection, or a transient I/O fault.
@@ -396,11 +509,35 @@ public struct RepositorySink: SyncSink {
     }
 
     public func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date, accountInstanceID: String?) async {
-        try? await repository.record(outcome, at: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID)
+        try? await repository.record(
+            outcome, at: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID, synced: false)
     }
 
     public func automaticSyncNotBefore(accountID: String) async -> TimeInterval? {
         await repository.automaticSyncNotBefore(accountID: accountID)
+    }
+}
+
+private extension UsageSnapshot {
+    /// The same reading, saying nothing about the sign-in it was made with.
+    func withoutConnection() -> UsageSnapshot {
+        UsageSnapshot(
+            accountID: accountID, fetchedAt: fetchedAt, status: status, windows: windows,
+            resetCredits: resetCredits, resetCreditCount: resetCreditCount,
+            applicableResetCreditCount: applicableResetCreditCount, errorMessage: nil,
+            connectionStatus: .unknown, lastAttemptAt: lastAttemptAt)
+    }
+
+    /// The same reading after the CLIProxyAPI server signed the account in again. Another failure it
+    /// tells of stays.
+    func withoutNeededSignIn() -> UsageSnapshot {
+        guard connectionStatus == .reconnectRequired else { return self }
+        return UsageSnapshot(
+            accountID: accountID, fetchedAt: fetchedAt, status: status, windows: windows,
+            resetCredits: resetCredits, resetCreditCount: resetCreditCount,
+            applicableResetCreditCount: applicableResetCreditCount,
+            errorMessage: errorMessage == CliProxyMessage.signInRequired.text ? nil : errorMessage,
+            connectionStatus: .unknown, lastAttemptAt: lastAttemptAt)
     }
 }
 

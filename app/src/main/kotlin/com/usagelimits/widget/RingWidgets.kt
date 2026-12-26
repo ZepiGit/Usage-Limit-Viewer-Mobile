@@ -108,7 +108,9 @@ private fun RingAccountRow(context: Context, group: List<WidgetAccount>, columns
                     }
                     val resources = context.resources
                     Text(when {
-                        account.requiresReauthentication -> resources.getString(R.string.status_reconnect)
+                        account.requiresReauthentication -> resources.getString(
+                            if (account.signInOnServer) R.string.status_sign_in_needed else R.string.status_reconnect,
+                        )
                         account.severity == Severity.EXHAUSTED && account.partialUpdate -> resources.getString(R.string.widget_ring_out_partial)
                         account.partialUpdate -> resources.getString(R.string.widget_ring_partial)
                         account.restrictions.isNotEmpty() -> resources.getString(R.string.widget_ring_limited, account.restrictions.joinToString())
@@ -183,6 +185,7 @@ internal fun ringDescription(resources: Resources, account: WidgetAccount, prese
         "${percentFigure(presentation.token, resources)} ${resources.getString(percentSpokenClauseRes(presentation.side))}"
     } else resources.getString(R.string.widget_ring_quota_unknown)
     val validity = when {
+        account.requiresReauthentication && account.signInOnServer -> R.string.status_sign_in_needed
         account.requiresReauthentication -> R.string.widget_ring_desc_reconnect
         account.severity == Severity.ERROR -> if (account.measured) R.string.widget_update_failed_last_known else R.string.widget_update_failed_no_data
         account.severity == Severity.STALE && window?.resetElapsed != true -> if (account.measured) R.string.widget_data_out_of_date else R.string.widget_not_read_yet

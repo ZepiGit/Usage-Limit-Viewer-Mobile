@@ -57,7 +57,10 @@ enum BackgroundRefresh {
         schedule(after: minutes)
 
         let refresh = Task {
-            _ = try await container.refresh(automatic: true)
+            // The time can run out while a CLIProxyAPI server does not answer.
+            try await container.refreshWithReport(for: .automatic) { _ in
+                try? await NotificationScheduler.deliver(from: container)
+            }
         }
 
         // The system's warning that time is up. Cancelling lets the sync engine unwind — with
@@ -65,11 +68,9 @@ enum BackgroundRefresh {
         // because abandoning one between the rotation and the save loses the account.
         task.expirationHandler = { refresh.cancel() }
 
-        let refreshed = (try? await refresh.value) != nil
+        let refreshed = (try? await refresh.value)?.accountsNotStored == false
         // Keep delivery outside the cancelled task so it can claim alerts from recorded readings.
-        let delivered = (try? await container.deliverNotifications(texts: LocalizedNotificationTexts()) {
-            await NotificationScheduler.post($0)
-        }) != nil
+        let delivered = (try? await NotificationScheduler.deliver(from: container)) != nil
         // Reporting honestly matters: iOS uses the success rate to decide how often to run this
         // app again, so claiming success after a failed refresh buys nothing and claiming
         // failure after a good one costs future runs.

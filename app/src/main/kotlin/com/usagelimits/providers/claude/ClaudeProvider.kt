@@ -1,6 +1,8 @@
 package com.usagelimits.providers.claude
 
 import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.cliproxy.CliProxyAttributes
+import com.usagelimits.core.cliproxy.CliProxyProtocol
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.ProviderId
@@ -229,6 +231,9 @@ class ClaudeProvider(
             displayName = JsonSupport.string(account, "display_name", "displayName")
                 ?: JsonSupport.string(account, "full_name", "fullName"),
             plan = ClaudeUsageParser.parsePlan(payload),
+            // One account has separate limits in each of its organizations.
+            attributes = CliProxyProtocol.text(JsonSupport.obj(payload, "organization"), "uuid")
+                ?.let { mapOf(CliProxyAttributes.WORKSPACE to it) }.orEmpty(),
         )
     }
 

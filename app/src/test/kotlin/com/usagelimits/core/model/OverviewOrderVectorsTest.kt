@@ -2,6 +2,7 @@ package com.usagelimits.core.model
 
 import com.usagelimits.core.database.AccountUsage
 import com.usagelimits.feature.UsageUiState
+import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.widget.WidgetDataBuilder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -102,10 +103,12 @@ class OverviewOrderVectorsTest {
     private fun List<AccountUsage>.ids() = map { it.account.localId }
 
     @Test
-    fun `Overview shows every vector in the expected automatic order`() {
+    fun `Overview follows the selected order for every vector`() {
         for (vector in parse(file.readText())) {
             val accounts = vector.accounts.map(Account::toUsage)
             assertEquals(vector.name, vector.expected.automatic, UsageUiState(accounts).overviewAccountsAt(vector.now).ids())
+            val manual = UsageUiState(accounts, AppSettings(accountsManuallyOrdered = true))
+            assertEquals(vector.name, vector.expected.stored, manual.overviewAccountsAt(vector.now).ids())
         }
     }
 
@@ -113,11 +116,13 @@ class OverviewOrderVectorsTest {
     fun `All accounts ranks like Overview, Provider keeps the stored order and Custom its saved one`() {
         for (vector in parse(file.readText())) {
             val accounts = vector.accounts.map(Account::toUsage)
-            fun widget(scope: WidgetScope) = WidgetDataBuilder.build(accounts, vector.now, scope, null, ProviderId.CODEX.id,
-                customAccountIds = vector.custom).accounts.map { it.accountId }
-            assertEquals(vector.name, vector.expected.automatic, widget(WidgetScope.ALL_ACCOUNTS))
-            assertEquals(vector.name, vector.expected.stored, widget(WidgetScope.PROVIDER))
-            assertEquals(vector.name, vector.expected.custom, widget(WidgetScope.CUSTOM))
+            for (manual in listOf(false, true)) {
+                fun widget(scope: WidgetScope) = WidgetDataBuilder.build(accounts, vector.now, scope, null, ProviderId.CODEX.id,
+                    customAccountIds = vector.custom, accountsManuallyOrdered = manual).accounts.map { it.accountId }
+                assertEquals(vector.name, if (manual) vector.expected.stored else vector.expected.automatic, widget(WidgetScope.ALL_ACCOUNTS))
+                assertEquals(vector.name, vector.expected.stored, widget(WidgetScope.PROVIDER))
+                assertEquals(vector.name, vector.expected.custom, widget(WidgetScope.CUSTOM))
+            }
         }
     }
 

@@ -140,8 +140,8 @@ final class RefreshCoalescerTests: XCTestCase {
             transport: GatedTransport(gate: gate),
             now: { [now] in now })
         let announcements = Announcements()
-        let coalescer = RefreshCoalescer { automatic in
-            _ = try? await container.refresh(automatic: automatic)
+        let coalescer = RefreshCoalescer { origin in
+            _ = try? await container.refreshWithReport(for: origin)
             await announcements.record((try? await container.pendingNotifications()) ?? [])
         }
         return (container, coalescer, gate, announcements)
@@ -185,38 +185,40 @@ final class RefreshCoalescerTests: XCTestCase {
         }
     }
 
-    func testOnlyAnExplicitRequestMakesAQueuedPassManual() async throws {
+    /// Break `max` in `RefreshCoalescer.request`, by keeping the first origin: a pull to refresh that
+    /// joins the pass of a sign-in is not told about a failed server.
+    func testAQueuedPassRunsForTheHighestRequestItCovers() async throws {
         actor Origins {
-            var automatic: [Bool] = []
-            func append(_ value: Bool) { automatic.append(value) }
+            var all: [RefreshOrigin] = []
+            func append(_ value: RefreshOrigin) { all.append(value) }
         }
         await SerialScheduling.run {
             let gate = Gate()
             let origins = Origins()
-            let coalescer = RefreshCoalescer { automatic in
-                await origins.append(automatic)
+            let coalescer = RefreshCoalescer { origin in
+                await origins.append(origin)
                 await gate.hold()
             }
 
-            let first = await coalescer.request(automatic: true)
+            let first = await coalescer.request(.automatic)
             await SerialScheduling.settle()
-            let pendingAutomatic = await coalescer.request(automatic: true)
-            let pendingManual = await coalescer.request(automatic: false)
-            let stillAutomatic = await coalescer.request(automatic: true)
+            var requests = [first]
+            for origin in [RefreshOrigin.automatic, .signIn, .user, .signIn, .automatic] {
+                requests.append(await coalescer.request(origin))
+            }
             await SerialScheduling.settle()
-            let firstOrigin = await origins.automatic
-            XCTAssertEqual(firstOrigin, [true], "new requests must not change the running pass")
+            let firstOrigin = await origins.all
+            XCTAssertEqual(firstOrigin, [.automatic], "new requests must not change the running pass")
 
             await gate.release(1)
             await SerialScheduling.settle()
-            let last = await coalescer.request(automatic: true)
+            requests.append(await coalescer.request(.automatic))
+            requests.append(await coalescer.request(.signIn))
             await gate.release()
-            for request in [first, pendingAutomatic, pendingManual, stillAutomatic, last] {
-                await request.value
-            }
-            let sequence = await origins.automatic
-            XCTAssertEqual(sequence, [true, false, true],
-                "a manual request must survive coalescing without promoting later automatic work")
+            for request in requests { await request.value }
+            let sequence = await origins.all
+            XCTAssertEqual(sequence, [.automatic, .user, .signIn],
+                "the user's request must survive coalescing without promoting later work")
         }
     }
 
