@@ -228,7 +228,7 @@ internal object CliProxySignIn {
             val underAddress = stored.filter { isAddress(externalId) || isAddress(it.externalId) }
             val subjects = underAddress.map(::subjectOf)
             fun match(tier: CliProxyTier) = matchSubjects(listOf(signIn), subjects, listOf(tier)).single()
-            (match(CliProxyTier.STABLE_ID) ?: match(CliProxyTier.RESTORED_DIGEST))?.let { return underAddress[it] }
+            (match(CliProxyTier.STABLE_ID) ?: match(CliProxyTier.RESTORED_ADDRESS))?.let { return underAddress[it] }
             match(CliProxyTier.EMAIL)?.let { unlessInDoubt(underAddress[it]) }?.let { return it }
         }
         // (e)

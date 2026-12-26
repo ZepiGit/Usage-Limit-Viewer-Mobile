@@ -302,7 +302,7 @@ enum CliProxyAccounts {
 
         let unsigned = rows.filter { $0.kind == .unsigned }.map(CliProxySubject.init(row:))
         matchedRows.formUnion(
-            settle(unsigned, as: .synced, tiers: [.restoredDigest, .restoredMask] + CliProxyTier.match)
+            settle(unsigned, as: .synced, tiers: [.restoredDigest, .restoredAddress, .restoredMask] + CliProxyTier.match)
                 .map { CliProxyText($0.candidate.id) })
 
         // One of these groups is the undecided row's own account, and nothing says which. Added,
@@ -568,9 +568,11 @@ enum CliProxyKey: Hashable, Sendable {
 
 enum CliProxyTier: Sendable {
     case key, stableID, credential, email
-    /// The two extra tiers for unsigned rows, before the others. The digest is first, because two
-    /// members of a workspace can have the same masked address.
-    case restoredDigest, restoredMask
+    /// The three extra tiers for unsigned rows, before the others. The digest is first, because two
+    /// members of a workspace can have the same masked address, and because a Claude row with an id
+    /// and one with an address can name the same organization. `restoredAddress` is the digest of a
+    /// Claude row that is stored under its address and so has no id to compare.
+    case restoredDigest, restoredAddress, restoredMask
 
     /// The four MATCH tiers.
     static let match: [CliProxyTier] = [.key, .stableID, .credential, .email]
@@ -650,7 +652,7 @@ struct CliProxySubject: Sendable {
         return contradictsHints(of: other) || other.contradictsHints(of: self)
     }
 
-    /// Whether `other` is a candidate in this tier. For the two extra ones it is the unsigned row.
+    /// Whether `other` is a candidate in this tier. For the three extra ones it is the unsigned row.
     func fits(_ other: CliProxySubject, in tier: CliProxyTier) -> Bool {
         switch tier {
         case .key: return key != nil && key == other.key
@@ -661,11 +663,12 @@ struct CliProxySubject: Sendable {
             guard other.hintedDigest != nil, other.hintedDigest == ownDigest else { return false }
             switch identity.provider {
             case .codex: return workspace != nil && workspace == other.workspace
-            case .claude:
-                // A row stored under its address knows no id.
-                return other.stableID == nil ? fits(other, in: .email) : stableID == other.stableID
+            case .claude: return stableID != nil && stableID == other.stableID
             case .antigravity, .xai, .kimi, .devin, .meta, .zai, .opencode, .ollama, .minimax, .ccode: return false
             }
+        case .restoredAddress:
+            return identity.provider == .claude && other.stableID == nil && email != nil && email == other.email
+                && other.hintedDigest != nil && other.hintedDigest == ownDigest
         case .restoredMask:
             return identity.provider == .codex && workspace != nil && workspace == other.workspace
                 && other.hintedMask != nil && other.hintedMask == ownMask

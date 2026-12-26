@@ -546,8 +546,11 @@ internal enum class CliProxyTier {
     CREDENTIAL,
     EMAIL,
 
-    /** The two extra tiers for unsigned rows; see [RESTORED]. */
+    /** The three extra tiers for unsigned rows; see [RESTORED]. */
     RESTORED_DIGEST,
+
+    /** The digest of a Claude row that is stored under its address and so has no id to compare. */
+    RESTORED_ADDRESS,
     RESTORED_MASK;
 
     companion object {
@@ -556,9 +559,10 @@ internal enum class CliProxyTier {
 
         /**
          * For unsigned rows before [MATCH]. The digest comes first, because two members of a Codex
-         * workspace can have the same masked address.
+         * workspace can have the same masked address, and because a Claude row with an id and one
+         * with an address can name the same organization.
          */
-        val RESTORED = listOf(RESTORED_DIGEST, RESTORED_MASK)
+        val RESTORED = listOf(RESTORED_DIGEST, RESTORED_ADDRESS, RESTORED_MASK)
     }
 }
 
@@ -610,11 +614,11 @@ internal class CliProxySubject(
         CliProxyTier.EMAIL -> same(email, other.email)
         CliProxyTier.RESTORED_DIGEST -> same(other.hintedDigest, ownDigest) && when (identity.provider) {
             ProviderId.CODEX -> same(identity.workspace, other.identity.workspace)
-            // A row stored under its address has no id to compare.
-            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId) ||
-                (other.identity.stableId == null && same(email, other.email))
+            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId)
             else -> false
         }
+        CliProxyTier.RESTORED_ADDRESS -> identity.provider == ProviderId.CLAUDE &&
+            other.identity.stableId == null && same(email, other.email) && same(other.hintedDigest, ownDigest)
         CliProxyTier.RESTORED_MASK -> identity.provider == ProviderId.CODEX &&
             same(identity.workspace, other.identity.workspace) && same(other.hintedMask, ownMask)
     }

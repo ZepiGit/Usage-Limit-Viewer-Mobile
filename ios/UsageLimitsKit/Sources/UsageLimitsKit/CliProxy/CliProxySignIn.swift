@@ -156,7 +156,7 @@ enum CliProxySignIn {
                 return renamed[match]
             }
         }
-        let tiers: [CliProxyTier] = [.stableID, .email, .restoredDigest, .restoredMask]
+        let tiers: [CliProxyTier] = [.stableID, .email, .restoredDigest, .restoredAddress, .restoredMask]
         return only(rows.filter { row in
             guard row.kind == .synced else { return false }
             let synced = CliProxySubject(row: row)
@@ -224,7 +224,7 @@ enum CliProxySignIn {
             // one account can have been stored under the other of the two.
             let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
             let subjects = renamed.map(CliProxySubject.init(row:))
-            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID, .restoredDigest])[0] {
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID, .restoredAddress])[0] {
                 return renamed[match]
             }
             if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0],
