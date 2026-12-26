@@ -55,8 +55,8 @@ class AccountStorageRecoveryTest {
     private val dispatcher = StandardTestDispatcher()
     private val scope = TestScope(dispatcher)
     private val store = ViewModelStore()
-    private val reported = mutableListOf<Throwable>()
-    private val viewModelScope = CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, error -> reported += error })
+    private val reported = Channel<Throwable>(Channel.UNLIMITED)
+    private val viewModelScope = CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, error -> reported.trySend(error) })
     private var savedDisplay = PercentDisplay.LEFT
     private lateinit var db: UsageLimitsDatabase
     private lateinit var accounts: ControlledAccountReads
@@ -174,8 +174,9 @@ class AccountStorageRecoveryTest {
         val known = vm.state.first { it.loaded && it.accounts.isNotEmpty() && it.settings.percentDisplay == PercentDisplay.USED }
         val failure = IllegalStateException("Synthetic credit read failure")
         creditReads.send(Result.failure(failure))
-        runCurrent()
-        val reportedFailure = reported.single()
+        // The view model reports it only after its reads on background threads have stopped.
+        val reportedFailure = reported.receive()
+        assertTrue("reported once", reported.tryReceive().isFailure)
         assertEquals(failure.javaClass, reportedFailure.javaClass)
         assertEquals(failure.message, reportedFailure.message)
         // Coroutine stack-trace recovery can copy the exception, keeping the original as its cause.

@@ -32,7 +32,8 @@ class SkippedUpdateTest {
         val scope = CoroutineScope(job + StandardTestDispatcher(testScheduler))
         try {
             val file = File(settingsFiles.root, "usage_limits_settings.preferences_pb")
-            val store = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { file })
+            // Decoding shares the test's scheduler; otherwise a late emission would go unnoticed.
+            val store = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { file }, StandardTestDispatcher(testScheduler))
             store.settings.test {
                 val before = awaitItem()
 
