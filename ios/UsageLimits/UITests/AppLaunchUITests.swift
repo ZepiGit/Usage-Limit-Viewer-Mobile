@@ -819,7 +819,7 @@ final class AppLaunchUITests: XCTestCase {
             let sync = app.buttons["overview-sync-cliproxy"]
             XCTAssertTrue(add.waitForExistence(timeout: 10))
             XCTAssertFalse(app.buttons["overview-reorder"].exists)
-            XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+            XCTAssertTrue(scrollTo(sync, in: app, towardStart: false, requireFullyVisible: true))
             XCTAssertEqual(sync.label, "Sync CLIProxyAPI")
             XCTAssertGreaterThanOrEqual(sync.frame.minY, add.frame.maxY)
             sync.tap()
@@ -1318,6 +1318,10 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
         XCTAssertTrue(app.textFields["cliproxy-address"].waitForExistence(timeout: 10))
+        // The form returns before removal finishes. Connect is enabled only after the store settles.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
+                                              object: app.buttons["cliproxy-connect"])
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         XCTAssertFalse(app.staticTexts["cliproxy-server"].exists)
     }
 
@@ -1329,7 +1333,7 @@ final class AppLaunchUITests: XCTestCase {
         let page = app.navigationBars["CLIProxyAPI"]
         let overview = app.navigationBars["Overview"]
         XCTAssertTrue(empty.waitForExistence(timeout: 10))
-        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false, requireFullyVisible: true))
         sync.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         let address = app.textFields["cliproxy-address"]
@@ -1354,10 +1358,11 @@ final class AppLaunchUITests: XCTestCase {
             XCTAssertTrue(scrollTo(row, in: app), provider)
         }
 
-        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false))
+        XCTAssertTrue(scrollTo(sync, in: app, towardStart: false, requireFullyVisible: true))
         sync.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         removeCliProxy(in: app)
+        XCTAssertFalse(overview.exists)
         XCTAssertTrue(page.exists)
         page.buttons.firstMatch.tap()
         XCTAssertTrue(overview.waitForExistence(timeout: 10))
@@ -1365,7 +1370,7 @@ final class AppLaunchUITests: XCTestCase {
     }
 
     func testSyncedAccountDetailPointsToCliProxyInsteadOfReconnecting() {
-        let app = launch(["-fixture-cliproxy"])
+        let app = launch(["-fixture-cliproxy", "-cliproxy-connected"])
         defer { app.terminate() }
         let row = app.buttons["overview-account-codex:fixture"]
         XCTAssertTrue(scrollTo(row, in: app))
@@ -1378,8 +1383,28 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertTrue(remove.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Reconnect account"].exists)
         remove.tap()
-        XCTAssertTrue(app.staticTexts["The account stays away until you restore it in Settings under CLIProxyAPI. Nothing changes on the server."]
-            .waitForExistence(timeout: 10))
+        let explanation = app.staticTexts["The account stays away until you restore it in Settings under CLIProxyAPI. Nothing changes on the server."]
+        XCTAssertTrue(explanation.waitForExistence(timeout: 10))
+        // As a popover the dialog has no Cancel button; a tap beside it cancels.
+        let cancel = app.buttons["Cancel"]
+        if cancel.exists {
+            cancel.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.9)).tap()
+        }
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: explanation)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+
+        let link = app.buttons["account-open-cliproxy"]
+        XCTAssertTrue(scrollTo(link, in: app, requireFullyVisible: true))
+        link.tap()
+        let page = app.navigationBars["CLIProxyAPI"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        removeCliProxy(in: app)
+        XCTAssertTrue(page.exists)
+        page.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Account details"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Account unavailable"].waitForExistence(timeout: 10))
     }
 
     func testUnreadableRegisterDetailDoesNotClaimAccountWasRemoved() throws {

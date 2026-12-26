@@ -44,6 +44,7 @@ struct AccountDetailScreen: View {
             .padding(16)
             .readableWidth()
         }
+        .navigationDestination(for: OverviewRoute.self) { $0.destination }
         .hoorayViewport("detail")
         .background(colors.ground)
         .refreshable { await store.refresh() }
@@ -221,7 +222,7 @@ private struct AccountSummaryCard: View {
                         ? nil : { Task { await store.refresh() } })
             }
             if isCliProxy, snapshot?.connectionStatus == .reconnectRequired {
-                NavigationLink("Open CLIProxyAPI settings") { CliProxyScreen() }
+                NavigationLink("Open CLIProxyAPI settings", value: OverviewRoute.cliProxy)
                     .buttonStyle(TextActionStyle())
                     .accessibilityIdentifier("account-open-cliproxy")
             }

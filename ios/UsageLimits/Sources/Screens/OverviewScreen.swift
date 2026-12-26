@@ -4,6 +4,13 @@ import UsageLimitsKit
 enum OverviewRoute: Hashable {
     case manageCredits
     case cliProxy
+
+    @MainActor @ViewBuilder var destination: some View {
+        switch self {
+        case .manageCredits: CreditsScreen()
+        case .cliProxy: CliProxyScreen()
+        }
+    }
 }
 
 struct OverviewScreen: View {
@@ -39,12 +46,7 @@ struct OverviewScreen: View {
             }
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: OverviewRoute.self) { route in
-                switch route {
-                case .manageCredits: CreditsScreen()
-                case .cliProxy: CliProxyScreen()
-                }
-            }
+            .navigationDestination(for: OverviewRoute.self) { $0.destination }
             .marketingDemoLabel()
             .toolbar {
                 if canArrange {

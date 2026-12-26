@@ -64,6 +64,14 @@ enum CliProxyFixture {
     private actor Service: CliProxyService {
         private var current = CliProxyState()
 
+        init() {
+            if ProcessInfo.processInfo.arguments.contains("-cliproxy-connected") {
+                current = CliProxyState(address: "https://proxy.example.test", outcome: .complete, accounts: [
+                    CliProxyAccountEntry(id: "codex:fixture", provider: .codex, maskedEmail: nil, status: .needsSignIn)
+                ])
+            }
+        }
+
         func state() -> CliProxyState { current }
 
         func connect(address: String, key: String) -> CliProxyConnectResult {
@@ -85,7 +93,10 @@ enum CliProxyFixture {
 
         func test() -> CliProxyOutcome? { current.outcome }
 
-        func removeServer() { current = CliProxyState() }
+        func removeServer() async throws {
+            try await UsageStore.sharedContainer?.cliProxy.removeServer()
+            current = CliProxyState()
+        }
 
         func restoreAccount(id: String) {
             current.accounts = current.accounts.map {
