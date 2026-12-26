@@ -97,6 +97,29 @@ final class AccountRepositoryTests: XCTestCase {
         XCTAssertEqual(usage.first?.snapshot?.fetchedAt, now)
     }
 
+    func testIndependentCommitsEncodeOnlyChangedRowsAndReopenInStoredOrder() async throws {
+        let seed = AccountRepository(directory: directory)
+        let ids = (0..<21).map { "account-\($0)" }
+        try await seed.merge(ids.map { account($0) })
+        try await seed.reorder(ids: ids.reversed())
+        let time = now
+        let store = AccountRepository(directory: directory, now: { time })
+        for (index, id) in ids.enumerated() {
+            try await store.record(.success(accountID: id, result: result(Double(index))), at: now)
+            let disk = AccountRepository(directory: directory, now: { time })
+            let saved = try await disk.checkedUsage()
+            XCTAssertEqual(saved.map(\.account.id), ids.reversed())
+            let committed = try await store.checkedUsage()
+            XCTAssertEqual(saved, committed)
+            let samples = try await disk.history(accountID: id)
+            XCTAssertEqual(samples.map(\.usedPercent), [Double(index)])
+        }
+        let writes = await store.writes
+        let encodings = await store.rowEncodings
+        XCTAssertEqual(writes, 21)
+        XCTAssertEqual(encodings, 21 + 20)
+    }
+
     func testAPlanReportedBySyncIsRemembered() async throws {
         // The provider is the authority on which plan an account is on, and it only says so
         // during a sync. Discarding it means the subtitle stays blank for ever.

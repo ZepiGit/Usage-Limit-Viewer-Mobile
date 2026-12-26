@@ -9,11 +9,11 @@ struct OverviewOrderList: View {
     @State private var hasMoved = false
 
     let glance: GlanceSnapshot
+    let entries: [OverviewProjection.Entry]
     let startingOrder: [String]
     let finish: () -> Void
 
     var body: some View {
-        let entries = glance.overview(filter: .all, at: store.now, in: store.timeZone).accounts
         let rows = hasMoved ? glance.accounts : OverviewOrder.manual(startingOrder).applying(to: glance.accounts, id: \.id)
         let order = rows.map(\.id)
         let identities = OverviewProjection.sameProviderIdentities(in: entries)

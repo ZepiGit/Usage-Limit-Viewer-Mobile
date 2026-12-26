@@ -18,16 +18,17 @@ struct OverviewScreen: View {
     let openAccount: (String) -> Void
 
     var body: some View {
-        let glance = store.glance
+        let presentation = store.overview(store.settings.overviewLayout == .list ? filter : .all)
+        let glance = presentation.glance
         let canArrange = store.hasLoaded && glance.accounts.count >= 2
         return NavigationStack {
             Group {
                 if let arrangement, canArrange {
-                    OverviewOrderList(glance: glance, startingOrder: arrangement) {
+                    OverviewOrderList(glance: glance, entries: presentation.all.accounts, startingOrder: arrangement) {
                         self.arrangement = nil
                     }
                 } else {
-                    overview(glance)
+                    overview(presentation)
                         .refreshable { await store.refresh() }
                 }
             }
@@ -44,7 +45,7 @@ struct OverviewScreen: View {
                         } else {
                             Button("Reorder") {
                                 filter = .all
-                                arrangement = glance.overviewOrderedAccounts(at: store.now).map(\.id)
+                                arrangement = presentation.all.accounts.map(\.id)
                             }
                             .accessibilityIdentifier("overview-reorder")
                         }
@@ -72,10 +73,11 @@ struct OverviewScreen: View {
         .onDisappear { arrangement = nil }
     }
 
-    private func overview(_ glance: GlanceSnapshot) -> some View {
+    private func overview(_ presentation: OverviewCache.Presentation) -> some View {
         let layout = store.settings.overviewLayout
-        let usageByID = Dictionary(store.accounts.lazy.map { ($0.account.id, $0) }, uniquingKeysWith: { _, later in later })
-        let projection = glance.overview(filter: layout == .list ? filter : .all, at: store.now, in: store.timeZone)
+        let glance = presentation.glance
+        let usageByID = presentation.usageByID
+        let projection = presentation.projection
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header(projection.header, attentionCount: projection.attentionCount)
@@ -259,7 +261,7 @@ struct OverviewScreen: View {
 
     private func accountList(_ rows: [OverviewProjection.Entry], staleAfter: TimeInterval,
                              usageByID: [String: AccountUsage]) -> some View {
-        UsageCard(padding: 0, spacing: 0) {
+        LazyLedger {
             if rows.isEmpty {
                 Text("No accounts match this filter.")
                     .usageFont(.body)
@@ -268,15 +270,17 @@ struct OverviewScreen: View {
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             }
             ForEach(rows) { row in
-                if row.id != rows.first?.id { LedgerDivider() }
-                Button { openAccount(row.id) } label: {
-                    OverviewAccountContent(entry: row, staleAfter: staleAfter, now: store.now,
-                        mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
-                        showSubscriptionTier: store.settings.showSubscriptionTier,
-                        syncStatus: usageByID[row.id].map { SyncStatus(usage: $0, store: store) })
+                VStack(spacing: 0) {
+                    if row.id != rows.first?.id { LedgerDivider() }
+                    Button { openAccount(row.id) } label: {
+                        OverviewAccountContent(entry: row, staleAfter: staleAfter, now: store.now,
+                            mode: store.settings.percentDisplay, calendar: store.presentationCalendar,
+                            showSubscriptionTier: store.settings.showSubscriptionTier,
+                            syncStatus: usageByID[row.id].map { SyncStatus(usage: $0, store: store) })
+                    }
+                    .buttonStyle(OverviewRowButtonStyle())
+                    .accessibilityIdentifier("overview-account-\(row.id)")
                 }
-                .buttonStyle(OverviewRowButtonStyle())
-                .accessibilityIdentifier("overview-account-\(row.id)")
                 .listItemMotion(armed: listMotionArmed && isSelected)
             }
         }

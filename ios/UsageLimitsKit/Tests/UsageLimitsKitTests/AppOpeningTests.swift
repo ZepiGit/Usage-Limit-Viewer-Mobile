@@ -209,6 +209,31 @@ final class AppOpeningTests: XCTestCase {
         XCTAssertTrue(claimed.isEmpty)
     }
 
+    func testScrollingOnlyNeedsPlacementOncePerOpeningEvenWithAnEmptyClaim() {
+        var presentation = HoorayPresentation()
+        var layouts = [Int]()
+        func place() {
+            guard let opening = presentation.awaitingOpening else { return }
+            layouts.append(opening)
+            presentation.placed(visibleAccountIDs: ["claude"], at: 50)
+        }
+        place()
+        presentation.open([])
+        place()
+        place()
+        XCTAssertEqual(layouts, [1])
+        presentation.open(["claude"])
+        place()
+        for _ in 0..<21 { place() }
+        XCTAssertEqual(presentation.startedAt["claude"], 50)
+        presentation.advance(to: 54)
+        place()
+        presentation.open(["claude"])
+        presentation.stop()
+        place()
+        XCTAssertEqual(layouts, [1, 2])
+    }
+
     func testFourSecondPresentationUsesFirstPlacementNotOpeningOrLaterNavigation() {
         var presentation = HoorayPresentation()
         presentation.open(["claude", "hidden"])

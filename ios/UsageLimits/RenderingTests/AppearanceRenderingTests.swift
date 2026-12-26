@@ -6,6 +6,30 @@ import UsageLimitsKit
 
 @MainActor
 final class AppearanceRenderingTests: XCTestCase {
+    func testLedgerDoesNotBuildAllAccountsForOneViewport() async throws {
+        try await XCTestCase.activateNativeRenderingScene()
+        var built = Set<Int>()
+        let content = ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Overview")
+                LazyLedger {
+                    ForEach(0..<21, id: \.self) { index in
+                        let _ = built.insert(index)
+                        Text(verbatim: String(index)).frame(height: 180)
+                    }
+                }
+                Text("Credits")
+            }
+            .padding(16)
+            .readableWidth()
+        }
+        .frame(height: 360)
+        let (window, _) = try await presentNativeRendering(content)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        XCTAssertTrue(built.contains(0))
+        XCTAssertLessThan(built.count, 21, "the viewport and its prefetch should not build the whole register")
+    }
+
     func testNativeRGBAColorsMatchPortableContrastRoles() throws {
         for theme in AppearanceTheme.allCases {
             let palette = UsagePalette(theme: theme)

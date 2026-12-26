@@ -10,6 +10,9 @@ public struct HoorayPresentation: Equatable, Sendable {
 
     public init() {}
 
+    /// Even an empty claim spends one placement; playing figures need no further layout.
+    public var awaitingOpening: Int? { awaitingPlacement ? opening : nil }
+
     public var isPendingOrPlaying: Bool { !pending.isEmpty || !startedAt.isEmpty }
 
     public mutating func open(_ accounts: Set<String>) {

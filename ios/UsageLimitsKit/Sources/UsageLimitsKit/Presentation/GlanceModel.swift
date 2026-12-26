@@ -439,6 +439,10 @@ public struct AccountUsage: Sendable, Equatable {
         self.automaticSyncNotBefore = automaticSyncNotBefore
     }
 
+    var glanceFetchedAt: Date? {
+        snapshot.flatMap { $0.failed && $0.windows.isEmpty ? nil : $0.fetchedAt }
+    }
+
     /// Legacy failed snapshots can retain a real measurement even without a recorded success date.
     public var measurementAt: Date? {
         guard let snapshot else { return nil }
@@ -735,7 +739,7 @@ public enum GlanceModel {
             baseSeverityAfterResets: afterResets,
             // Scoped ones too: which pool leads is decided at render time, among windows still open.
             candidates: allWindows.map(row),
-            fetchedAt: usage.snapshot.flatMap { $0.failed && $0.windows.isEmpty ? nil : $0.fetchedAt }, providerID: usage.account.provider.rawValue,
+            fetchedAt: usage.glanceFetchedAt, providerID: usage.account.provider.rawValue,
             connectionStatus: usage.snapshot?.connectionStatus ?? .unknown,
             resetDates: usage.snapshot?.windows.compactMap(\.resetAt),
             iconAssetName: ProviderIconCatalog.selected(for: usage.account.provider, id: providerIcons[usage.account.provider.rawValue]).assetName,

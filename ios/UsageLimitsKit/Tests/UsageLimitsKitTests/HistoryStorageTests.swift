@@ -188,6 +188,7 @@ final class HistoryStorageTests: XCTestCase {
     func testARejectedWriteDoesNotAdvanceTheSnapshotOrHistory() async throws {
         let store = repository(at: date(2000))
         try await store.upsert(account(), initialUsage: reading, at: date(1000))
+        try await store.upsert(account("b"))
         let before = try await store.checkedUsage()
         let samples = try await store.history(accountID: "a")
         let file = directory.appendingPathComponent(AccountRepository.fileName)
@@ -203,6 +204,12 @@ final class HistoryStorageTests: XCTestCase {
         let afterSamples = try await store.history(accountID: "a")
         XCTAssertEqual(after, before)
         XCTAssertEqual(afterSamples, samples)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: directory.appendingPathComponent("saved"), to: file)
+        try await store.record(.success(accountID: "b", result: reading), at: date(2000))
+        let reopened = repository(at: date(2000))
+        let recovered = try await reopened.history(accountID: "a")
+        XCTAssertEqual(recovered, samples, "a later commit must not publish the rejected history")
     }
 }
 

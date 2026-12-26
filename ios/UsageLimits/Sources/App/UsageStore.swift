@@ -279,7 +279,8 @@ final class UsageStore: ObservableObject {
         timeZone = .current
         let date = Date()
         now = date
-        let boundary = glance.nextOverviewUpdate(after: date, in: timeZone)
+        let boundary = OverviewCache.nextUpdate(accounts: accounts, staleAfter: settings.staleAfter,
+            after: date, in: timeZone)
         // Countdown text still ticks between presentation boundaries.
         let delay = min(30, max(0, boundary.timeIntervalSinceNow))
         #if DEBUG
@@ -321,15 +322,11 @@ final class UsageStore: ObservableObject {
     }
     #endif
 
-    /// Project the last drop over live readings until the register has caught up.
-    var glance: GlanceSnapshot {
-        GlanceModel.build(
-            pendingOrder?.applying(to: accounts, id: \.account.id) ?? accounts, now: now, scope: .allAccounts,
-            staleAfter: settings.staleAfter, providerIcons: settings.providerIcons,
-            percentDisplay: settings.percentDisplay,
-            accountsManuallyOrdered: pendingOrder?.isManual ?? settings.accountsManuallyOrdered,
-            statusIconsEnabled: settings.statusIconsEnabled,
-            pinnedAccountIDs: PinnedAccounts.resolve(keys: settings.pinnedAccountKeys, accounts: accounts.map(\.account)))
+    private var overviewCache = OverviewCache()
+
+    func overview(_ filter: OverviewFilter = .all) -> OverviewCache.Presentation {
+        overviewCache.presentation(accounts: accounts, pending: pendingOrder, settings: settings,
+            now: now, zone: timeZone, filter: filter)
     }
 
     /// Join the settings queue synchronously, before another drop or a whole-settings save.

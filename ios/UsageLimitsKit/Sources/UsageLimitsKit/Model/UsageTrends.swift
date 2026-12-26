@@ -116,6 +116,55 @@ public enum UsageTrends {
     }
 }
 
+/// One detail screen's readings. The repository returns retained samples in fetch order.
+public actor HistoryCharts {
+    public struct Chart: Sendable, Equatable {
+        public let days: [DailyUsage]
+        public let estimate: Date?
+    }
+
+    private let snapshot: UsageSnapshot
+    private let samples: [String: [UsageSample]]
+    private var calendar: Calendar?
+    private var date: Date?
+    private var charts: [String: Chart] = [:]
+    private(set) var dailyCalculations = 0
+    private(set) var forecasts = 0
+
+    public init(snapshot: UsageSnapshot, retained: [UsageSample]) async {
+        self.snapshot = snapshot
+        samples = Dictionary(grouping: retained, by: \.windowID)
+    }
+
+    public func values(at now: Date, calendar: Calendar) throws -> [String: Chart] {
+        if date == now, self.calendar == calendar { return charts }
+        let sameDay = self.calendar == calendar && date.map { calendar.isDate($0, inSameDayAs: now) } == true
+        var result: [String: Chart] = [:]
+        for window in snapshot.windows {
+            try Task.checkCancellation()
+            let history = samples[window.id] ?? []
+            let days: [DailyUsage]
+            // A just-loaded reading may still be ahead of the screen clock. Reuse totals only
+            // when both instants include all readings, including after a backward clock change.
+            if sameDay, let date, let previous = charts[window.id],
+               history.last.map({ $0.fetchedAt <= min(date, now) }) ?? true {
+                days = previous.days
+            } else {
+                days = UsageTrends.daily(samples: history, windowID: window.id, now: now, calendar: calendar)
+                dailyCalculations += 1
+            }
+            // The six-hour slope and the last gain's age can change even within one day.
+            let estimate = UsageTrends.forecast(samples: history, window: window, snapshot: snapshot, now: now)
+            forecasts += 1
+            result[window.id] = Chart(days: days, estimate: estimate)
+        }
+        self.calendar = calendar
+        date = now
+        charts = result
+        return result
+    }
+}
+
 private extension UsageWindow {
     func sample(at time: Date) -> UsageSample? {
         guard measured, let used = usedPercent, remainingPercent != nil, !hasConflictingAvailability else { return nil }

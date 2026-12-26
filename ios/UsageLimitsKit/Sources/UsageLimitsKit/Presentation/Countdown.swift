@@ -128,20 +128,62 @@ public enum Countdown {
     public static func absolute(
         _ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
+        // Each synchronous call stays on one thread, even when the caller is an actor.
+        let local = Thread.current.threadDictionary
+        let key = "UsageLimitsKit.Countdown.stamps"
+        let stamps: StampFormatters
+        if let cached = local[key] as? StampFormatters {
+            stamps = cached
+        } else {
+            stamps = StampFormatters()
+            local[key] = stamps
+        }
+        return stamps.string(from: date, now: now, calendar: calendar, locale: locale)
+    }
+}
+
+final class StampFormatters {
+    private struct Environment: Equatable {
+        let calendar: Calendar
+        let zone: TimeZone
+        let locale: Locale
+        let hourCycle: Locale.HourCycle
+    }
+
+    private enum Tier { case today, weekday, date }
+    private var environment: Environment?
+    private var formatters: [Tier: DateFormatter] = [:]
+    private(set) var configurations = 0
+
+    func string(from date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let current = Environment(calendar: calendar, zone: calendar.timeZone, locale: locale,
+            hourCycle: locale.hourCycle)
+        if environment != current {
+            formatters.removeAll(keepingCapacity: true)
+            environment = current
+        }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
             to: calendar.startOfDay(for: date)).day
-        if days == 0 {
-            formatter.timeStyle = .short
-        } else if let days, (1...6).contains(days) {
-            formatter.setLocalizedDateFormatFromTemplate("EEEjm")
-        } else {
+        let tier: Tier
+        switch days ?? -1 {
+        case 0: tier = .today
+        case 1...6: tier = .weekday
+        default: tier = .date
+        }
+        if let formatter = formatters[tier] { return formatter.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = current.zone
+        formatter.locale = locale
+        switch tier {
+        case .today: formatter.timeStyle = .short
+        case .weekday: formatter.setLocalizedDateFormatFromTemplate("EEEjm")
+        case .date:
             formatter.dateStyle = .short
             formatter.timeStyle = .short
         }
+        configurations += 1
+        formatters[tier] = formatter
         return formatter.string(from: date)
     }
 }

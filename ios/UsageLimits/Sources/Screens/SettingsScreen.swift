@@ -232,8 +232,8 @@ struct SettingsScreen: View {
     }
 
     private var providerIconsLink: some View {
-        let firstClaude = store.glance.overviewOrderedAccounts(at: store.now)
-            .first { $0.providerID == ProviderID.claude.rawValue }
+        let firstClaude = store.overview().all.accounts
+            .first { $0.account.providerID == ProviderID.claude.rawValue }?.account
         let mood: ClaudeCodeMood = if ClaudeProviderBadge.isClaudeCode(claudeIconChoice) {
             firstClaude?.claudeCodeMood(at: store.now) ?? .idle
         } else {

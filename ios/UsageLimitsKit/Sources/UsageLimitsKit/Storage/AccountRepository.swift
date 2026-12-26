@@ -74,6 +74,8 @@ public actor AccountRepository {
     private let fileURL: URL
     private let now: @Sendable () -> Date
     private var records: [String: Stored] = [:]
+    private var encodedRows: [String: Data] = [:]
+    private(set) var rowEncodings = 0
     private var isLoaded = false
     /// How often the file was replaced. Only the tests read it.
     private(set) var writes = 0
@@ -312,11 +314,13 @@ public actor AccountRepository {
     func record(_ readings: [SyncReading], synced: Bool?) throws {
         try requireLoaded()
         var updated = records
+        var reusable = encodedRows
         var isChanged = false
-        for reading in readings {
-            if Self.apply(reading, synced: synced, to: &updated) { isChanged = true }
+        for reading in readings where Self.apply(reading, synced: synced, to: &updated) {
+            isChanged = true
+            reusable[reading.outcome.accountID] = nil
         }
-        if isChanged { try persist(updated) }
+        if isChanged { try persist(updated, reusing: reusable) }
     }
 
     /// Returns false, with `updated` as it was, when the reading is about no account that is there now.
@@ -413,16 +417,29 @@ public actor AccountRepository {
     ///
     /// There is deliberately no suspension point between the write and the commit, so no other
     /// call on this actor can observe the interval between them.
-    private func persist(_ updated: [String: Stored]) throws {
+    private func persist(_ updated: [String: Stored], reusing rows: [String: Data] = [:]) throws {
         let ordered = updated.values.sorted { Self.sortKey($0) < Self.sortKey($1) }
+        // Refresh commits each reply independently. Only that path knows which rows, including
+        // their histories, stayed untouched. All other mutations start with an empty cache.
+        let encoder = SnapshotJSON.encoder()
+        var encoded = rows
+        let parts = try ordered.map { row in
+            if let bytes = rows[row.account.id] { return bytes }
+            let bytes = try encoder.encode(row)
+            encoded[row.account.id] = bytes
+            rowEncodings += 1
+            return bytes
+        }
+        var data = Data(capacity: parts.reduce(2) { $0 + $1.count + 1 })
+        data.append(UInt8(ascii: "["))
+        for part in parts {
+            if data.count > 1 { data.append(UInt8(ascii: ",")) }
+            data.append(part)
+        }
+        data.append(UInt8(ascii: "]"))
+        try data.write(to: fileURL, options: ContainerFile.writingOptions)
 
-        // Atomic, because the widget process can be reading the same container while this
-        // writes. A half-written file decodes to nothing, and a list that empties itself
-        // occasionally is worse than one that lags.
-        try SnapshotJSON.encoder()
-            .encode(ordered)
-            .write(to: fileURL, options: ContainerFile.writingOptions)
-
+        encodedRows = encoded
         records = updated
         writes += 1
     }

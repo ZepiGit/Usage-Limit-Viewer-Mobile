@@ -85,6 +85,8 @@ final class HoorayRenderingTests: XCTestCase {
         subscription.cancel()
         XCTAssertEqual(playback.startedAt("claude"), 130, "opening time did not spend the four seconds")
         let hooray = capture(window, name: "native-hooray-still")
+        let resolutions = playback.resolvedSlots
+        XCTAssertGreaterThan(resolutions, 0)
         let arms = try armProbes(in: window, controls: controls)
         XCTAssertGreaterThan(try luminance(hooray, at: arms.raised), 0.9,
             "the real 36pt Hooray left arm is raised above the Idle arm")
@@ -107,6 +109,7 @@ final class HoorayRenderingTests: XCTestCase {
         XCTAssertLessThan(try luminance(recreated, at: recreatedArms.raised), 0.1)
         XCTAssertGreaterThan(try luminance(recreated, at: recreatedArms.idle), 0.9)
         XCTAssertNil(playback.startedAt("claude"), "a recreated native slot cannot replay")
+        XCTAssertEqual(playback.resolvedSlots, resolutions)
     }
 
     func testNativeInterruptionClearsSharedPlaybackWithoutLaterSlotReplay() async throws {

@@ -215,7 +215,23 @@ struct UsageCard<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(colors.surface)
+            .usageCardSurface(colors.surface)
+    }
+}
+
+struct LazyLedger<Content: View>: View {
+    @Environment(\.usageAppearance) private var appearance
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) { content }
+            .usageCardSurface(appearance.colors.surface)
+    }
+}
+
+private extension View {
+    func usageCardSurface(_ color: Color) -> some View {
+        background(color)
             .clipShape(RoundedRectangle(cornerRadius: UsageRadius.card, style: .continuous))
     }
 }

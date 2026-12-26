@@ -1049,8 +1049,9 @@ final class AppLaunchUITests: XCTestCase {
         let collapse = app.buttons["overview-credits-collapse"]
         let heading = app.staticTexts["overview-credits-heading"]
         let manage = app.buttons["overview-manage-credit-accounts"]
-        XCTAssertTrue(scrollTo(heading, in: app, towardStart: false), "Normal must offer the full Credits block")
+        XCTAssertTrue(scrollTo(row, in: app, towardStart: false))
         XCTAssertLessThan(row.frame.minY, heading.frame.minY)
+        XCTAssertTrue(scrollTo(heading, in: app, towardStart: false), "Normal must offer the full Credits block")
         XCTAssertTrue(scrollTo(manage, in: app, towardStart: false), "Normal must link to credit management")
 
         tabButton("Settings", in: app).tap()
@@ -1064,8 +1065,9 @@ final class AppLaunchUITests: XCTestCase {
         XCTAssertLessThan(preview.frame.minY, claude.frame.minY)
 
         tabButton("Overview", in: app).tap()
-        XCTAssertTrue(scrollTo(compact, in: app))
+        XCTAssertTrue(scrollTo(row, in: app, towardStart: true))
         XCTAssertLessThan(compact.frame.minY, row.frame.minY)
+        XCTAssertTrue(scrollTo(compact, in: app, towardStart: true))
         XCTAssertEqual(compact.label, "Credits · 3 balances")
         XCTAssertTrue((compact.value as? String)?.contains("DeepSeek $3.18") == true)
         XCTAssertFalse(heading.exists)
