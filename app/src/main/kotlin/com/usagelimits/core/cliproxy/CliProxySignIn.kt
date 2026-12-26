@@ -208,12 +208,17 @@ internal object CliProxySignIn {
         // Without an account id only the address speaks for a row. Codex rows are told apart by theirs.
         val byAddress = signIn.identity.stableId == null && signIn.identity.provider != ProviderId.CODEX
 
-        // (a) The declaration order of the kinds is not the order of the steps.
-        for (kind in listOf(CliProxyRowKind.DIRECT, CliProxyRowKind.UNSIGNED, CliProxyRowKind.SYNCED)) {
-            rows.singleOrNull { it.kind == kind && signIn.fits(keySubject(signIn, it), CliProxyTier.KEY) }
+        // (a)
+        fun rowByKey(kind: CliProxyRowKind, alsoUnderId: Boolean = false): CliProxyRow? =
+            rows.singleOrNull { it.kind == kind && signIn.fits(keySubject(signIn, it, alsoUnderId), CliProxyTier.KEY) }
                 ?.let { if (byAddress && kind != CliProxyRowKind.SYNCED) unlessInDoubt(it) else it }
-                ?.let { return it }
+        rowByKey(CliProxyRowKind.DIRECT)?.let { return it }
+        // Only now, or two direct rows of one account would both fit and the sign-in would add a third.
+        if (byAddress && signIn.identity.workspace != null) {
+            rowByKey(CliProxyRowKind.DIRECT, alsoUnderId = true)?.let { return it }
         }
+        rowByKey(CliProxyRowKind.UNSIGNED)?.let { return it }
+        rowByKey(CliProxyRowKind.SYNCED)?.let { return it }
 
         // (b)
         signIn.ownDigest?.let { digest ->
@@ -242,10 +247,15 @@ internal object CliProxySignIn {
         return matchSubjects(listOf(signIn), synced.map(::subjectOf), tiers).single()?.let(synced::get)
     }
 
-    /** A sign-in that names no account id must still find the row whose id was learned elsewhere. */
-    private fun keySubject(signIn: CliProxySubject, row: CliProxyRow): CliProxySubject {
-        val underAddress = row.kind == CliProxyRowKind.DIRECT && isAddress(row.externalId)
-        if (!underAddress || signIn.identity.stableId != null) return subjectOf(row)
+    /**
+     * A sign-in that names no account id must still find the direct row that has one: one stored under
+     * its address, and with [alsoUnderId] any. For the latter the sign-in must know its workspace,
+     * because the address can belong to several.
+     */
+    private fun keySubject(signIn: CliProxySubject, row: CliProxyRow, alsoUnderId: Boolean): CliProxySubject {
+        val withoutId = signIn.identity.stableId == null && row.kind == CliProxyRowKind.DIRECT &&
+            (alsoUnderId || isAddress(row.externalId))
+        if (!withoutId) return subjectOf(row)
         return subjectOf(row.copy(identity = row.identity.copy(stableId = null)))
     }
 

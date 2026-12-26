@@ -197,11 +197,18 @@ enum CliProxySignIn {
             return true
         }
 
-        for kind in [CliProxyRowKind.direct, .unsigned, .synced] {
-            if let row = only(rows.filter {
-                $0.kind == kind && signIn.key != nil && signIn.key == key(of: $0, for: signIn)
-            }), signIn.stableID != nil || !isInDoubt(row) { return row }
+        func rowByKey(_ kind: CliProxyRowKind, alsoUnderID: Bool = false) -> CliProxyRow? {
+            guard let row = only(rows.filter {
+                $0.kind == kind && signIn.key != nil && signIn.key == key(of: $0, for: signIn, alsoUnderID: alsoUnderID)
+            }), signIn.stableID != nil || !isInDoubt(row) else { return nil }
+            return row
         }
+        if let row = rowByKey(.direct) { return row }
+        // Only now, or two direct rows of one account would both fit and the sign-in would add a third.
+        if signIn.identity.provider != .codex, signIn.stableID == nil, signIn.workspace != nil,
+           let row = rowByKey(.direct, alsoUnderID: true) { return row }
+        if let row = rowByKey(.unsigned) { return row }
+        if let row = rowByKey(.synced) { return row }
 
         let stored = rows.filter { $0.kind != .synced }
         if let digest = signIn.ownDigest {
@@ -240,11 +247,14 @@ enum CliProxySignIn {
         return partner.map { synced[$0] }
     }
 
-    /// The KEY of `row` as `signIn` can know it. A direct row stored under its address can have an
-    /// id from a synced one beside it, which a sign-in without an id cannot name.
-    private static func key(of row: CliProxyRow, for signIn: CliProxySubject) -> CliProxyKey? {
+    /// The KEY of `row` as `signIn` can know it. A direct row can have an id that a sign-in without
+    /// one cannot name. It is left out for a row stored under its address, and with `alsoUnderID` for
+    /// any. For the latter the sign-in must know its workspace, because the address can belong to
+    /// several.
+    private static func key(of row: CliProxyRow, for signIn: CliProxySubject, alsoUnderID: Bool) -> CliProxyKey? {
         let subject = CliProxySubject(row: row)
-        guard signIn.stableID == nil, row.kind == .direct, isAddress(row.externalID) else { return subject.key }
+        guard signIn.stableID == nil, row.kind == .direct,
+              alsoUnderID || isAddress(row.externalID) else { return subject.key }
         return CliProxyKey(CliProxyIdentity(
             provider: subject.identity.provider, email: subject.identity.email, stableID: nil,
             workspace: subject.identity.workspace))
