@@ -51,6 +51,8 @@ Backups leave out the server and its accounts. Connect it again after restoring.
 | Remote management not available | Turn on remote management in CLIProxyAPI and set a key |
 | No management API found | Check the address and the CLIProxyAPI version |
 | Address redirects | Enter the address it ends up at |
+| This device could not store its accounts | Free some storage and refresh. The accounts you see stay as they are |
+| No Google project for an account yet | Use the Antigravity account in CLIProxyAPI once, then refresh |
 | Part of the list could not be read | The app keeps every account until the list is complete again |
 
 Reset credits of a synced Codex account are shown, but can only be used after signing in to it directly.

@@ -53,6 +53,13 @@ struct CliProxyServerAccount: Sendable {
     let needsSignIn: Bool
     /// Its identity request was needed and gave no answer, and nothing is remembered for it.
     var unresolved = false
+    /// The same, but something is remembered, from before the server last wrote the file. It still
+    /// says where the file belongs, but another account can be behind it by now.
+    var unconfirmed = false
+    /// When the server last wrote the file, as it says so.
+    var revision: String?
+    /// Antigravity only.
+    var project: String?
 }
 
 enum CliProxyRowKind: String, Sendable {
@@ -74,6 +81,8 @@ struct CliProxyRow: Sendable {
     let identity: CliProxyIdentity
     let credentialIDs: [String]
     let hidden: Bool
+    /// Antigravity only.
+    var project: String?
 }
 
 /// The record that keeps an account away which the user removed in the app.
@@ -88,6 +97,7 @@ struct CliProxyRememberedIdentity: Sendable, Codable {
     let provider: ProviderID
     let listedEmail: String?
     let listedWorkspace: String?
+    let listedRevision: String?
     let email: String?
     let stableID: String?
     let workspace: String?
@@ -109,6 +119,10 @@ struct CliProxyGroupPlan: Sendable {
     /// the server knows. A direct row is never changed.
     let identity: CliProxyIdentity
     let needsSignIn: Bool
+    /// Whether the used credential is; then no usage is read through it.
+    let unconfirmed: Bool
+    /// The Google project to ask with; nil when neither the list nor the row knows one.
+    let project: String?
     let result: CliProxyGroupResult
     /// The matched row or removal record; nil when added or kept.
     let matchedID: String?
@@ -135,7 +149,7 @@ enum CliProxyAccounts {
         _ listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?, now: Date
     ) -> Bool {
         guard needsIdentity(listed) else { return false }
-        guard let remembered, isSameCredential(listed, remembered) else { return true }
+        guard let remembered, isSameCredential(listed, remembered), isSameRevision(listed, remembered) else { return true }
         let age = now.timeIntervalSince(remembered.resolvedAt)
         return age < 0 || age >= identityLifetime
     }
@@ -144,6 +158,13 @@ enum CliProxyAccounts {
     /// pass. A good answer is remembered, so without one for the same entry there was none.
     static func isUnresolved(_ listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?) -> Bool {
         needsIdentity(listed) && remembered.map { isSameCredential(listed, $0) } != true
+    }
+
+    /// Whether what is remembered is older than the file and was not confirmed in this pass. A good
+    /// answer is remembered with the revision of the list, so without one there was none.
+    static func isUnconfirmed(_ listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?) -> Bool {
+        guard needsIdentity(listed), let remembered else { return false }
+        return isSameCredential(listed, remembered) && !isSameRevision(listed, remembered)
     }
 
     /// Whether the list alone does not say who an account is that could be asked.
@@ -174,7 +195,7 @@ enum CliProxyAccounts {
             guard listedEmail != nil || email != nil, listedWorkspace != nil || workspace != nil else { return nil }
         } else {
             guard let stableID = answer.stableID else { return nil }
-            if let previous, isSameCredential(listed, previous),
+            if let previous, isSameCredential(listed, previous), isSameRevision(listed, previous),
                previous.stableID.map(CliProxyText.init) == CliProxyText(stableID) {
                 email = email ?? previous.email
                 workspace = workspace ?? previous.workspace
@@ -182,8 +203,8 @@ enum CliProxyAccounts {
         }
         return CliProxyRememberedIdentity(
             provider: provider, listedEmail: listedEmail, listedWorkspace: listedWorkspace,
-            email: email, stableID: provider == .codex ? nil : answer.stableID, workspace: workspace,
-            resolvedAt: now)
+            listedRevision: listed.revision, email: email,
+            stableID: provider == .codex ? nil : answer.stableID, workspace: workspace, resolvedAt: now)
     }
 
     /// The identity a credential is grouped with. The age of `remembered` does not matter here.
@@ -209,6 +230,14 @@ enum CliProxyAccounts {
         listed.identity.provider == remembered.provider
             && CliProxyText.email(listed.identity.email) == CliProxyText.email(remembered.listedEmail)
             && listedWorkspace(listed).map(CliProxyText.init) == remembered.listedWorkspace.map(CliProxyText.init)
+    }
+
+    /// Not part of `isSameCredential`: a renewed token changes the revision too. Unknown equals
+    /// unknown here as well.
+    private static func isSameRevision(
+        _ listed: CliProxyServerAccount, _ remembered: CliProxyRememberedIdentity
+    ) -> Bool {
+        listed.revision.map(CliProxyText.init) == remembered.listedRevision.map(CliProxyText.init)
     }
 
     // MARK: - Reconcile
@@ -521,10 +550,11 @@ struct CliProxySubject: Sendable {
     /// The hints of an unsigned row; nil for everything else.
     let hintedDigest: CliProxyText?
     let hintedMask: CliProxyText?
+    let project: String?
 
     init(
         id: String, identity: CliProxyIdentity, credentialIDs: [String],
-        hintedDigest: String? = nil, hintedMask: CliProxyText? = nil
+        hintedDigest: String? = nil, hintedMask: CliProxyText? = nil, project: String? = nil
     ) {
         self.id = id
         self.identity = identity
@@ -535,6 +565,7 @@ struct CliProxySubject: Sendable {
         self.credentialIDs = Set(credentialIDs.map(CliProxyText.init))
         self.hintedDigest = hintedDigest.map(CliProxyText.init)
         self.hintedMask = hintedMask
+        self.project = project
     }
 
     init(removal: CliProxyRemoval) {
@@ -544,7 +575,7 @@ struct CliProxySubject: Sendable {
     init(row: CliProxyRow) {
         var identity = row.identity
         guard row.kind != .synced else {
-            self.init(id: row.id, identity: identity, credentialIDs: row.credentialIDs)
+            self.init(id: row.id, identity: identity, credentialIDs: row.credentialIDs, project: row.project)
             return
         }
         let external = CliProxyExternalID(row.externalID)
@@ -552,13 +583,14 @@ struct CliProxySubject: Sendable {
             identity = CliProxyIdentity(
                 provider: identity.provider,
                 email: CliProxyText.knownEmail(identity.email) ?? external.plain,
-                stableID: nil, workspace: identity.workspace)
+                // Not from the external id, but a direct row can have it from a synced one.
+                stableID: row.kind == .direct ? identity.stableID : nil, workspace: identity.workspace)
         }
         let isUnsigned = row.kind == .unsigned
         self.init(
             id: row.id, identity: identity, credentialIDs: row.credentialIDs,
             hintedDigest: isUnsigned ? external.digest : nil,
-            hintedMask: isUnsigned ? row.label.flatMap(Self.mask(label:)) : nil)
+            hintedMask: isUnsigned ? row.label.flatMap(Self.mask(label:)) : nil, project: row.project)
     }
 
     /// The digest that tells accounts with the same plain external id apart, nil when the value
@@ -654,6 +686,23 @@ struct CliProxySubject: Sendable {
         return ownMask != hinted
     }
 
+    /// Whether what is known of this row's address differs from the one the label of the backup
+    /// account `backup` shows. Nothing known is no difference.
+    func isAnotherAddress(than backup: CliProxySubject) -> Bool {
+        guard let wanted = backup.hintedMask else { return false }
+        return email == nil ? hintedMask != nil && hintedMask != wanted : ownMask != wanted
+    }
+
+    /// Whether this Codex row is the member of the workspace that `backup` names by its digest or
+    /// its masked address, and nothing else says that it is another one.
+    func isMember(namedBy backup: CliProxySubject) -> Bool {
+        guard workspace != nil, workspace == backup.workspace, !isAnotherAddress(than: backup) else { return false }
+        let digest = ownDigest ?? hintedDigest
+        if Self.differ(digest, backup.hintedDigest) { return false }
+        let mask = email == nil ? hintedMask : ownMask
+        return (digest != nil && digest == backup.hintedDigest) || (mask != nil && mask == backup.hintedMask)
+    }
+
     /// The masked address. Not `ProviderAccount.maskedEmail`: that one keeps a whole grapheme
     /// cluster and does not trim, while the contract takes the first code point of the trimmed
     /// address.
@@ -684,13 +733,14 @@ private struct CliProxyGroup {
 
     init(_ accounts: [CliProxyServerAccount]) {
         let members = accounts.sorted { CliProxyText.precedes($0.id, $1.id) }
-        let use = members.first { !$0.needsSignIn } ?? members[0]
+        let use = members.first { !$0.needsSignIn && !$0.unconfirmed } ?? members.first { !$0.needsSignIn } ?? members[0]
         self.members = members
         self.use = use
         subject = CliProxySubject(
             id: members[0].id,
             identity: members.reduce(use.identity) { $0.filled(from: $1.identity) },
-            credentialIDs: members.map(\.id))
+            credentialIDs: members.map(\.id),
+            project: use.project ?? members.lazy.compactMap(\.project).first)
     }
 
     func plan(_ result: CliProxyGroupResult, matching match: CliProxySubject?) -> CliProxyGroupPlan {
@@ -699,6 +749,8 @@ private struct CliProxyGroup {
         return CliProxyGroupPlan(
             credentialIDs: credentialIDs, useCredentialID: use.id, identity: identity,
             // The used credential needs a sign-in only when every one does.
-            needsSignIn: use.needsSignIn, result: result, matchedID: match?.id)
+            needsSignIn: use.needsSignIn, unconfirmed: use.unconfirmed,
+            project: subject.project ?? (result == .synced ? match?.project : nil),
+            result: result, matchedID: match?.id)
     }
 }

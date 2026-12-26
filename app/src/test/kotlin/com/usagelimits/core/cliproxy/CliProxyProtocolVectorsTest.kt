@@ -143,6 +143,7 @@ class CliProxyProtocolVectorsTest {
             put("plan", plan)
             put("enabled", enabled)
             put("needsSignIn", needsSignIn)
+            put("revision", revision)
         }
         is CliProxyListEntry.Unsupported -> buildJsonObject {
             put("id", id)

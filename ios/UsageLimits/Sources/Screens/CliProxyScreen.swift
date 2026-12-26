@@ -191,7 +191,7 @@ struct CliProxyScreen: View {
                         Button("Restore") { restore(entry) }
                             .buttonStyle(TextActionStyle())
                             .disabled(isWorking)
-                            .accessibilityLabel("Restore \(name(entry))")
+                            .accessibilityLabel("Restore \(entry.name)")
                             .accessibilityIdentifier("cliproxy-restore-\(entry.id)")
                     }
                 }
@@ -234,7 +234,7 @@ struct CliProxyScreen: View {
 
     private func accountText(_ entry: CliProxyAccountEntry) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: name(entry)).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: entry.name).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: statusText(entry.status))
                 .usageFont(.small).foregroundStyle(colors.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -242,11 +242,6 @@ struct CliProxyScreen: View {
     }
 
     // MARK: - Words
-
-    private func name(_ entry: CliProxyAccountEntry) -> String {
-        let provider = entry.provider.displayName
-        return entry.maskedEmail.map { String(localized: "\(provider) · \($0)") } ?? provider
-    }
 
     private func statusText(_ status: CliProxyAccountEntry.Status) -> String {
         switch status {
@@ -335,6 +330,10 @@ struct CliProxyScreen: View {
                 }
             } catch is CancellationError {
                 // The user stopped it; the page shows what is stored.
+            } catch let error as CliProxyAccountsNotStored {
+                // The server is connected all the same.
+                isEditing = false
+                report(DisplayText.stored(error.localizedDescription))
             } catch {
                 report(String(localized: "The check could not be finished. Try again."))
             }
@@ -358,6 +357,8 @@ struct CliProxyScreen: View {
                     report(outcomeText(outcome))
                 }
             } catch is CancellationError {
+            } catch let error as CliProxyAccountsNotStored {
+                report(DisplayText.stored(error.localizedDescription))
             } catch {
                 report(String(localized: "The check could not be finished. Try again."))
             }
@@ -372,6 +373,9 @@ struct CliProxyScreen: View {
                 try await store.restoreCliProxyAccount(id: entry.id)
             } catch is CancellationError {
                 // The record can be gone already, so the check below still applies.
+            } catch let error as CliProxyAccountsNotStored {
+                report(DisplayText.stored(error.localizedDescription))
+                return
             } catch {
                 report(String(localized: "The account could not be restored. Try again."))
                 return

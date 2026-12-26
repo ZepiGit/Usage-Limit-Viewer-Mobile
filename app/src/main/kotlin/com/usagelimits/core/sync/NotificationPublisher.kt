@@ -139,6 +139,22 @@ class NotificationPublisher(
         }
     }
 
+    /**
+     * Takes the lines about accounts that were deleted out of the notification and forgets them. A
+     * delivery that is under way may still post them, so this waits for its end.
+     */
+    internal suspend fun withdrawRemoved(accountIds: Set<String>) = serial.withLock {
+        withdraw(accountIds)
+        val standing = standingLines(standingPrefs.getString(STANDING_LINES, null))
+        if (standing.keys.none { it in accountIds }) return@withLock
+        // The lines of the other accounts stay in the fingerprint, or they would be posted once more.
+        val left = standing - accountIds
+        standingPrefs.edit()
+            .putString(STANDING_FINGERPRINT, fingerprint(left.values.flatten()))
+            .putString(STANDING_LINES, json.encodeToString(STANDING_SERIALIZER, left))
+            .apply()
+    }
+
     private suspend fun publish(accounts: List<AccountUsage>, credits: List<CreditEntry>?) {
         val settings = settingsStore.settings.first()
         val nowMs = now()
@@ -248,17 +264,22 @@ class NotificationPublisher(
     }
 
     /**
-     * Takes the lines about [hidden] accounts out of the notification that is still shown. One that
-     * was dismissed does not come back, and the lines of other accounts stay.
+     * Takes the lines about accounts that are hidden or removed out of the notification that is still
+     * shown. One that was dismissed does not come back, and the lines of other accounts stay.
      */
-    private fun withdraw(hidden: Set<String>) {
-        if (hidden.isEmpty()) return
+    private fun withdraw(gone: Set<String>) {
+        if (gone.isEmpty()) return
         val shown = postedLines(standingPrefs.getString(POSTED_LINES, null))
-        val left = shown.filterNot { it.accountId in hidden }
+        val left = shown.filterNot { it.accountId in gone }
         if (left.size == shown.size) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return
-        if (left.isEmpty()) manager.cancel(NOTIFICATION_ID) else post(left, silent = true)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val active = manager?.activeNotifications.orEmpty().any { it.id == NOTIFICATION_ID }
+        if (active && left.isNotEmpty()) {
+            post(left, silent = true)
+            return
+        }
+        rememberPosted(left)
+        if (active) manager?.cancel(NOTIFICATION_ID)
     }
 
     /** False when Android does not allow it. */
@@ -299,9 +320,7 @@ class NotificationPublisher(
             .build()
 
         // First, so that a crash in between cannot leave a notification with the lines of an older one.
-        standingPrefs.edit()
-            .putString(POSTED_LINES, json.encodeToString(ListSerializer(PostedLine.serializer()), findings))
-            .apply()
+        rememberPosted(findings)
         return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
             true
@@ -309,6 +328,10 @@ class NotificationPublisher(
             false
         }
     }
+
+    private fun rememberPosted(lines: List<PostedLine>) = standingPrefs.edit()
+        .putString(POSTED_LINES, json.encodeToString(ListSerializer(PostedLine.serializer()), lines))
+        .apply()
 
     private suspend fun claimCredits(entries: List<CreditEntry>, settings: AppSettings, nowMs: Long): List<CreditEntry> {
         var alerts = emptyList<CreditEntry>()

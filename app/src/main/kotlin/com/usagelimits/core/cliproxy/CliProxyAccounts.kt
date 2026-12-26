@@ -66,8 +66,14 @@ internal data class CliProxyServerAccount(
     val identity: CliProxyIdentity,
     val enabled: Boolean,
     val needsSignIn: Boolean,
+    /** When the server last wrote the file, as text that is only compared; null is unknown. */
+    val revision: String? = null,
+    /** The Google project of an Antigravity credential. */
+    val project: String? = null,
     /** See [CliProxyAccounts.isUnresolved]. */
     val unresolved: Boolean = false,
+    /** See [CliProxyAccounts.isUnconfirmed]. */
+    val unconfirmed: Boolean = false,
 )
 
 internal enum class CliProxyRowKind {
@@ -90,6 +96,7 @@ internal data class CliProxyRow(
     val identity: CliProxyIdentity,
     val credentialIds: List<String>,
     val hidden: Boolean,
+    val project: String? = null,
 )
 
 /** The record that keeps an account away which the user removed in the app. */
@@ -106,6 +113,7 @@ internal data class CliProxyRememberedIdentity(
     @Serializable(with = ProviderIdSerializer::class) val provider: ProviderId,
     val listedEmail: String?,
     val listedWorkspace: String?,
+    val listedRevision: String? = null,
     val email: String?,
     val stableId: String?,
     val workspace: String?,
@@ -144,6 +152,10 @@ internal data class CliProxyGroupPlan(
      */
     val identity: CliProxyIdentity,
     val needsSignIn: Boolean,
+    /** No usage may be read, because the used file can hold another account by now. */
+    val unconfirmed: Boolean,
+    /** The Google project to read the usage of, null when nobody knows one. */
+    val project: String?,
     val result: CliProxyGroupResult,
     /** The matched row or removal record, null when added or kept. */
     val matchedId: String?,
@@ -173,6 +185,7 @@ internal object CliProxyAccounts {
     ): Boolean {
         if (!needsIdentity(listed)) return false
         return remembered == null || !isSameCredential(listed, remembered) ||
+            listed.revision != remembered.listedRevision ||
             nowMs - remembered.resolvedAtMs !in 0 until IDENTITY_LIFETIME_MS
     }
 
@@ -191,6 +204,14 @@ internal object CliProxyAccounts {
      */
     fun isUnresolved(listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?): Boolean =
         needsIdentity(listed) && (remembered == null || !isSameCredential(listed, remembered))
+
+    /**
+     * Whether the file was written again since [remembered], which is as for [isUnresolved], and
+     * nobody could say whether it still holds the same account.
+     */
+    fun isUnconfirmed(listed: CliProxyServerAccount, remembered: CliProxyRememberedIdentity?): Boolean =
+        needsIdentity(listed) && remembered != null && isSameCredential(listed, remembered) &&
+            listed.revision != remembered.listedRevision
 
     /**
      * What to remember after an [answer] to the identity request, or null when the answer counts as
@@ -213,12 +234,15 @@ internal object CliProxyAccounts {
             if (listedWorkspace == null && answer.workspace == null) return null
         } else {
             if (answer.stableId == null) return null
-            same = previous?.takeIf { isSameCredential(listed, it) && it.stableId == answer.stableId }
+            same = previous?.takeIf {
+                isSameCredential(listed, it) && it.listedRevision == listed.revision && it.stableId == answer.stableId
+            }
         }
         return CliProxyRememberedIdentity(
             provider = provider,
             listedEmail = listedEmail,
             listedWorkspace = listedWorkspace,
+            listedRevision = listed.revision,
             email = answeredEmail ?: same?.email,
             stableId = answer.stableId.takeIf { provider != ProviderId.CODEX },
             workspace = when (provider) {
@@ -436,7 +460,9 @@ internal object CliProxyAccounts {
     private class Group(accounts: List<CliProxyServerAccount>) {
         val members = accounts.sortedWith { a, b -> compareUnicodeScalars(a.id, b.id) }
         val credentialIds = members.map { it.id }
-        private val use = members.firstOrNull { !it.needsSignIn } ?: members[0]
+        private val use = members.firstOrNull { !it.needsSignIn && !it.unconfirmed }
+            ?: members.firstOrNull { !it.needsSignIn } ?: members[0]
+        private val project = use.project ?: members.firstNotNullOfOrNull { it.project }
         val subject = CliProxySubject(
             id = members[0].id,
             identity = members.fold(use.identity) { known, member -> known.filledFrom(member.identity) },
@@ -453,6 +479,8 @@ internal object CliProxyAccounts {
             },
             // The used credential needs a sign-in only when every one does.
             needsSignIn = use.needsSignIn,
+            unconfirmed = use.unconfirmed,
+            project = project ?: match?.project?.takeIf { result == CliProxyGroupResult.SYNCED },
             result = result,
             matchedId = match?.id,
         )
@@ -502,6 +530,7 @@ internal class CliProxySubject(
     val hintedDigest: String? = null,
     /** The masked address in the label. In the matching it counts for Codex only. */
     val hintedMask: String? = null,
+    val project: String? = null,
 ) {
     val key = keyOf(identity)
     val email = comparedEmail(identity.email)
@@ -519,10 +548,7 @@ internal class CliProxySubject(
         }?.let(::shortDigest)
     }
 
-    /** [maskEmail] neither trims nor says that an address has no masked form, so both happen here. */
-    private val ownMask: String? by lazy(LazyThreadSafetyMode.NONE) {
-        knownEmail(identity.email)?.takeIf { it.indexOf('@') > 0 }?.let(::maskEmail)?.lowercase()
-    }
+    private val ownMask: String? by lazy(LazyThreadSafetyMode.NONE) { maskOf(identity.email) }
 
     /** CONFLICT, including the extra conflicts of an unsigned row on either side. */
     fun conflictsWith(other: CliProxySubject): Boolean {
@@ -585,25 +611,35 @@ internal class CliProxySubject(
 
 /** A row with what its external id and label say about it (rowRule, unsignedRule). */
 internal fun subjectOf(row: CliProxyRow): CliProxySubject {
-    if (row.kind == CliProxyRowKind.SYNCED) return CliProxySubject(row.localId, row.identity, row.credentialIds)
+    if (row.kind == CliProxyRowKind.SYNCED) {
+        return CliProxySubject(row.localId, row.identity, row.credentialIds, project = row.project)
+    }
     val slash = row.externalId.indexOf('/')
     val plain = if (slash < 0) row.externalId else row.externalId.substring(0, slash)
     val unsigned = row.kind == CliProxyRowKind.UNSIGNED
     return CliProxySubject(
         id = row.localId,
         identity = if ('@' in plain) {
-            row.identity.copy(email = knownEmail(row.identity.email) ?: plain, stableId = null)
+            row.identity.copy(email = knownEmail(row.identity.email) ?: plain)
         } else {
             row.identity
         },
         credentialIds = row.credentialIds,
         hintedDigest = if (unsigned && slash >= 0) row.externalId.substring(slash + 1) else null,
         hintedMask = if (unsigned) maskIn(row.label) else null,
+        project = row.project,
     )
 }
 
+/**
+ * The masked form of an address, as it is compared. [maskEmail] neither trims nor says that an
+ * address has none, so both happen here.
+ */
+internal fun maskOf(email: String?): String? =
+    knownEmail(email)?.takeIf { it.indexOf('@') > 0 }?.let(::maskEmail)?.lowercase()
+
 /** A label of the form `a***@example.test`, as it is compared. The first character is a code point. */
-private fun maskIn(label: String?): String? {
+internal fun maskIn(label: String?): String? {
     val text = label?.trimmed()
     if (text.isNullOrEmpty() || text[0] == '@') return null
     val marker = "***@"

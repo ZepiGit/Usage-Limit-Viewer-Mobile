@@ -81,6 +81,10 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
                 stopEditing()
                 null
             }
+            CliProxyConnectResult.AccountsNotStored -> {
+                stopEditing()
+                CliProxyNotice(R.string.cliproxy_error_accounts_storage)
+            }
             is CliProxyConnectResult.Answered -> when (result.outcome) {
                 CliProxyOutcome.COMPLETE, CliProxyOutcome.INCOMPLETE -> {
                     stopEditing()
@@ -92,11 +96,13 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
     }
 
     fun test() = perform {
-        val outcome = service.test()
+        val result = service.test()
+        val outcome = (result as? CliProxyConnectResult.Answered)?.outcome
         val stored = service.state.first()
         val current = stored.address
         when {
-            outcome == null && current != null -> {
+            result == CliProxyConnectResult.AccountsNotStored -> CliProxyNotice(R.string.cliproxy_error_accounts_storage)
+            result == null && current != null -> {
                 if (!editing) startEditing(current)
                 // The page itself says so while the key is known to be unreadable.
                 CliProxyNotice(R.string.cliproxy_error_key_unreadable).takeUnless { stored.keyUnavailable }
@@ -111,14 +117,16 @@ internal class CliProxyViewModel(private val service: CliProxyService) : ViewMod
     fun restore(id: String) = perform {
         val (removed, before) = service.state.first().accounts.partition { it.status == CliProxyAccountEntry.Status.REMOVED }
         val provider = removed.firstOrNull { it.id == id }?.provider
-        val listed = before.toSet()
-        service.restoreAccount(id)
+        // Not the whole entry: its suffix can change with the entries beside it.
+        val listed = before.mapTo(HashSet()) { it.id to it.status }
+        val result = service.restoreAccount(id)
         val (stillRemoved, after) =
             service.state.first().accounts.partition { it.status == CliProxyAccountEntry.Status.REMOVED }
         when {
             stillRemoved.any { it.id == id } -> CliProxyNotice(R.string.cliproxy_error_restore)
+            result == CliProxyConnectResult.AccountsNotStored -> CliProxyNotice(R.string.cliproxy_error_accounts_storage)
             // It comes back as a new entry with an id of its own, or a hidden one is shown again.
-            after.any { it.provider == provider && it !in listed && it.status != CliProxyAccountEntry.Status.HIDDEN } -> null
+            after.any { it.provider == provider && (it.id to it.status) !in listed && it.status != CliProxyAccountEntry.Status.HIDDEN } -> null
             else -> CliProxyNotice(R.string.cliproxy_restore_later, failure = false)
         }
     }

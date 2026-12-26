@@ -257,7 +257,8 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                 return
             }
             try requireExactKeys(decoder, [
-                "id", "authIndex", "provider", "email", "workspace", "project", "plan", "enabled", "needsSignIn"])
+                "id", "authIndex", "provider", "email", "workspace", "project", "plan", "enabled", "needsSignIn",
+                "revision"])
             value = .supported(CliProxyCredential(
                 id: try c.decode(String.self, forKey: Keys("id")),
                 authIndex: try c.decodeIfPresent(String.self, forKey: Keys("authIndex")),
@@ -267,7 +268,8 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                 project: try c.decodeIfPresent(String.self, forKey: Keys("project")),
                 plan: try c.decodeIfPresent(String.self, forKey: Keys("plan")),
                 enabled: try c.decode(Bool.self, forKey: Keys("enabled")),
-                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn"))))
+                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")),
+                revision: try c.decodeIfPresent(String.self, forKey: Keys("revision"))))
         }
     }
 
@@ -312,10 +314,13 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         let message: String?
         let connection: String
         let stored: Bool
+        let unconfirmed: Bool
+        let projectMissing: Bool
 
         init(from decoder: Decoder) throws {
             try requireExactKeys(decoder, [
-                "name", "needsSignIn", "outcome", "innerStatus", "send", "message", "connection", "stored"])
+                "name", "needsSignIn", "outcome", "innerStatus", "send", "message", "connection", "stored",
+            ], optional: ["unconfirmed", "projectMissing"])
             let c = try decoder.container(keyedBy: Keys.self)
             name = try c.decode(String.self, forKey: Keys("name"))
             needsSignIn = try c.decode(Bool.self, forKey: Keys("needsSignIn"))
@@ -325,6 +330,8 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
             message = try c.decodeIfPresent(String.self, forKey: Keys("message"))
             connection = try c.decode(String.self, forKey: Keys("connection"))
             stored = try c.decode(Bool.self, forKey: Keys("stored"))
+            unconfirmed = try c.decodeIfPresent(Bool.self, forKey: Keys("unconfirmed")) ?? false
+            projectMissing = try c.decodeIfPresent(Bool.self, forKey: Keys("projectMissing")) ?? false
         }
     }
 
@@ -452,9 +459,11 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
         return directory
     }
 
-    private func account(_ now: Date, reference: String, attributes: [String: String]) -> ProviderAccount {
+    private func account(
+        _ now: Date, provider: ProviderID = .claude, reference: String, attributes: [String: String]
+    ) -> ProviderAccount {
         ProviderAccount(
-            id: "account", provider: .claude, externalAccountID: "cliproxy:one", email: "ada@example.test",
+            id: "account", provider: provider, externalAccountID: "cliproxy:one", email: "ada@example.test",
             displayName: nil, plan: nil, credentialReference: reference, createdAt: now, lastSuccessfulSync: nil,
             attributes: attributes)
     }
@@ -478,27 +487,42 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
     func testEveryReadingIsStoredAsTheVectorsSay() async throws {
         let vectors = try responses().readings
         XCTAssertFalse(vectors.isEmpty)
+        // These keys are optional, so losing them all would otherwise go unnoticed.
+        XCTAssertTrue(vectors.contains(where: \.unconfirmed))
+        XCTAssertTrue(vectors.contains(where: \.projectMissing))
         let now = Date(timeIntervalSince1970: 1_767_225_600)
         guard case .success(let address) = CliProxyAddress.parse("https://proxy.example.test") else {
             return XCTFail("the test address is valid")
         }
         for vector in vectors {
-            XCTAssertEqual(vector.outcome != nil, vector.send, vector.name)
+            XCTAssertEqual(vector.outcome != nil && !vector.unconfirmed, vector.send, vector.name)
+            // Only an Antigravity account has a project to miss.
+            let provider = vector.projectMissing ? ProviderID.antigravity : .claude
+            let identityURL = vector.projectMissing
+                ? ProviderEndpoints.Antigravity.userInfoEndpoint : ProviderEndpoints.Claude.profileURL
             let list = try Self.json(["files": [[
-                "id": "one.json", "type": "claude", "auth_index": "one", "email": "ada@example.test",
+                "id": "one.json", "type": provider.rawValue, "auth_index": "one", "source": "file", "modtime": "new", "email": "ada@example.test",
                 "disabled": false, "requires_sign_in": vector.needsSignIn,
             ] as [String: Any]]])
+            // Holds the values of both providers, each in its own place.
             let profile = try Self.json(["status_code": 200, "body": try Self.json([
                 "account": ["uuid": "uuid-one", "email": "ada@example.test"], "organization": ["uuid": "org-one"],
-            ])])
-            let usage: (status: Int?, body: String) = try vector.outcome.map { try Self.reply($0, innerStatus: vector.innerStatus) } ?? (200, "")
+                "id": "uuid-one", "email": "ada@example.test",
+            ] as [String: Any])])
+            let reply: (status: Int?, body: String) = try vector.outcome.map { try Self.reply($0, innerStatus: vector.innerStatus) } ?? (200, "")
+            var identity: (status: Int?, body: String) = (200, profile)
+            var usage = reply
+            if vector.unconfirmed {
+                identity = reply
+                usage = try Self.reply(.delivered, innerStatus: 200)
+            }
 
             for earlier in Earlier.allCases {
                 let name = "\(vector.name), before: \(earlier.rawValue)"
-                let script = CliProxyScript { request in
+                let script = CliProxyScript { [identity, usage] request in
                     guard request.httpMethod == "POST" else { return (200, list) }
                     let target = try cliProxyBody(request)["url"] as? String
-                    if target == ProviderEndpoints.Claude.profileURL { return (200, profile) }
+                    if target == identityURL { return identity }
                     return usage
                 }
                 let directory = try temporaryDirectory()
@@ -511,12 +535,19 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                     transport: script,
                     presets: WidgetPresetStore(fileURL: directory.appendingPathComponent("widgets.json")),
                     now: { now })
-                try await app.cliProxySync.store.replace(
-                    with: CliProxyServerState(address: address.base, generation: "one"))
-                try await app.repository.upsert(account(now, reference: "cliproxy:none", attributes: [
+                var server = CliProxyServerState(address: address.base, generation: "one")
+                if vector.unconfirmed {
+                    server.identities = [.init(credentialID: "one.json", identity: CliProxyRememberedIdentity(
+                        provider: provider, listedEmail: "ada@example.test", listedWorkspace: nil, listedRevision: "old",
+                        email: "ada@example.test", stableID: "uuid-one", workspace: "org-one", resolvedAt: now))]
+                }
+                try await app.cliProxySync.store.replace(with: server)
+                var attributes = [
                     "source": "cliproxy", "cliproxyCredentials": #"["one.json"]"#, "stableId": "uuid-one",
-                    "workspace": "org-one",
-                ]))
+                ]
+                if provider == .claude { attributes["workspace"] = "org-one" }
+                try await app.repository.upsert(
+                    account(now, provider: provider, reference: "cliproxy:none", attributes: attributes))
                 try await earlier.record(for: "account", in: app.repository, at: now.addingTimeInterval(-3600))
                 let before = await app.usage().first?.snapshot
 
@@ -526,8 +557,7 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                 let after = report.usage.first?.snapshot
                 let targets = try await script.requests.filter { $0.httpMethod == "POST" }
                     .map { try cliProxyBody($0)["url"] as? String }
-                XCTAssertEqual(
-                    targets.filter { $0 == ProviderEndpoints.Claude.usageURL }.count, vector.send ? 1 : 0, name)
+                XCTAssertEqual(targets.filter { $0 != identityURL }.count, vector.send ? 1 : 0, name)
                 XCTAssertEqual(report.serverFailure, vector.stored ? nil : vector.outcome?.message?.text, name)
                 guard vector.stored else {
                     XCTAssertEqual(after, before, name)

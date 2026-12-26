@@ -53,23 +53,30 @@ internal data class BackupWidget(
 
     /**
      * An export leaves the [synced] accounts out, so a custom selection keeps those of the [placed]
-     * widget, hidden ones too.
+     * widget, hidden ones too. Null when no selected account was restored, because the widget would
+     * otherwise show all of them.
      */
     fun restore(
         widgetId: Int, ids: Map<String, String>, now: Long, placed: WidgetConfigEntity?, synced: Set<String>,
-    ) = WidgetConfigEntity(
-        appWidgetId = widgetId,
-        scope = scope.name,
-        accountId = account?.let(ids::getValue),
-        provider = provider?.id,
-        updatedAt = now,
-        transparent = opacity == 0,
-        customAccountIdsJson = Json.encodeToString((custom.map(ids::getValue) + keptFrom(placed, synced)).distinct()),
-        layoutMetricsJson = metrics?.let { WidgetMetrics(it[0], it[1], it[2], it[3]).toJson() } ?: "{}",
-        backgroundArgb = backgroundArgb,
-        backgroundOpacity = opacity,
-        textTone = tone.name,
-    )
+    ): WidgetConfigEntity? {
+        val accountId = account?.let(ids::get)
+        val selected = custom.mapNotNull(ids::get)
+        if (scope == WidgetScope.ACCOUNT && accountId == null) return null
+        if (scope == WidgetScope.CUSTOM && selected.isEmpty()) return null
+        return WidgetConfigEntity(
+            appWidgetId = widgetId,
+            scope = scope.name,
+            accountId = accountId,
+            provider = provider?.id,
+            updatedAt = now,
+            transparent = opacity == 0,
+            customAccountIdsJson = Json.encodeToString((selected + keptFrom(placed, synced)).distinct()),
+            layoutMetricsJson = metrics?.let { WidgetMetrics(it[0], it[1], it[2], it[3]).toJson() } ?: "{}",
+            backgroundArgb = backgroundArgb,
+            backgroundOpacity = opacity,
+            textTone = tone.name,
+        )
+    }
 
     private fun keptFrom(placed: WidgetConfigEntity?, synced: Set<String>): List<String> =
         if (placed == null || scope != WidgetScope.CUSTOM || WidgetScope.fromName(placed.scope) != WidgetScope.CUSTOM) {

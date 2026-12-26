@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Resources
 import androidx.test.core.app.ApplicationProvider
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CLIPROXY_ACCOUNTS_NOT_STORED
 import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.model.SharedVectors
 import kotlinx.serialization.json.JsonObject
@@ -50,6 +51,14 @@ class CliProxyTextsTest {
         assertEquals("CLIProxyAPI konnte den Anbieter nicht erreichen.",
             storedMessageText(resources, "CLIProxyAPI could not reach the provider."))
     }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun `a refresh whose accounts could not be stored says so in German`() = assertEquals(
+        "Der CLIProxyAPI-Server hat geantwortet, aber dieses Gerät konnte seine Konten nicht speichern. " +
+            "Aktualisiere, um es erneut zu versuchen.",
+        storedMessageText(resources, CLIPROXY_ACCOUNTS_NOT_STORED),
+    )
 
     @Test
     fun `no English text says expired`() = noTextContains("expired")

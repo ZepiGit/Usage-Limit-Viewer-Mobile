@@ -3,6 +3,7 @@ package com.usagelimits.ui.text
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CLIPROXY_ACCOUNTS_NOT_STORED
 import com.usagelimits.core.cliproxy.CLIPROXY_KEY_UNREADABLE
 import com.usagelimits.core.cliproxy.CliProxyMessage
 import com.usagelimits.core.model.CreditProviderId
@@ -200,6 +201,7 @@ private val STORED_MESSAGES = listOf(
     StoredMessage(Regex("No key was entered\\."), R.string.credit_error_no_key),
     StoredMessage(Regex("The key could not be read from the device\\."), R.string.stored_credit_unreadable),
     StoredMessage(Regex(Regex.escape(CLIPROXY_KEY_UNREADABLE)), R.string.cliproxy_error_key_unreadable),
+    StoredMessage(Regex(Regex.escape(CLIPROXY_ACCOUNTS_NOT_STORED)), R.string.cliproxy_error_accounts_storage),
 ) + CliProxyMessage.entries.map { StoredMessage(Regex(Regex.escape(it.sentence)), cliProxyMessageRes(it)) }
 
 /** What a CLIProxyAPI sentence reads like on screen; [CliProxyMessage.sentence] in English. */
@@ -218,6 +220,7 @@ internal fun cliProxyMessageRes(message: CliProxyMessage): Int = when (message) 
     CliProxyMessage.RELAY_FAILED -> R.string.stored_cliproxy_relay_failed
     CliProxyMessage.PROVIDER_REFUSED -> R.string.stored_cliproxy_provider_refused
     CliProxyMessage.SIGN_IN_REQUIRED -> R.string.stored_cliproxy_sign_in_required
+    CliProxyMessage.PROJECT_MISSING -> R.string.stored_cliproxy_project_missing
     CliProxyMessage.INCOMPLETE -> R.string.stored_cliproxy_incomplete
 }
 

@@ -28,6 +28,7 @@ import com.usagelimits.core.sync.OutOfAppPublication
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.providers.credits.CreditRegistry
 import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.statusicon.PinIds
 import com.usagelimits.statusicon.StatusIconChanges
 import com.usagelimits.statusicon.StatusIconPublisher
 import kotlinx.coroutines.flow.first
@@ -110,6 +111,7 @@ open class AppContainer(context: Context) {
     ) = CliProxySync(
         cliProxyStore, credentialStore, repository, cliProxyRows, transactions, syncEngine,
         forgetAccounts = settingsStore::forgetAccounts,
+        withdrawNotifications = { notificationPublisher.withdrawRemoved(it) },
         publish = { publication.cacheMoved() },
         nowMs = nowMs,
         newClient = newClient,
@@ -140,14 +142,15 @@ open class AppContainer(context: Context) {
             readPinned = { settingsStore.settings.first().pinnedAccountIds },
             writePinned = settingsStore::setPinnedAccounts,
             writeEnabled = settingsStore::setStatusIconsEnabled,
-            availablePinIds = {
-                buildSet {
-                    repository.accounts().mapTo(this) { it.localId }
-                    creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
-                }
-            },
-            hiddenPinIds = {
-                repository.allAccounts().filter { it.isCliProxyHidden }.mapTo(mutableSetOf()) { it.localId }
+            readPinIds = {
+                val (hidden, visible) = repository.allAccounts().partition { it.isCliProxyHidden }
+                PinIds(
+                    visible = buildSet {
+                        visible.mapTo(this) { it.localId }
+                        creditRepository.accounts().mapTo(this) { creditPinId(it.id) }
+                    },
+                    hidden = hidden.mapTo(mutableSetOf()) { it.localId },
+                )
             },
             writeLockScreenVisibility = settingsStore::setShowCreditPinsOnLockScreen,
             forgetAccount = settingsStore::forgetAccount,

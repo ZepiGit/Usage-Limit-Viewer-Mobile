@@ -33,6 +33,7 @@ class CliProxyAccountsVectorsTest {
         val externalIdRule: String,
         val restoreRule: String,
         val pinsRule: String,
+        val namesRule: String,
         val schema: String,
         val identities: List<IdentityCase>,
         val reconcile: List<ReconcileCase>,
@@ -40,6 +41,7 @@ class CliProxyAccountsVectorsTest {
         val restore: List<RestoreCase>,
         val restoreAll: List<RestoreAllCase>,
         val pins: List<PinsCase>,
+        val names: List<NamesCase>,
     )
 
     @Serializable
@@ -52,6 +54,7 @@ class CliProxyAccountsVectorsTest {
         val stored: Boolean?,
         val identity: Values,
         val unresolved: Boolean = false,
+        val unconfirmed: Boolean = false,
     )
 
     @Serializable
@@ -61,6 +64,7 @@ class CliProxyAccountsVectorsTest {
         val email: String?,
         val workspace: String?,
         val needsSignIn: Boolean,
+        val revision: String?,
     )
 
     @Serializable
@@ -68,6 +72,7 @@ class CliProxyAccountsVectorsTest {
         val provider: String,
         val listedEmail: String?,
         val listedWorkspace: String?,
+        val listedRevision: String?,
         val email: String?,
         val stableId: String?,
         val workspace: String?,
@@ -91,9 +96,12 @@ class CliProxyAccountsVectorsTest {
         val enabled: Boolean,
         val needsSignIn: Boolean,
         val unresolved: Boolean = false,
+        val unconfirmed: Boolean = false,
+        val project: String? = null,
     ) {
         fun toAccount() = CliProxyServerAccount(
-            id, CliProxyIdentity(providerOf(provider), email, stableId, workspace), enabled, needsSignIn, unresolved,
+            id, CliProxyIdentity(providerOf(provider), email, stableId, workspace), enabled, needsSignIn,
+            project = project, unresolved = unresolved, unconfirmed = unconfirmed,
         )
     }
 
@@ -109,10 +117,11 @@ class CliProxyAccountsVectorsTest {
         val hidden: Boolean,
         val externalId: String,
         val label: String?,
+        val project: String? = null,
     ) {
         fun toRow() = CliProxyRow(
             id, kind.model, externalId, label,
-            CliProxyIdentity(providerOf(provider), email, stableId, workspace), credentialIds, hidden,
+            CliProxyIdentity(providerOf(provider), email, stableId, workspace), credentialIds, hidden, project,
         )
     }
 
@@ -143,6 +152,8 @@ class CliProxyAccountsVectorsTest {
         val result: Result,
         val row: String?,
         val needsSignIn: Boolean,
+        val unconfirmed: Boolean = false,
+        val project: String? = null,
         val identity: Values? = null,
     )
 
@@ -187,7 +198,7 @@ class CliProxyAccountsVectorsTest {
     )
 
     @Serializable
-    private data class RestoreCase(val name: String, val backup: Backup, val rows: List<Row>, val row: String?)
+    private data class RestoreCase(val name: String, val backup: Backup, val rows: List<Row>, val row: String?, val leftOut: Boolean)
 
     @Serializable
     private data class RestoreAllCase(
@@ -195,6 +206,7 @@ class CliProxyAccountsVectorsTest {
         val backups: List<Backup>,
         val rows: List<Row>,
         val expected: List<String?>,
+        val leftOut: List<Int>,
     )
 
     @Serializable
@@ -212,6 +224,17 @@ class CliProxyAccountsVectorsTest {
         val expected: List<String>?,
     )
 
+    @Serializable
+    private data class NamesCase(val name: String, val entries: List<NamedEntry>, val suffixes: List<String?>)
+
+    @Serializable
+    private data class NamedEntry(
+        val provider: String,
+        val maskedEmail: String?,
+        val workspace: String?,
+        val stableId: String?,
+    )
+
     private val vectors = SharedVectors.parse(
         SharedVectors.file("cliproxy-accounts.json").readText(),
         VectorFile.serializer(),
@@ -224,6 +247,7 @@ class CliProxyAccountsVectorsTest {
 
     @Test
     fun `identities of credentials`() {
+        vectors.identities.filter { it.unconfirmed }.notEmpty("unconfirmed identities")
         val now = 1_800_000_000_000L
         for (case in vectors.identities.notEmpty("identities")) {
             val credential = case.credential
@@ -232,10 +256,12 @@ class CliProxyAccountsVectorsTest {
                 CliProxyIdentity(providerOf(credential.provider), credential.email, null, credential.workspace),
                 enabled = true,
                 needsSignIn = credential.needsSignIn,
+                revision = credential.revision,
             )
             val remembered = case.remembered?.let {
                 CliProxyRememberedIdentity(
-                    providerOf(it.provider), it.listedEmail, it.listedWorkspace, it.email, it.stableId, it.workspace,
+                    providerOf(it.provider), it.listedEmail, it.listedWorkspace, it.listedRevision, it.email, it.stableId,
+                    it.workspace,
                     resolvedAtMs = now - it.hoursAgo * 3_600_000L,
                 )
             }
@@ -249,6 +275,7 @@ class CliProxyAccountsVectorsTest {
             val identity = CliProxyAccounts.identityOf(listed, answered ?: remembered)
             assertEquals(case.name, case.identity, Values(identity))
             assertEquals("${case.name}: unresolved", case.unresolved, CliProxyAccounts.isUnresolved(listed, answered ?: remembered))
+            assertEquals("${case.name}: unconfirmed", case.unconfirmed, CliProxyAccounts.isUnconfirmed(listed, answered ?: remembered))
         }
     }
 
@@ -258,6 +285,9 @@ class CliProxyAccountsVectorsTest {
         // These keys are optional, so a renamed one would go unnoticed.
         cases.flatMap { it.groups }.mapNotNull { it.identity }.notEmpty("groups with an identity")
         cases.flatMap { it.server }.filter { it.unresolved }.notEmpty("unresolved credentials")
+        cases.flatMap { it.server }.filter { it.unconfirmed }.notEmpty("unconfirmed credentials")
+        cases.flatMap { it.groups }.filter { it.unconfirmed }.notEmpty("unconfirmed groups")
+        cases.flatMap { it.groups }.mapNotNull { it.project }.notEmpty("groups with a project")
         cases.mapNotNull { it.removedRecordsAfter }.notEmpty("removedRecordsAfter")
         for (case in cases) {
             val server = case.server.map { it.toAccount() }
@@ -271,6 +301,8 @@ class CliProxyAccountsVectorsTest {
                 plan.groups.map { listOf(it.credentialIds, it.useCredentialId, it.result, it.matchedId, it.needsSignIn) },
             )
             case.groups.zip(plan.groups).forEach { (expected, group) ->
+                assertEquals("${case.name}: unconfirmed", expected.unconfirmed, group.unconfirmed)
+                assertEquals("${case.name}: project", expected.project, group.project)
                 expected.identity?.let { assertEquals("${case.name}: identity", it, Values(group.identity)) }
             }
             assertEquals("${case.name}: hidden", case.hidden, plan.hiddenLocalIds)
@@ -301,11 +333,17 @@ class CliProxyAccountsVectorsTest {
         }
     }
 
+    private fun target(row: String?, leftOut: Boolean): CliProxyRestoreTarget = when {
+        row != null -> CliProxyRestoreTarget.Existing(row)
+        leftOut -> CliProxyRestoreTarget.LeftOut
+        else -> CliProxyRestoreTarget.New
+    }
+
     @Test
     fun `restoring a backup account`() {
         for (case in vectors.restore.notEmpty("restore")) {
             val rows = case.rows.map { it.toRow() }
-            assertEquals(case.name, listOf(case.row), CliProxySignIn.restoreTargets(listOf(case.backup.toAccount()), rows))
+            assertEquals(case.name, target(case.row, case.leftOut), CliProxySignIn.restoreTargets(listOf(case.backup.toAccount()), rows).single())
         }
     }
 
@@ -313,7 +351,20 @@ class CliProxyAccountsVectorsTest {
     fun `restoring several backup accounts`() {
         for (case in vectors.restoreAll.notEmpty("restoreAll")) {
             val rows = case.rows.map { it.toRow() }
-            assertEquals(case.name, case.expected, CliProxySignIn.restoreTargets(case.backups.map { it.toAccount() }, rows))
+            val expected = case.expected.mapIndexed { index, row -> target(row, index in case.leftOut) }
+            assertEquals(case.name, expected, CliProxySignIn.restoreTargets(case.backups.map { it.toAccount() }, rows))
+        }
+    }
+
+    @Test
+    fun `telling entries of the settings page apart`() {
+        for (case in vectors.names.notEmpty("names")) {
+            val named = withNameSuffixes(case.entries.map {
+                val provider = providerOf(it.provider)
+                CliProxyAccountEntry("id", provider, it.maskedEmail, CliProxyAccountEntry.Status.SYNCED) to
+                    CliProxyIdentity(provider, null, it.stableId, it.workspace)
+            })
+            assertEquals(case.name, case.suffixes, named.map { it.suffix })
         }
     }
 

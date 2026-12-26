@@ -30,7 +30,8 @@ enum NotificationScheduler {
         }
     }
 
-    /// Shows what the container has decided, and takes back what is shown about hidden accounts.
+    /// Shows what the container has decided, and takes back what is shown about hidden and deleted
+    /// accounts of a CLIProxyAPI server.
     static func deliver(from container: UsageLimitsContainer) async throws {
         try await container.deliverNotifications(
             texts: LocalizedNotificationTexts(),

@@ -30,6 +30,9 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
             XCTAssertEqual(
                 CliProxyAccounts.isUnresolved(vector.credential, remembered: renewed ?? vector.remembered),
                 vector.unresolved, "unresolved: \(vector.name)")
+            XCTAssertEqual(
+                CliProxyAccounts.isUnconfirmed(vector.credential, remembered: renewed ?? vector.remembered),
+                vector.unconfirmed, "unconfirmed: \(vector.name)")
         }
     }
 
@@ -39,6 +42,8 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
         XCTAssertTrue(vectors.contains { $0.server.contains(where: \.unresolved) })
         XCTAssertTrue(vectors.contains { $0.groups.contains { $0.identity != nil } })
         XCTAssertTrue(vectors.contains { $0.removedRecordsAfter != nil })
+        XCTAssertTrue(vectors.contains { $0.groups.contains(where: \.match.unconfirmed) })
+        XCTAssertTrue(vectors.contains { $0.groups.contains { $0.match.project != nil } })
         for vector in vectors {
             let plan = CliProxyAccounts.reconcile(
                 accounts: vector.server, complete: vector.complete, rows: vector.rows, removals: vector.removed)
@@ -81,7 +86,7 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
     func testEveryRestoreCase() throws {
         for vector in try Self.load().restore {
             XCTAssertEqual(
-                CliProxySignIn.restoreTargets([vector.backup], rows: vector.rows), [vector.row], vector.name)
+                CliProxySignIn.restoreTargets([vector.backup], rows: vector.rows), [vector.target], vector.name)
         }
     }
 
@@ -89,6 +94,22 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
         for vector in try Self.load().restoreAll {
             XCTAssertEqual(
                 CliProxySignIn.restoreTargets(vector.backups, rows: vector.rows), vector.expected, vector.name)
+        }
+    }
+
+    func testEveryNameCase() throws {
+        for vector in try Self.load().names {
+            let entries = CliProxyAccountEntry.distinguished(vector.entries.enumerated().map { index, entry in
+                (entry: CliProxyAccountEntry(
+                    id: String(index), provider: entry.identity.provider, maskedEmail: entry.maskedEmail, status: .synced),
+                 identity: entry.identity)
+            })
+            XCTAssertEqual(entries.map(\.id), vector.entries.indices.map { String($0) }, vector.name)
+            XCTAssertEqual(entries.map(\.distinction), vector.suffixes, vector.name)
+            for (entry, suffix) in zip(entries, vector.suffixes) {
+                let plain = [entry.provider.displayName, entry.maskedEmail].compactMap { $0 }.joined(separator: " · ")
+                XCTAssertEqual(entry.name, suffix.map { plain + " · " + $0 } ?? plain, vector.name)
+            }
         }
     }
 
@@ -186,7 +207,7 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
     func testOnlyAGoodAnswerRenewsTheRememberedTime() throws {
         let listed = account("a", .claude, email: "ada@example.test")
         let previous = CliProxyRememberedIdentity(
-            provider: .claude, listedEmail: "ada@example.test", listedWorkspace: nil, email: "ada@example.test",
+            provider: .claude, listedEmail: "ada@example.test", listedWorkspace: nil, listedRevision: nil, email: "ada@example.test",
             stableID: "uuid-one", workspace: "org-one", resolvedAt: Self.now.addingTimeInterval(-100_000))
         func answer(_ stableID: String?) -> CliProxyIdentity {
             CliProxyIdentity(provider: .claude, email: nil, stableID: stableID, workspace: nil)
@@ -217,11 +238,11 @@ final class CliProxyAccountsVectorsTests: XCTestCase {
 // MARK: - The file
 
 private struct VectorFile: Decodable {
-    static let sections = ["identities", "reconcile", "signIn", "restore", "restoreAll", "pins"]
+    static let sections = ["identities", "reconcile", "signIn", "restore", "restoreAll", "pins", "names"]
     private static let texts = [
         "description", "identityRule", "keyRule", "conflictRule", "matchRule", "rowRule", "unsignedRule",
         "identitiesRule", "legacyClaudeRule", "groupRule", "reconcileRule", "unresolvedRule", "hidingRule", "removedRule",
-        "signInRule", "externalIdRule", "restoreRule", "pinsRule", "schema",
+        "signInRule", "externalIdRule", "restoreRule", "pinsRule", "namesRule", "schema",
     ]
 
     let identities: [IdentityVector]
@@ -230,6 +251,7 @@ private struct VectorFile: Decodable {
     let restore: [RestoreVector]
     let restoreAll: [RestoreAllVector]
     let pins: [PinVector]
+    let names: [NameVector]
 
     init(from decoder: Decoder) throws {
         try requireExactKeys(decoder, Set(Self.texts + Self.sections))
@@ -241,9 +263,10 @@ private struct VectorFile: Decodable {
         restore = try c.decode([RestoreVector].self, forKey: Keys("restore"))
         restoreAll = try c.decode([RestoreAllVector].self, forKey: Keys("restoreAll"))
         pins = try c.decode([PinVector].self, forKey: Keys("pins"))
+        names = try c.decode([NameVector].self, forKey: Keys("names"))
         for names in [
             identities.map(\.name), reconcile.map(\.name), signIn.map(\.name), restore.map(\.name),
-            restoreAll.map(\.name), pins.map(\.name),
+            restoreAll.map(\.name), pins.map(\.name), names.map(\.name),
         ] where names.isEmpty || Set(names).count != names.count {
             throw VectorFileError(description: "every section must be nonempty and uniquely named")
         }
@@ -295,10 +318,11 @@ private struct IdentityVector: Decodable {
     let stored: Bool?
     let identity: Values
     let unresolved: Bool
+    let unconfirmed: Bool
 
     init(from decoder: Decoder) throws {
         try requireExactKeys(decoder, ["name", "credential", "remembered", "ask", "answer", "stored", "identity"],
-                             optional: ["unresolved"])
+                             optional: ["unresolved", "unconfirmed"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         let credential = try c.decode(Credential.self, forKey: Keys("credential")).account
@@ -312,13 +336,14 @@ private struct IdentityVector: Decodable {
         stored = try c.decodeIfPresent(Bool.self, forKey: Keys("stored"))
         identity = try c.decode(Values.self, forKey: Keys("identity"))
         unresolved = try c.decodeIfPresent(Bool.self, forKey: Keys("unresolved")) ?? false
+        unconfirmed = try c.decodeIfPresent(Bool.self, forKey: Keys("unconfirmed")) ?? false
     }
 
     private struct Credential: Decodable {
         let account: CliProxyServerAccount
 
         init(from decoder: Decoder) throws {
-            try requireExactKeys(decoder, ["id", "provider", "email", "workspace", "needsSignIn"])
+            try requireExactKeys(decoder, ["id", "provider", "email", "workspace", "needsSignIn", "revision"])
             let c = try decoder.container(keyedBy: Keys.self)
             account = CliProxyServerAccount(
                 id: try c.decode(String.self, forKey: Keys("id")),
@@ -328,7 +353,8 @@ private struct IdentityVector: Decodable {
                     stableID: nil,
                     workspace: try c.decodeIfPresent(String.self, forKey: Keys("workspace"))),
                 enabled: true,
-                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")))
+                needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")),
+                revision: try c.decodeIfPresent(String.self, forKey: Keys("revision")))
         }
     }
 
@@ -337,7 +363,7 @@ private struct IdentityVector: Decodable {
 
         init(from decoder: Decoder) throws {
             try requireExactKeys(decoder, [
-                "provider", "listedEmail", "listedWorkspace", "email", "stableId", "workspace", "hoursAgo",
+                "provider", "listedEmail", "listedWorkspace", "listedRevision", "email", "stableId", "workspace", "hoursAgo",
             ])
             let c = try decoder.container(keyedBy: Keys.self)
             let hoursAgo = try c.decode(Int.self, forKey: Keys("hoursAgo"))
@@ -345,6 +371,7 @@ private struct IdentityVector: Decodable {
                 provider: try c.decode(ProviderID.self, forKey: Keys("provider")),
                 listedEmail: try c.decodeIfPresent(String.self, forKey: Keys("listedEmail")),
                 listedWorkspace: try c.decodeIfPresent(String.self, forKey: Keys("listedWorkspace")),
+                listedRevision: try c.decodeIfPresent(String.self, forKey: Keys("listedRevision")),
                 email: try c.decodeIfPresent(String.self, forKey: Keys("email")),
                 stableID: try c.decodeIfPresent(String.self, forKey: Keys("stableId")),
                 workspace: try c.decodeIfPresent(String.self, forKey: Keys("workspace")),
@@ -359,7 +386,7 @@ private struct Row: Decodable {
     init(from decoder: Decoder) throws {
         try requireExactKeys(decoder, [
             "id", "kind", "provider", "email", "stableId", "workspace", "credentialIds", "hidden", "externalId", "label",
-        ])
+        ], optional: ["project"])
         let c = try decoder.container(keyedBy: Keys.self)
         let rawKind = try c.decode(String.self, forKey: Keys("kind"))
         guard let kind = CliProxyRowKind(rawValue: rawKind) else {
@@ -372,7 +399,8 @@ private struct Row: Decodable {
             label: try c.decodeIfPresent(String.self, forKey: Keys("label")),
             identity: try decodeIdentity(c),
             credentialIDs: try c.decode([String].self, forKey: Keys("credentialIds")),
-            hidden: try c.decode(Bool.self, forKey: Keys("hidden")))
+            hidden: try c.decode(Bool.self, forKey: Keys("hidden")),
+            project: try c.decodeIfPresent(String.self, forKey: Keys("project")))
     }
 }
 
@@ -383,6 +411,8 @@ private struct Group: Decodable {
         let result: String
         let row: String?
         let needsSignIn: Bool
+        let unconfirmed: Bool
+        let project: String?
     }
 
     let match: Match
@@ -391,14 +421,17 @@ private struct Group: Decodable {
 
     init(from decoder: Decoder) throws {
         try requireExactKeys(
-            decoder, ["credentials", "use", "result", "row", "needsSignIn"], optional: ["identity"])
+            decoder, ["credentials", "use", "result", "row", "needsSignIn"],
+            optional: ["identity", "unconfirmed", "project"])
         let c = try decoder.container(keyedBy: Keys.self)
         match = Match(
             credentials: try c.decode([String].self, forKey: Keys("credentials")),
             use: try c.decode(String.self, forKey: Keys("use")),
             result: try c.decode(String.self, forKey: Keys("result")),
             row: try c.decodeIfPresent(String.self, forKey: Keys("row")),
-            needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")))
+            needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")),
+            unconfirmed: try c.decodeIfPresent(Bool.self, forKey: Keys("unconfirmed")) ?? false,
+            project: try c.decodeIfPresent(String.self, forKey: Keys("project")))
         identity = try c.decodeIfPresent(Values.self, forKey: Keys("identity"))
     }
 }
@@ -407,7 +440,7 @@ extension Group.Match {
     init(_ plan: CliProxyGroupPlan) {
         self.init(
             credentials: plan.credentialIDs, use: plan.useCredentialID, result: plan.result.rawValue,
-            row: plan.matchedID, needsSignIn: plan.needsSignIn)
+            row: plan.matchedID, needsSignIn: plan.needsSignIn, unconfirmed: plan.unconfirmed, project: plan.project)
     }
 }
 
@@ -461,14 +494,16 @@ private struct ReconcileVector: Decodable {
         init(from decoder: Decoder) throws {
             try requireExactKeys(decoder, [
                 "id", "provider", "email", "stableId", "workspace", "enabled", "needsSignIn",
-            ], optional: ["unresolved"])
+            ], optional: ["unresolved", "unconfirmed", "project"])
             let c = try decoder.container(keyedBy: Keys.self)
             account = CliProxyServerAccount(
                 id: try c.decode(String.self, forKey: Keys("id")),
                 identity: try decodeIdentity(c),
                 enabled: try c.decode(Bool.self, forKey: Keys("enabled")),
                 needsSignIn: try c.decode(Bool.self, forKey: Keys("needsSignIn")),
-                unresolved: try c.decodeIfPresent(Bool.self, forKey: Keys("unresolved")) ?? false)
+                unresolved: try c.decodeIfPresent(Bool.self, forKey: Keys("unresolved")) ?? false,
+                unconfirmed: try c.decodeIfPresent(Bool.self, forKey: Keys("unconfirmed")) ?? false,
+                project: try c.decodeIfPresent(String.self, forKey: Keys("project")))
         }
     }
 
@@ -522,15 +557,23 @@ private struct RestoreVector: Decodable {
     let name: String
     let backup: CliProxyBackupAccount
     let rows: [CliProxyRow]
-    let row: String?
+    let target: CliProxyRestoreTarget
 
     init(from decoder: Decoder) throws {
-        try requireExactKeys(decoder, ["name", "backup", "rows", "row"])
+        try requireExactKeys(decoder, ["name", "backup", "rows", "row", "leftOut"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         backup = try c.decode(Backup.self, forKey: Keys("backup")).account
         rows = try c.decode([Row].self, forKey: Keys("rows")).map(\.row)
-        row = try c.decodeIfPresent(String.self, forKey: Keys("row"))
+        target = CliProxyRestoreTarget(
+            row: try c.decodeIfPresent(String.self, forKey: Keys("row")),
+            isLeftOut: try c.decode(Bool.self, forKey: Keys("leftOut")))
+    }
+}
+
+private extension CliProxyRestoreTarget {
+    init(row: String?, isLeftOut: Bool) {
+        if isLeftOut { self = .leftOut } else { self = row.map { .row($0) } ?? .new }
     }
 }
 
@@ -538,15 +581,18 @@ private struct RestoreAllVector: Decodable {
     let name: String
     let backups: [CliProxyBackupAccount]
     let rows: [CliProxyRow]
-    let expected: [String?]
+    let expected: [CliProxyRestoreTarget]
 
     init(from decoder: Decoder) throws {
-        try requireExactKeys(decoder, ["name", "backups", "rows", "expected"])
+        try requireExactKeys(decoder, ["name", "backups", "rows", "expected", "leftOut"])
         let c = try decoder.container(keyedBy: Keys.self)
         name = try c.decode(String.self, forKey: Keys("name"))
         backups = try c.decode([Backup].self, forKey: Keys("backups")).map(\.account)
         rows = try c.decode([Row].self, forKey: Keys("rows")).map(\.row)
-        expected = try c.decode([String?].self, forKey: Keys("expected"))
+        let leftOut = try c.decode([Int].self, forKey: Keys("leftOut"))
+        expected = try c.decode([String?].self, forKey: Keys("expected")).enumerated().map { index, row in
+            CliProxyRestoreTarget(row: row, isLeftOut: leftOut.contains(index))
+        }
     }
 }
 
@@ -580,5 +626,34 @@ private struct PinVector: Decodable {
         hidden = try c.decode([String].self, forKey: Keys("hidden"))
         pin = try c.decodeIfPresent(String.self, forKey: Keys("pin"))
         expected = try c.decodeIfPresent([String].self, forKey: Keys("expected"))
+    }
+}
+
+private struct NameVector: Decodable {
+    struct Entry: Decodable {
+        let maskedEmail: String?
+        let identity: CliProxyIdentity
+
+        init(from decoder: Decoder) throws {
+            try requireExactKeys(decoder, ["provider", "maskedEmail", "workspace", "stableId"])
+            let c = try decoder.container(keyedBy: Keys.self)
+            maskedEmail = try c.decodeIfPresent(String.self, forKey: Keys("maskedEmail"))
+            identity = CliProxyIdentity(
+                provider: try c.decode(ProviderID.self, forKey: Keys("provider")), email: nil,
+                stableID: try c.decodeIfPresent(String.self, forKey: Keys("stableId")),
+                workspace: try c.decodeIfPresent(String.self, forKey: Keys("workspace")))
+        }
+    }
+
+    let name: String
+    let entries: [Entry]
+    let suffixes: [String?]
+
+    init(from decoder: Decoder) throws {
+        try requireExactKeys(decoder, ["name", "entries", "suffixes"])
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: Keys("name"))
+        entries = try c.decode([Entry].self, forKey: Keys("entries"))
+        suffixes = try c.decode([String?].self, forKey: Keys("suffixes"))
     }
 }

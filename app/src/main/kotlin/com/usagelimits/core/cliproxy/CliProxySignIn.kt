@@ -21,6 +21,17 @@ internal data class CliProxySignInPlacement(
 /** A usage account of a backup. */
 internal data class CliProxyBackupAccount(val provider: ProviderId, val externalId: String, val label: String?)
 
+/** Where a usage account of a backup goes. */
+internal sealed interface CliProxyRestoreTarget {
+    data class Existing(val localId: String) : CliProxyRestoreTarget
+
+    /** A new row without a sign-in. */
+    data object New : CliProxyRestoreTarget
+
+    /** Another member of the same Codex workspace holds its external id, so there is no place for it. */
+    data object LeftOut : CliProxyRestoreTarget
+}
+
 /** SIGN-IN and RESTORE of `shared/test-vectors/cliproxy-accounts.json`. */
 internal object CliProxySignIn {
 
@@ -57,26 +68,67 @@ internal object CliProxySignIn {
     }
 
     /**
-     * The row each usage account of one backup belongs to, or null for a new unsigned row, in the
-     * order of [accounts]. No row is given twice.
+     * Where each usage account of one backup goes, in the order of [accounts]. No row is given twice.
      */
-    fun restoreTargets(accounts: List<CliProxyBackupAccount>, rows: List<CliProxyRow>): List<String?> {
-        val targets = arrayOfNulls<String>(accounts.size)
+    fun restoreTargets(accounts: List<CliProxyBackupAccount>, rows: List<CliProxyRow>): List<CliProxyRestoreTarget> {
+        val targets = arrayOfNulls<CliProxyRestoreTarget>(accounts.size)
         val free = rows.toMutableList()
+        fun give(index: Int, row: CliProxyRow) {
+            targets[index] = CliProxyRestoreTarget.Existing(row.localId)
+            free.remove(row)
+        }
+        // First for all, so that no account takes the row another one names exactly.
+        accounts.forEachIndexed { index, account ->
+            free.firstOrNull { it.holdsIdOf(account) && !it.isOtherMemberThan(account) }?.let { give(index, it) }
+        }
         // One that names its organization or member goes first, or a plain id could take its row.
         for (index in accounts.indices.sortedByDescending { '/' in accounts[it].externalId }) {
-            val target = restoreTarget(accounts[index], free) ?: continue
-            targets[index] = target
-            free.removeAll { it.localId == target }
+            if (targets[index] != null) continue
+            val account = accounts[index]
+            val row = memberRow(account, free) ?: syncedRow(account, free)
+            when {
+                row != null -> give(index, row)
+                rows.any { it.holdsIdOf(account) } -> targets[index] = CliProxyRestoreTarget.LeftOut
+                else -> targets[index] = CliProxyRestoreTarget.New
+            }
         }
-        return targets.asList()
+        return targets.map { checkNotNull(it) }
     }
 
-    private fun restoreTarget(account: CliProxyBackupAccount, rows: List<CliProxyRow>): String? {
-        val candidates = rows.filter { it.identity.provider == account.provider }
-        candidates.firstOrNull { it.kind != CliProxyRowKind.SYNCED && it.externalId == account.externalId }
-            ?.let { return it.localId }
+    private fun CliProxyRow.holdsIdOf(account: CliProxyBackupAccount): Boolean =
+        kind != CliProxyRowKind.SYNCED && identity.provider == account.provider && externalId == account.externalId
 
+    /** Members of a Codex workspace share its id, and then only the address in the label tells them apart. */
+    private fun CliProxyRow.isOtherMemberThan(account: CliProxyBackupAccount): Boolean =
+        account.provider == ProviderId.CODEX && '/' !in account.externalId &&
+            identity.workspace == account.externalId && contradictsMask(maskIn(account.label))
+
+    private fun CliProxyRow.contradictsMask(mask: String?): Boolean {
+        if (mask == null) return false
+        val email = subjectOf(this).email
+        val own = if (email != null) maskOf(email) else maskIn(label) ?: return false
+        return own != mask
+    }
+
+    /** The direct or unsigned row of the same Codex member under another external id. */
+    private fun memberRow(account: CliProxyBackupAccount, rows: List<CliProxyRow>): CliProxyRow? {
+        if (account.provider != ProviderId.CODEX) return null
+        val workspace = CliProxyIdentity.fromExternalId(account.provider, account.externalId).workspace ?: return null
+        val digest = digestIn(account.externalId)
+        val mask = maskIn(account.label)
+        return rows.singleOrNull { row ->
+            if (row.kind == CliProxyRowKind.SYNCED || row.identity.provider != account.provider) return@singleOrNull false
+            if (row.identity.workspace != workspace || row.contradictsMask(mask)) return@singleOrNull false
+            val email = subjectOf(row).email
+            val ownDigest = email?.let(::shortDigest) ?: digestIn(row.externalId)
+            if (digest != null && ownDigest != null) return@singleOrNull digest == ownDigest
+            mask != null && mask == (maskOf(email) ?: maskIn(row.label))
+        }
+    }
+
+    private fun digestIn(externalId: String): String? = externalId.substringAfter('/', "").ifEmpty { null }
+
+    private fun syncedRow(account: CliProxyBackupAccount, rows: List<CliProxyRow>): CliProxyRow? {
         val backup = subjectOf(
             CliProxyRow(
                 localId = account.externalId,
@@ -89,16 +141,17 @@ internal object CliProxySignIn {
             ),
         )
         val tiers = listOf(CliProxyTier.STABLE_ID, CliProxyTier.EMAIL, CliProxyTier.RESTORED_HINT)
-        return candidates.filter { it.kind == CliProxyRowKind.SYNCED }.map(::subjectOf)
-            .singleOrNull { row -> !row.conflictsWith(backup) && tiers.any { row.fits(backup, it) } }
-            ?.id
+        return rows.filter { it.kind == CliProxyRowKind.SYNCED }.singleOrNull { row ->
+            val subject = subjectOf(row)
+            !subject.conflictsWith(backup) && tiers.any { subject.fits(backup, it) }
+        }
     }
 
     /** The first step that finds exactly one row decides. */
     private fun find(signIn: CliProxySubject, externalId: String, rows: List<CliProxyRow>): CliProxyRow? {
         // (a) The declaration order of the kinds is not the order of the steps.
         for (kind in listOf(CliProxyRowKind.DIRECT, CliProxyRowKind.UNSIGNED, CliProxyRowKind.SYNCED)) {
-            rows.singleOrNull { it.kind == kind && signIn.fits(subjectOf(it), CliProxyTier.KEY) }?.let { return it }
+            rows.singleOrNull { it.kind == kind && signIn.fits(keySubject(signIn, it), CliProxyTier.KEY) }?.let { return it }
         }
 
         val (synced, stored) = rows.partition { it.kind == CliProxyRowKind.SYNCED }
@@ -110,6 +163,13 @@ internal object CliProxySignIn {
         stored.singleOrNull { it.externalId == externalId && takesPlainRow(signIn, subjectOf(it)) }?.let { return it }
         // (d)
         return matchSubjects(listOf(signIn), synced.map(::subjectOf), CliProxyTier.MATCH).single()?.let(synced::get)
+    }
+
+    /** A sign-in that names no account id must still find the row whose id was learned elsewhere. */
+    private fun keySubject(signIn: CliProxySubject, row: CliProxyRow): CliProxySubject {
+        val underAddress = row.kind == CliProxyRowKind.DIRECT && '@' in row.externalId.substringBefore('/')
+        if (!underAddress || signIn.identity.stableId != null) return subjectOf(row)
+        return subjectOf(row.copy(identity = row.identity.copy(stableId = null)))
     }
 
     private fun takesPlainRow(signIn: CliProxySubject, row: CliProxySubject): Boolean {

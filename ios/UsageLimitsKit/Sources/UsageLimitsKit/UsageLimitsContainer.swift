@@ -141,6 +141,9 @@ public actor UsageLimitsContainer {
         /// The stored English sentence about a CLIProxyAPI server that failed, which no account
         /// shows. Only after a refresh the user asked for.
         public let serverFailure: String?
+        /// Whether the device could not store the accounts of a server that answered, after any
+        /// refresh.
+        public let accountsNotStored: Bool
     }
 
     /// `refreshWithReport` for a caller that shows nothing about the server.
@@ -179,9 +182,9 @@ public actor UsageLimitsContainer {
         // per account inside the engine; only cancellation escapes.
         enum Part: Sendable {
             case own((any Error)?)
-            case server((any Error)?, sentence: String?)
+            case server((any Error)?, CliProxyPassFailure?)
         }
-        let ended: (error: (any Error)?, sentence: String?) = await withTaskGroup(of: Part.self) { group in
+        let ended: (error: (any Error)?, server: CliProxyPassFailure?) = await withTaskGroup(of: Part.self) { group in
             group.addTask { [engine, creditEngine] in
                 do {
                     if !accounts.isEmpty { _ = try await engine.sync(accounts: accounts, automatic: automatic) }
@@ -193,20 +196,20 @@ public actor UsageLimitsContainer {
             }
             group.addTask { [cliProxySync] in
                 do {
-                    return .server(nil, sentence: try await cliProxySync.pass(automatic: automatic))
+                    return .server(nil, try await cliProxySync.pass(automatic: automatic))
                 } catch {
-                    return .server(error, sentence: nil)
+                    return .server(error, nil)
                 }
             }
             var ownFailure: (any Error)?
-            var serverFailure: (any Error)?
-            var serverSentence: String?
+            var serverError: (any Error)?
+            var serverFailure: CliProxyPassFailure?
             var isServerRunning = hasServer
             for await part in group {
                 switch part {
-                case .server(let error, let sentence):
-                    serverFailure = error
-                    serverSentence = sentence
+                case .server(let error, let failure):
+                    serverError = error
+                    serverFailure = failure
                     isServerRunning = false
                 case .own(let error):
                     ownFailure = error
@@ -217,7 +220,7 @@ public actor UsageLimitsContainer {
                     await beforeServer?(await repository.usage())
                 }
             }
-            return (ownFailure ?? serverFailure, serverSentence)
+            return (ownFailure ?? serverError, serverFailure)
         }
 
         // Cancellation still leaves the accounts that finished recorded; the widget must get
@@ -225,7 +228,8 @@ public actor UsageLimitsContainer {
         await publishCurrent(await repository.usage())
         if let error = ended.error { throw error }
         return RefreshReport(
-            usage: await repository.usage(), serverFailure: origin == .user ? ended.sentence : nil)
+            usage: await repository.usage(), serverFailure: origin == .user ? ended.server?.sentence : nil,
+            accountsNotStored: ended.server?.accountsNotStored == true)
     }
 
     private func hasCliProxyServer() async -> Bool {
@@ -251,11 +255,20 @@ public actor UsageLimitsContainer {
         await repository.usage()
     }
 
-    /// The pin keys of the accounts a CLIProxyAPI server disabled or dropped. They are in no other
-    /// read; `PinnedAccounts.storing` needs them to keep their pins.
-    public func hiddenPinKeys() async -> [String] {
-        let all = (try? await repository.allUsage()) ?? []
-        return all.map(\.account).filter(\.isCliProxyHidden).map(\.pinKey)
+    /// The pins to store when `pinKey` is added to `stored`, or nil when it is refused
+    /// (`PinnedAccounts.storing`). Decided from what is stored, not from what a screen shows.
+    public func pins(adding pinKey: String, to stored: [String]) async throws -> [String]? {
+        let keys = try await pinKeys()
+        return PinnedAccounts.storing(pin: pinKey, in: stored, visible: keys.visible, hidden: keys.hidden)
+    }
+
+    /// The pin keys of the accounts that are shown, and of those a CLIProxyAPI server disabled or
+    /// dropped. From one read, because an account the server enables between two would be in
+    /// neither list and lose its pin.
+    func pinKeys() async throws -> (visible: [String], hidden: [String]) {
+        let all = try await repository.allUsage().map(\.account)
+        return (
+            all.filter { !$0.isCliProxyHidden }.map(\.pinKey), all.filter(\.isCliProxyHidden).map(\.pinKey))
     }
 
     /// The ids of every stored account, with those a CLIProxyAPI server disabled or dropped.
@@ -465,6 +478,10 @@ public actor UsageLimitsContainer {
         // For Claude the placement decides, which takes no organization from a synced row.
         attributes[workspaceKey] = provider == .claude
             ? placement.identity.workspace : profile.attributes[workspaceKey] ?? existing?.attributes[workspaceKey]
+        // An address does not say which account it is, so an id that is known must not be forgotten.
+        if CliProxyExternalID(placement.externalID).plain.unicodeScalars.contains("@") {
+            attributes[CliProxyAttribute.stableID] = placement.identity.stableID
+        }
         let account = ProviderAccount(
             id: id,
             provider: provider,
@@ -810,11 +827,11 @@ public actor UsageLimitsContainer {
     ) async throws -> [NotificationEvaluator.Event] {
         await acquireDelivery()
         defer { releaseDelivery() }
-        return try await claimNotifications(texts: texts, withdraw: { _ in })
+        return try await claimNotifications(texts: texts, withdraw: nil)
     }
 
     private func claimNotifications(
-        texts: any NotificationTexts, withdraw: @Sendable (Set<String>) async -> Void
+        texts: any NotificationTexts, withdraw: (@Sendable (Set<String>) async -> Void)?
     ) async throws -> [NotificationEvaluator.Event] {
         // One ledger step, not evaluate-then-save-then-claim from here. Split across three
         // calls, a failed first write left the ledger's cache advanced and its file not, and
@@ -825,11 +842,18 @@ public actor UsageLimitsContainer {
         // means the evaluator reached a threshold the user has switched off, or a weaker tier
         // consumed by a stronger one — and the claim is what stops it arriving later as a
         // stale alert the moment that setting is switched back on.
+        //
+        // The deleted ones before the accounts are read: what is in this set by now is in no later
+        // read, so nothing is posted about it again.
+        let deleted = deletedSynced
         let all = (try? await repository.allUsage()) ?? []
         let accounts = all.filter { !$0.account.isCliProxyHidden }.map(AccountSummary.init)
         let hidden = Set(all.map(\.account).filter(\.isCliProxyHidden).map(\.id))
         // Before the claim, which can fail, and also in quiet hours, because it says nothing new.
-        if !hidden.isEmpty { await withdraw(hidden) }
+        if let withdraw, !hidden.isEmpty || !deleted.isEmpty {
+            await withdraw(hidden.union(deleted))
+            deletedSynced.subtract(deleted)
+        }
         // An unreadable credit register must neither re-arm low balances nor block usage alerts.
         let credits = try? await checkedCredits()
         let settings = await settingsStore.settings()
@@ -837,6 +861,15 @@ public actor UsageLimitsContainer {
             accounts: accounts, settings: settings.notifications,
             percentDisplay: settings.percentDisplay, texts: texts,
             credits: credits, staleAfter: settings.staleAfter, hidden: hidden)
+    }
+
+    /// Accounts of a CLIProxyAPI server that were deleted since the last delivery.
+    private var deletedSynced: Set<String> = []
+
+    /// Has the next delivery take back what is still shown about these accounts. It starts after
+    /// one that is under way has posted. Call this once their rows are gone.
+    func withdrawNotifications(ofDeleted ids: [String]) {
+        deletedSynced.formUnion(ids)
     }
 
     // A credit mutation must wait through the post, not just the claim. As in SyncEngine,
@@ -885,8 +918,9 @@ public actor UsageLimitsContainer {
     /// since dropping it between the claim and the post would lose it for good, and the
     /// cancellation is reported once it has been.
     ///
-    /// `withdraw` gets the ids of the accounts a CLIProxyAPI server disabled or dropped, if there
-    /// are any, to take back what is still shown about them.
+    /// `withdraw` gets the ids of the accounts a CLIProxyAPI server disabled or dropped and of its
+    /// accounts deleted in the app since the last delivery, if there are any, to take back what is
+    /// still shown about them.
     public func deliverNotifications(
         texts: any NotificationTexts = EnglishNotificationTexts(),
         post: @escaping @Sendable ([NotificationEvaluator.Event]) async -> [NotificationEvaluator.Event],
@@ -956,6 +990,7 @@ public actor UsageLimitsContainer {
             if let record { await cliProxySync.dropRecord(record) }
             throw error
         }
+        withdrawNotifications(ofDeleted: [id])
         return account
     }
 

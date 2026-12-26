@@ -260,8 +260,10 @@ private fun Account(entry: CliProxyAccountEntry) {
 }
 
 @Composable
-private fun CliProxyAccountEntry.name(): String =
-    maskedEmail?.let { stringResource(R.string.refresh_account_name, provider.displayName, it) } ?: provider.displayName
+private fun CliProxyAccountEntry.name(): String {
+    val name = maskedEmail?.let { stringResource(R.string.refresh_account_name, provider.displayName, it) } ?: provider.displayName
+    return suffix?.let { stringResource(R.string.refresh_account_name, name, it) } ?: name
+}
 
 @Composable
 private fun Progress(model: CliProxyViewModel) {

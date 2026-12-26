@@ -10,6 +10,7 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.maskEmail
 import com.usagelimits.core.model.planLabel
+import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.sync.SyncEngine
 import com.usagelimits.core.sync.SyncOutcome
@@ -68,6 +69,8 @@ internal class CliProxySync(
     private val syncEngine: SyncEngine,
     /** Drops the pins, mutes and alert rules of accounts that are about to be deleted. */
     private val forgetAccounts: suspend (Set<String>) -> Unit,
+    /** Takes what is still shown about deleted accounts out of the notifications. */
+    private val withdrawNotifications: suspend (Set<String>) -> Unit,
     private val publish: suspend () -> Unit,
     private val nowMs: () -> Long,
     private val newClient: CliProxyClientFactory,
@@ -123,39 +126,43 @@ internal class CliProxySync(
     ): CliProxyState {
         if (document.address == null) return CliProxyState()
         val (synced, others) = accounts.partition { it.isCliProxy }
-        val directIds = others.mapTo(HashSet()) { it.localId }
+        val directById = others.associateBy { it.localId }
+        val entries = buildList {
+            for (account in synced) {
+                val status = when {
+                    account.isCliProxyHidden -> CliProxyAccountEntry.Status.HIDDEN
+                    account.localId in document.needsSignIn -> CliProxyAccountEntry.Status.NEEDS_SIGN_IN
+                    else -> CliProxyAccountEntry.Status.SYNCED
+                }
+                add(
+                    CliProxyAccountEntry(account.localId, account.provider, masked(account.email), status) to
+                        account.cliProxyIdentity(CliProxyRowKind.SYNCED),
+                )
+            }
+            for (listed in document.direct) {
+                val account = directById[listed.localId] ?: continue
+                add(
+                    CliProxyAccountEntry(
+                        listed.id, listed.provider, listed.maskedEmail, CliProxyAccountEntry.Status.DIRECT,
+                    ) to account.cliProxyIdentity(CliProxyRowKind.DIRECT),
+                )
+            }
+            for (record in document.removals) {
+                add(
+                    CliProxyAccountEntry(
+                        record.id, record.identity.provider, masked(record.identity.email),
+                        CliProxyAccountEntry.Status.REMOVED,
+                    ) to record.identity,
+                )
+            }
+        }
         return CliProxyState(
             address = document.address,
             outcome = document.outcome,
             checkedAt = document.checkedAt,
             held = !allows(document, CliProxyTrigger.AUTOMATIC),
             keyUnavailable = keyUnavailable,
-            accounts = buildList {
-                for (account in synced) {
-                    val status = when {
-                        account.isCliProxyHidden -> CliProxyAccountEntry.Status.HIDDEN
-                        account.localId in document.needsSignIn -> CliProxyAccountEntry.Status.NEEDS_SIGN_IN
-                        else -> CliProxyAccountEntry.Status.SYNCED
-                    }
-                    add(CliProxyAccountEntry(account.localId, account.provider, masked(account.email), status))
-                }
-                for (account in document.direct) {
-                    if (account.localId !in directIds) continue
-                    add(
-                        CliProxyAccountEntry(
-                            account.id, account.provider, account.maskedEmail, CliProxyAccountEntry.Status.DIRECT,
-                        ),
-                    )
-                }
-                for (record in document.removals) {
-                    add(
-                        CliProxyAccountEntry(
-                            record.id, record.identity.provider, masked(record.identity.email),
-                            CliProxyAccountEntry.Status.REMOVED,
-                        ),
-                    )
-                }
-            },
+            accounts = withNameSuffixes(entries),
             unsupported = document.unsupported.toSortedMap().map { (type, count) -> CliProxyUnsupportedType(type, count) },
         )
     }
@@ -175,7 +182,7 @@ internal class CliProxySync(
         // The stored key typed again is a test of it, so that a rejection is stored and holds.
         val stored = if (unchanged) contained("reading the key") { storedKey(target) } else null
         if (entered.isEmpty() || entered == stored) {
-            return test()?.let(CliProxyConnectResult::Answered)
+            return test()
                 ?: if (configured() == null) CliProxyConnectResult.Removed else CliProxyConnectResult.KeyMissing
         }
         return alone<CliProxyConnectResult> {
@@ -188,14 +195,14 @@ internal class CliProxySync(
             // or the removal of the server.
             withContext<CliProxyConnectResult>(NonCancellable) {
                 if (!save(target, entered, list.outcome, requests)) return@withContext CliProxyConnectResult.StorageFailed
-                passAndPublish(CliProxyTrigger.MANUAL, list, requests)
-                CliProxyConnectResult.Answered(list.outcome)
+                // Null means that the state just stored could not be read back.
+                passAndPublish(CliProxyTrigger.MANUAL, list, requests) ?: CliProxyConnectResult.AccountsNotStored
             }
         } ?: CliProxyConnectResult.Removed
     }
 
     /** Null when nothing was sent or the server was removed meanwhile. */
-    override suspend fun test(): CliProxyOutcome? {
+    override suspend fun test(): CliProxyConnectResult? {
         if (configured() == null) return null
         return alone { passAndPublish(CliProxyTrigger.TEST) }
     }
@@ -223,6 +230,7 @@ internal class CliProxySync(
     override suspend fun removeServer() {
         // What they bring no longer counts, and a server that hangs must not hold up the next one.
         endRunning()
+        var deleted = emptySet<String>()
         contained("removing the server") {
             rows.exclusively {
                 credentialStore.delete(KEY_REFERENCE)
@@ -231,6 +239,7 @@ internal class CliProxySync(
                     // Before the rows, whose ids a second attempt could no longer find.
                     forgetAccounts(synced)
                     transactions.inTransaction { synced.forEach { repository.deleteAccount(it) } }
+                    deleted = synced
                 }
                 store.update { CliProxyDocument() }
                 // Again, for what began before the server was gone. A connect that waits for this
@@ -239,23 +248,37 @@ internal class CliProxySync(
             }
         }
         // Widgets are told, they do not observe: also when the user has left the screen.
-        withContext(NonCancellable) { publish() }
+        withContext(NonCancellable) {
+            withdraw(deleted)
+            publish()
+        }
     }
 
-    override suspend fun restoreAccount(id: String) {
+    /** After the rows are gone, so that no later delivery can read them again. */
+    private suspend fun withdraw(deleted: Set<String>) {
+        if (deleted.isNotEmpty()) contained("withdrawing notifications") { withdrawNotifications(deleted) }
+    }
+
+    override suspend fun restoreAccount(id: String): CliProxyConnectResult? {
         contained("restoring an account") {
             rows.exclusively {
                 store.update { document -> document.copy(removals = document.removals.filterNot { it.id == id }) }
             }
-        } ?: return
-        alone { passAndPublish(CliProxyTrigger.MANUAL) }
+        } ?: return null
+        return alone { passAndPublish(CliProxyTrigger.MANUAL) }
     }
 
     /**
      * Deletes a synced account from the app and remembers that it stays away. Pins and mutes are the
      * caller's to release. False when the account is gone or was signed in directly meanwhile.
      */
-    suspend fun removeAccount(localId: String): Boolean = rows.exclusively {
+    suspend fun removeAccount(localId: String): Boolean {
+        val removed = deleteAccount(localId)
+        if (removed) withContext(NonCancellable) { withdraw(setOf(localId)) }
+        return removed
+    }
+
+    private suspend fun deleteAccount(localId: String): Boolean = rows.exclusively {
         transactions.inTransaction {
             val removed = rows.read().firstOrNull { it.account.localId == localId && it.account.isCliProxy }
                 ?: return@inTransaction false
@@ -341,21 +364,23 @@ internal class CliProxySync(
     }
 
     /**
-     * Called with [passes] held. Returns the outcome of the list request, null when none was sent.
+     * Called with [passes] held. Returns how the list request ended and whether the device could store
+     * its accounts, null when none was sent.
      * For [requests] see [Pass].
      */
     private suspend fun passAndPublish(
         trigger: CliProxyTrigger,
         listed: CliProxyList? = null,
         requests: Job? = null,
-    ): CliProxyOutcome? {
+    ): CliProxyConnectResult? {
         val pass = contained("starting a pass") { newPass(trigger, requests) } ?: return null
         try {
             contained("a pass") { pass.execute(listed) }
         } finally {
             if (pass.wrote) withContext(NonCancellable) { publish() }
         }
-        return pass.listOutcome
+        if (pass.accountsNotStored) return CliProxyConnectResult.AccountsNotStored
+        return pass.listOutcome?.let(CliProxyConnectResult::Answered)
     }
 
     private suspend fun newPass(trigger: CliProxyTrigger, requests: Job? = null): Pass? {
@@ -369,6 +394,8 @@ internal class CliProxySync(
         val localId: String,
         val entry: CliProxyListEntry.Supported,
         val needsSignIn: Boolean,
+        /** See [CliProxyAccounts.isUnconfirmed]. */
+        val unconfirmed: Boolean,
     )
 
     private class Resolved(val credentialId: String, val identity: CliProxyRememberedIdentity, val plan: String?)
@@ -404,6 +431,13 @@ internal class CliProxySync(
         var listOutcome: CliProxyOutcome? = null
             private set
 
+        /** Set when the accounts of a list, or the state stored with them, could not be written. */
+        var accountsNotStored = false
+            private set
+
+        /** Why an identity request brought no answer, by credential id. */
+        private val identityFailures = ConcurrentHashMap<String, Exception>()
+
         private val client = newClient(
             address,
             { storedKey(address).also { withoutKey.value = if (it == null) generation else null } },
@@ -433,12 +467,14 @@ internal class CliProxySync(
             val entries = list.entries ?: return failed()
 
             val supported = entries.filterIsInstance<CliProxyListEntry.Supported>()
-            val known = store.read().remembered
+            val known = contained("reading the identities") { store.read().remembered } ?: return notStored()
             val resolved = resolve(supported, known)
             val remembered = known + resolved.associate { it.credentialId to it.identity }
             // A cancelled request does not say that its answer stopped the pass.
             if (halted || stoppedBy != null) {
-                store.update { if (it.generation == generation) it.copy(remembered = remembered) else it }
+                contained("storing identities") {
+                    store.update { if (it.generation == generation) it.copy(remembered = remembered) else it }
+                }
                 return failed()
             }
             val accounts = supported.map { entry ->
@@ -446,17 +482,26 @@ internal class CliProxySync(
                 account.copy(
                     identity = CliProxyAccounts.identityOf(account, remembered[entry.id]),
                     unresolved = CliProxyAccounts.isUnresolved(account, remembered[entry.id]),
+                    unconfirmed = CliProxyAccounts.isUnconfirmed(account, remembered[entry.id]),
                 )
             }
-            val targets = reconcile(
-                entries, accounts, list.outcome == CliProxyOutcome.COMPLETE, remembered,
-                resolved.associate { it.credentialId to it.plan }, organizations(accounts),
-            ) ?: return emptyList()
+            val targets = try {
+                reconcile(
+                    entries, accounts, list.outcome == CliProxyOutcome.COMPLETE, remembered,
+                    resolved.associate { it.credentialId to it.plan }, organizations(accounts),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "storing the accounts failed: ${e.javaClass.simpleName}")
+                return notStored()
+            } ?: return emptyList()
             wrote = true
 
             val outcomes = withContext(requests ?: EmptyCoroutineContext) {
-                targets.filter { only == null || it.localId == only }.map { async { read(it) } }.awaitAll()
-            }.filterNotNull()
+                // A needed sign-in is known from the list and costs no request, so it is stored for all.
+                targets.filter { only == null || it.localId == only || it.needsSignIn }.map { async { read(it) } }.awaitAll()
+            }.filterNotNull().filter { only == null || it.accountId == only }
             return when {
                 halted -> outcomes + failed()
                 // Without this, nothing would say why the one account was not read.
@@ -467,6 +512,11 @@ internal class CliProxySync(
 
         private fun failed(because: CliProxyOutcome? = stoppedBy ?: listOutcome): List<SyncOutcome> =
             listOf(SyncOutcome(SERVER_ID, success = false, message = because?.message?.sentence))
+
+        private fun notStored(): List<SyncOutcome> {
+            accountsNotStored = true
+            return listOf(SyncOutcome(SERVER_ID, success = false, message = CLIPROXY_ACCOUNTS_NOT_STORED))
+        }
 
         private fun reader(entry: CliProxyListEntry.Supported) =
             CliProxyReader(client, checkNotNull(entry.authIndex), entry.provider, nowMs)
@@ -507,19 +557,25 @@ internal class CliProxySync(
             } catch (_: CliProxyHaltException) {
                 halted = true
                 return null
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // The account is then grouped with what is known about it.
+                identityFailures[entry.id] = e
                 return null
             }
             val identity = CliProxyIdentity(entry.provider, answer.email, answer.stableId, answer.workspace)
-            return CliProxyAccounts.remember(entry.listed(), identity, previous, nowMs())
-                ?.let { Resolved(entry.id, it, answer.plan) }
+            val remembered = CliProxyAccounts.remember(entry.listed(), identity, previous, nowMs())
+            if (remembered == null) {
+                identityFailures[entry.id] = ProviderException.MalformedPayload("The identity answer names no account")
+                return null
+            }
+            return Resolved(entry.id, remembered, answer.plan)
         }
 
         /** The organizations of the direct Claude rows that cannot be told apart without them. */
         private suspend fun organizations(accounts: List<CliProxyServerAccount>): Map<String, String> {
             val stored = rows.read()
-            val ambiguous = CliProxyAccounts.ambiguousClaudeRows(accounts, stored.map { it.row }).map { it.localId }
+            val ambiguous = CliProxyAccounts.ambiguousClaudeRows(accounts, stored.map { it.row })
+                .associate { it.localId to it.identity.stableId }
             val organizations = mutableMapOf<String, String>()
             asking {
                 for (account in stored.map { it.account }.filter { it.localId in ambiguous }) {
@@ -530,7 +586,8 @@ internal class CliProxySync(
                     } catch (_: Exception) {
                         continue
                     }
-                    if (profile.externalAccountId != account.externalAccountId.substringBefore('/')) continue
+                    val known = setOf(account.externalAccountId.substringBefore('/'), ambiguous[account.localId])
+                    if (profile.externalAccountId !in known) continue
                     profile.attributes[CliProxyAttributes.WORKSPACE]?.let { organizations[account.localId] = it }
                 }
             }
@@ -570,7 +627,7 @@ internal class CliProxySync(
                         val label = planOf(entry) ?: plans[entry.id]
                         val account = syncedAccount(group, entry, label, group.matchedId?.let(accountById::getValue), nowMs())
                         repository.saveAccount(account)
-                        Target(account.localId, entry, group.needsSignIn)
+                        Target(account.localId, entry, group.needsSignIn, group.unconfirmed)
                     }
                 for (localId in plan.hiddenLocalIds) {
                     val account = accountById.getValue(localId)
@@ -625,6 +682,13 @@ internal class CliProxySync(
             }
             return try {
                 syncEngine.syncRelayed(account, automatic, onlyIfCurrent(account.localId)) {
+                    // Thrown here, so that they are stored like a failed usage request.
+                    if (target.unconfirmed) throw identityFailures.getValue(target.entry.id)
+                    if (account.provider == ProviderId.ANTIGRAVITY &&
+                        AntigravityProvider.ATTR_PROJECT_ID !in account.attributes
+                    ) {
+                        throw ProviderException.CliProxyFailed(CliProxyMessage.PROJECT_MISSING.sentence)
+                    }
                     reader(target.entry).fetchUsage(account)
                 }
             } catch (_: CliProxyHaltException) {
@@ -777,6 +841,8 @@ private fun CliProxyListEntry.Supported.listed() = CliProxyServerAccount(
     identity = CliProxyIdentity(provider, email, stableId = null, workspace = workspace),
     enabled = enabled,
     needsSignIn = needsSignIn,
+    revision = revision,
+    project = project,
 )
 
 private fun planOf(entry: CliProxyListEntry.Supported): String? = when (entry.provider) {
@@ -796,7 +862,6 @@ private fun syncedAccount(
     nowMs: Long,
 ): ProviderAccount {
     val identity = group.identity
-    val project = entry.project ?: existing?.attributes?.get(AntigravityProvider.ATTR_PROJECT_ID)
     val providerName = entry.provider.displayName
     return ProviderAccount(
         localId = existing?.localId ?: UUID.randomUUID().toString(),
@@ -818,8 +883,8 @@ private fun syncedAccount(
                 put(CliProxyAttributes.WORKSPACE, it)
                 if (entry.provider == ProviderId.CODEX) put(CodexProvider.ATTR_ACCOUNT_ID, it)
             }
-            if (entry.provider == ProviderId.ANTIGRAVITY && project != null) {
-                put(AntigravityProvider.ATTR_PROJECT_ID, project)
+            if (entry.provider == ProviderId.ANTIGRAVITY) {
+                group.project?.let { put(AntigravityProvider.ATTR_PROJECT_ID, it) }
             }
         },
     )

@@ -402,4 +402,66 @@ class DirectSignInTest {
         app.pass()
         assertTrue(app.repository.account(unsigned.localId)!!.isCliProxy)
     }
+
+    @Test fun `a sign-in without an account id keeps the one the server gave`() = run { app ->
+        app.server.add("a")
+        app.connect()
+        val synced = app.repository.accounts().single()
+        // A profile without an id is stored under its address.
+        repeat(2) {
+            val direct = app.signIn(account = "ada@example.test", organization = null)
+            assertEquals(synced.localId, direct.localId)
+            assertEquals("ada@example.test", direct.externalAccountId)
+            assertEquals(mapOf("stableId" to "uuid-one"), app.repository.account(direct.localId)!!.attributes)
+        }
+
+        app.server.files = emptyList()
+        app.server.add("b", account = "uuid-two", organization = "org-two")
+        app.pass()
+        val (server, own) = app.repository.allAccounts().partition { it.isCliProxy }
+        assertEquals(listOf(synced.localId), own.map { it.localId })
+        assertEquals("another account of the same address", "uuid-two", server.single().attributes["stableId"])
+    }
+
+    @Test fun `a restore leaves out a Codex account whose id another member holds`() = run { app ->
+        val bob = app.signIn.store(
+            ProviderId.CODEX,
+            ProviderProfile("workspace-one", "bob@example.test", null, "Plus", mapOf("chatgpt_account_id" to "workspace-one")),
+            OAuthCredentials("direct-token", null, null, null),
+        )
+        fun saved(slot: Int, scope: WidgetScope, account: String?, custom: List<String>) = BackupWidget(
+            "MiniRingsWidget", slot, scope, account, null, custom, null, 0xff000000.toInt(), 100, WidgetTextTone.AUTO,
+        )
+        val settings = BackupSettingsData.capture(AppSettings(), emptyMap())
+        val document = BackupDocument(
+            1,
+            listOf(
+                BackupUsage("codex", "workspace-one", "a***@example.test", null),
+                BackupUsage("claude", "uuid-three", null, null),
+            ),
+            emptyList(),
+            settings.copy(
+                pins = listOf(usageRef(0), usageRef(1)), muted = setOf(usageRef(0)),
+                policy = settings.policy.copy(accountOverrides = mapOf(usageRef(0) to false, usageRef(1) to false)),
+            ),
+            listOf(
+                saved(0, WidgetScope.ACCOUNT, usageRef(0), emptyList()),
+                saved(1, WidgetScope.CUSTOM, null, listOf(usageRef(0), usageRef(1))),
+            ),
+        )
+
+        val result = backup(app).applyDocument(document, mapOf("MiniRingsWidget" to listOf(1, 2)))
+
+        assertEquals(1, result.leftOutAccounts)
+        assertEquals(1, result.newAccounts)
+        assertEquals("the other member is unchanged", bob, app.repository.account(bob.localId))
+        val claude = app.repository.allAccounts().single { it.localId != bob.localId }
+        assertEquals("uuid-three", claude.externalAccountId)
+        val restored = app.settings.settings.first()
+        assertEquals(listOf(claude.localId), restored.pinnedAccountIds)
+        assertEquals(emptySet<String>(), restored.mutedAccountIds)
+        assertEquals(mapOf(claude.localId to false), restored.alertPolicy.accountOverrides)
+        assertEquals("no layout without its account", null, app.db.widgetConfigDao().get(1))
+        assertEquals("[\"${claude.localId}\"]", app.db.widgetConfigDao().get(2)!!.customAccountIdsJson)
+    }
 }

@@ -39,6 +39,7 @@
     <string name="cliproxy_error_key_invalid">The key contains characters that are not allowed. Copy it again.</string>
     <string name="cliproxy_error_key_unreadable">The stored key could not be read. Enter it again.</string>
     <string name="cliproxy_error_storage">The server accepted the key, but this device could not save it. Nothing was changed.</string>
+    <string name="cliproxy_error_accounts_storage">The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again.</string>
     <string name="cliproxy_restore_later">The account comes back with the next successful sync.</string>
     <string name="cliproxy_error_restore">The account could not be restored. Try again.</string>
     <string name="cliproxy_error_remove">The server could not be removed completely. Try again.</string>
@@ -68,5 +69,6 @@
     <string name="stored_cliproxy_relay_failed">CLIProxyAPI could not reach the provider.</string>
     <string name="stored_cliproxy_provider_refused">The provider refused CLIProxyAPI\'s sign-in for this account.</string>
     <string name="stored_cliproxy_sign_in_required">Sign in to this account again in CLIProxyAPI.</string>
+    <string name="stored_cliproxy_project_missing">CLIProxyAPI has no Google project for this account yet. Use the account there once, then refresh.</string>
     <string name="stored_cliproxy_incomplete">Part of the CLIProxyAPI account list could not be read, so no accounts were hidden.</string>
 </resources>

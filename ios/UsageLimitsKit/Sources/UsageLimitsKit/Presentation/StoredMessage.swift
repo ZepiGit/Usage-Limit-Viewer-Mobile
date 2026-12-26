@@ -80,8 +80,12 @@ public enum StoredMessage: Sendable, Equatable {
     case cliProxy(CliProxyMessage)
     /// The management key is lost or the device cannot open it, so nothing was sent.
     case cliProxyKeyUnreadable
+    /// The server's list was read, but the device could not store its accounts.
+    case cliProxyAccountsNotStored
 
     static let cliProxyKeyUnreadableMessage = "The stored key could not be read. Enter it again."
+    static let cliProxyAccountsNotStoredMessage =
+        "The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again."
 
     private static let cliProxyMessages = Dictionary(
         uniqueKeysWithValues: CliProxyMessage.allCases.map { ($0.text, $0) })
@@ -116,6 +120,7 @@ public enum StoredMessage: Sendable, Equatable {
         case antigravityProjectMissingMessage: return .antigravityProjectMissing
         case UsageLimitsContainer.ambiguousSignInMessage: return .signInAmbiguous
         case cliProxyKeyUnreadableMessage: return .cliProxyKeyUnreadable
+        case cliProxyAccountsNotStoredMessage: return .cliProxyAccountsNotStored
         case "No key was entered.": return .noKeyEntered
         case "xAI has no prepaid balance for this team (HTTP 404). Check the team id, and that the team prepays.":
             return .xaiNoPrepaidBalance

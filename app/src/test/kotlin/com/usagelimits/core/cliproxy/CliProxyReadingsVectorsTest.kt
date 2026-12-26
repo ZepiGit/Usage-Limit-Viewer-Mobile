@@ -2,6 +2,7 @@ package com.usagelimits.core.cliproxy
 
 import android.app.Application
 import com.usagelimits.core.model.ConnectionStatus
+import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.network.ProviderEndpoints
@@ -44,6 +45,8 @@ class CliProxyReadingsVectorsTest {
         val message: String?,
         val connection: String,
         val stored: Boolean,
+        val unconfirmed: Boolean = false,
+        val projectMissing: Boolean = false,
     )
 
     private val file = SharedVectors.parse(
@@ -62,11 +65,17 @@ class CliProxyReadingsVectorsTest {
     /** The time limit only fails a hung test. */
     private fun everyCase(before: CliProxyTestApp.() -> Unit) = runBlocking {
         assertTrue("no cases", cases.isNotEmpty())
+        // These keys are optional, so a renamed one would go unnoticed.
+        assertTrue("no unconfirmed account", cases.any { it.unconfirmed })
+        assertTrue("no missing project", cases.any { it.projectMissing })
         CliProxyTestApp(folder.root).use { app ->
             app.server.identities["index-a"] = "uuid-one" to "org-one"
             withTimeout(60_000) {
                 for (case in cases) {
                     app.server.usageAnswer = null
+                    app.server.identityAnswer = null
+                    app.server.type = if (case.projectMissing) "antigravity" else "claude"
+                    app.server.project = "project-one".takeIf { case.projectMissing }
                     app.before()
                     assertEquals(case.name, CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE), app.connect())
                     app.check(case)
@@ -79,15 +88,33 @@ class CliProxyReadingsVectorsTest {
 
     private suspend fun CliProxyTestApp.check(case: ReadingCase) {
         val earlier = repository.accountUsageOnce().singleOrNull()?.snapshot
-        server.files = listOf(server.entry("a", needsSignIn = case.needsSignIn))
-        server.usageAnswer = case.outcome?.let { server.answer(it, case.innerStatus) }
+        val answer = case.outcome?.let { server.answer(it, case.innerStatus) }
+        if (case.unconfirmed) {
+            store.update {
+                val known = CliProxyRememberedIdentity(
+                    ProviderId.CLAUDE, "ada@example.test", null, "earlier", "ada@example.test", "uuid-one", "org-one", now,
+                )
+                it.copy(remembered = mapOf("a" to known))
+            }
+            server.identityAnswer = answer
+        } else {
+            server.usageAnswer = answer
+        }
+        if (case.projectMissing) {
+            server.project = null
+            for (row in repository.allAccounts()) repository.saveAccount(row.copy(attributes = row.attributes - "project_id"))
+        }
+        server.files = listOf(
+            server.entry("a", needsSignIn = case.needsSignIn, writtenAt = "later".takeIf { case.unconfirmed }),
+        )
         server.calls.clear()
 
         pass()
 
-        val sent = server.calls.count { it.second == ProviderEndpoints.Claude.USAGE_URL }
+        val usage = ProviderEndpoints.Antigravity.QUOTA_URLS + ProviderEndpoints.Claude.USAGE_URL
+        val sent = server.calls.count { it.second in usage }
         assertEquals("${case.name}: requests", if (case.send) 1 else 0, sent)
-        if (!case.send) assertEquals("${case.name}: nothing at all is sent", 0, server.calls.size)
+        if (case.needsSignIn) assertEquals("${case.name}: nothing at all is sent", 0, server.calls.size)
         val reading = repository.accountUsageOnce().single().snapshot
         if (!case.stored) {
             assertEquals("${case.name}: nothing is written", earlier, reading)

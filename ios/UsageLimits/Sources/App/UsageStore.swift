@@ -203,25 +203,29 @@ final class UsageStore: ObservableObject {
         return try await container.encryptedBackup(password: password)
     }
 
-    func restoreBackup(_ archive: BackupArchive) async throws {
+    /// Returns how many accounts were left out.
+    func restoreBackup(_ archive: BackupArchive) async throws -> Int {
         guard let container, settingsLoaded, !isRestoringBackup else { throw BackupError.invalid }
         isRestoringBackup = true
         defer { isRestoringBackup = false }
         let previous = settingsWrite
-        let restoration = Task { @MainActor in
+        let restoration = Task { @MainActor () throws -> Int in
             await previous?.value
+            let leftOut: Int
             do {
-                let stored = try await container.restoreBackup(archive)
-                self.applyLoaded(stored)
-                BackgroundRefresh.schedule(after: stored.syncIntervalMinutes)
+                let report = try await container.restoreBackup(archive)
+                self.applyLoaded(report.settings)
+                BackgroundRefresh.schedule(after: report.settings.syncIntervalMinutes)
+                leftOut = report.leftOutCount
             } catch {
                 await self.load()
                 throw error
             }
             await self.load()
+            return leftOut
         }
         settingsWrite = Task { _ = await restoration.result }
-        try await restoration.value
+        return try await restoration.value
     }
 
     init(container: UsageLimitsContainer? = UsageStore.sharedContainer) {
@@ -341,15 +345,23 @@ final class UsageStore: ObservableObject {
         settings = updated
     }
 
-    /// Pins one account. Pins of accounts the CLIProxyAPI server currently disables are kept, so
-    /// they are read first; without them such a pin would look like one of a removed account.
+    /// Pins one account. The container decides from the stored accounts: the list on the screen can
+    /// be older, and a pin of an account it does not know would look like one of a removed account.
+    /// When they cannot be read nothing is pinned.
     func pin(_ pinKey: String) async {
-        let hidden = await container?.hiddenPinKeys() ?? []
-        if let pins = PinnedAccounts.storing(
-            pin: pinKey, in: settings.pinnedAccountKeys,
-            visible: accounts.map(\.account.pinKey), hidden: hidden) {
-            settings.pinnedAccountKeys = pins
+        let stored = settings.pinnedAccountKeys
+        guard let container else {
+            // Only the demo has accounts without a container, and none of them is hidden.
+            if let pins = PinnedAccounts.storing(
+                pin: pinKey, in: stored, visible: accounts.map(\.account.pinKey), hidden: []) {
+                settings.pinnedAccountKeys = pins
+            }
+            return
         }
+        guard let pins = try? await container.pins(adding: pinKey, to: stored) else { return }
+        // Another change of the pins landed meanwhile, so this answer is about an older list.
+        guard settings.pinnedAccountKeys == stored else { return await pin(pinKey) }
+        settings.pinnedAccountKeys = pins
     }
 
     /// The ids of all stored accounts, those a CLIProxyAPI server hides too; nil when unknown.
@@ -690,7 +702,8 @@ final class UsageStore: ObservableObject {
         let removal = Task { @MainActor [weak self] () -> Bool in
             await previous?.value
             guard let self else { return false }
-            let pinKey = self.accounts.first { $0.account.id == accountID }?.account.pinKey
+            let account = self.accounts.first { $0.account.id == accountID }?.account
+            let pinKey = account?.pinKey
             do {
                 try await container.remove(id: accountID)
                 // The container's rule, applied to the settings held here, which the next change
@@ -705,6 +718,11 @@ final class UsageStore: ObservableObject {
                 #endif
                 self.accounts = await container.usage()
                 self.lastError = nil
+                // Takes back what is still shown about a synced account. One the list no longer has
+                // was hidden by the server meanwhile. Not awaited, as after a server action.
+                if account?.isCliProxy != false {
+                    Task { try? await NotificationScheduler.deliver(from: container) }
+                }
                 return true
             } catch {
                 // Keep the account visible when removal fails.

@@ -47,12 +47,19 @@ public struct CliProxyAccountEntry: Sendable, Equatable, Identifiable {
     public let provider: ProviderID
     public let maskedEmail: String?
     public let status: Status
+    /// The end of an id, only where another entry has the same provider and masked address.
+    public let distinction: String?
 
-    public init(id: String, provider: ProviderID, maskedEmail: String?, status: Status) {
+    public init(id: String, provider: ProviderID, maskedEmail: String?, status: Status, distinction: String? = nil) {
         self.id = id
         self.provider = provider
         self.maskedEmail = maskedEmail
         self.status = status
+        self.distinction = distinction
+    }
+
+    public var name: String {
+        [provider.displayName, maskedEmail, distinction].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -80,7 +87,17 @@ public enum CliProxyConnectResult: Sendable, Equatable {
     case storageFailed
 }
 
+/// The server answered and stays connected, but this device could not store its accounts. They are
+/// as they were, and the next pass tries again.
+public struct CliProxyAccountsNotStored: LocalizedError, Equatable {
+    public init() {}
+    /// Stored text, translated where it is shown.
+    public var errorDescription: String? { StoredMessage.cliProxyAccountsNotStoredMessage }
+}
+
 /// The only way the app's screens reach the CLIProxyAPI server.
+///
+/// `connect`, `test` and `restoreAccount` throw `CliProxyAccountsNotStored`.
 public protocol CliProxyService: Sendable {
     func state() async -> CliProxyState
     /// With an unchanged address, an empty key or the stored one typed again tests the stored key.

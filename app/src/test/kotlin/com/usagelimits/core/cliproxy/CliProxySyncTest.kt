@@ -130,7 +130,7 @@ class CliProxySyncTest {
         )
         for ((outcome, answer) in failures) {
             app.server.listAnswer = answer
-            assertEquals(outcome, app.sync.test())
+            assertEquals(CliProxyConnectResult.Answered(outcome), app.sync.test())
             assertEquals("$outcome: rows", rows, app.db.accountDao().getAll())
             assertEquals("$outcome: readings", readings, app.db.usageSnapshotDao().getAll())
             assertEquals("$outcome: calls", calls, app.server.calls.size)
@@ -921,5 +921,121 @@ class CliProxySyncTest {
         app.pass()
         assertEquals(lists, app.server.lists.get())
         assertTrue(app.state().held)
+    }
+
+    private fun CliProxyTestApp.usageReads() = server.calls.count { it.second == ProviderEndpoints.Claude.USAGE_URL }
+
+    @Test fun `the usage of a replaced file never lands in the history of the old account`() = run { app ->
+        app.server.add(writtenAt = "one")
+        app.connect()
+        val old = app.repository.accounts().single()
+        val history = app.repository.history(old.localId)
+        val windows = app.repository.snapshot(old.localId)!!.windows
+        val reads = app.usageReads()
+
+        // Another organization's sign-in is stored under the same name, and nobody can say so yet.
+        app.server.files = listOf(app.server.entry("a", writtenAt = "two"))
+        app.server.identities.clear()
+        app.server.usedPercent = 77
+        app.pass()
+        assertEquals("nothing is added or hidden", listOf(old.localId), app.repository.accounts().map { it.localId })
+        assertEquals("no usage is read", reads, app.usageReads())
+        assertEquals(history, app.repository.history(old.localId))
+        val reading = app.repository.snapshot(old.localId)!!
+        assertEquals("the failure of the identity request", "Provider is having trouble (500)", reading.errorMessage)
+        assertEquals(windows, reading.windows)
+
+        app.server.identities["index-a"] = "uuid-one" to "org-two"
+        app.pass()
+        val new = app.repository.accounts().single()
+        assertNotEquals(old.localId, new.localId)
+        assertEquals("org-two", new.attributes["workspace"])
+        assertEquals(23.0, app.repository.snapshot(new.localId)!!.windows.single().remainingPercent!!, 0.0)
+        assertEquals("the old history stays its own", history, app.repository.history(old.localId))
+        assertTrue(app.repository.allAccounts().single { it.localId == old.localId }.isCliProxyHidden)
+    }
+
+    @Test fun `an Antigravity account without a project says so until the server knows one`() = run { app ->
+        app.server.type = "antigravity"
+        app.server.add()
+        app.connect()
+        val id = app.repository.accounts().single().localId
+        fun quotaReads() = app.server.calls.count { it.second in ProviderEndpoints.Antigravity.QUOTA_URLS }
+        val reading = app.repository.snapshot(id)!!
+        assertEquals(CliProxyMessage.PROJECT_MISSING.sentence, reading.errorMessage)
+        assertEquals("not a sign-in problem", ConnectionStatus.UNKNOWN, reading.connectionStatus)
+        assertEquals(0, quotaReads())
+
+        app.server.project = "project-one"
+        app.server.files = listOf(app.server.entry("a"))
+        app.pass()
+        assertEquals(1, app.repository.snapshot(id)!!.windows.size)
+        assertNull(app.repository.snapshot(id)!!.errorMessage)
+    }
+
+    @Test fun `a refresh of one account stores the sign-in the others need and reads only its own usage`() = run { app ->
+        app.server.add("a")
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        app.server.add("c", account = "uuid-three", organization = "org-three", email = "cleo@example.test")
+        app.connect()
+        val (ada, bob) = app.repository.accounts().sortedBy { it.email }
+        app.server.files = listOf(
+            app.server.entry("a"), app.server.entry("b", needsSignIn = true, email = "bob@example.test"),
+            app.server.entry("c", email = "cleo@example.test"),
+        )
+        val reads = app.usageReads()
+        app.now += 60_000
+        val outcome = app.sync.syncAccount(ada.localId)
+        assertEquals(ada.localId, outcome.accountId)
+        assertTrue(outcome.success)
+        assertEquals("only the requested account is read", reads + 1, app.usageReads())
+        assertEquals(ConnectionStatus.RECONNECT_REQUIRED, app.repository.snapshot(bob.localId)!!.connectionStatus)
+    }
+
+    @Test fun `a list whose accounts cannot be stored is no success and is tried again`() = run { app ->
+        app.server.add("a")
+        app.accounts.failNextWrite = true
+        assertEquals("connect", CliProxyConnectResult.AccountsNotStored, app.connect())
+        assertEquals("the server stays connected", CliProxyTestApp.ADDRESS, app.state().address)
+        assertEquals(emptyList<Any>(), app.repository.allAccounts())
+        app.pass()
+        assertEquals("the next pass", 1, app.repository.accounts().size)
+
+        app.server.add("b", account = "uuid-two", organization = "org-two", email = "bob@example.test")
+        val rows = app.db.accountDao().getAll()
+        app.accounts.failNextWrite = true
+        assertEquals("test", CliProxyConnectResult.AccountsNotStored, app.sync.test())
+        for (automatic in listOf(false, true)) {
+            app.accounts.failNextWrite = true
+            val outcome = app.sync.sync(automatic).single()
+            assertFalse("automatic $automatic", outcome.success)
+            assertEquals(CLIPROXY_ACCOUNTS_NOT_STORED, outcome.message)
+        }
+        app.storage.writeFailure = IOException("no storage")
+        assertEquals("the state stored with them", CliProxyConnectResult.AccountsNotStored, app.sync.test())
+        app.storage.writeFailure = null
+        assertEquals("the accounts stay as they are", rows, app.db.accountDao().getAll())
+
+        app.pass()
+        assertTrue(app.sync.removeAccount(app.repository.accounts().first { it.email == "bob@example.test" }.localId))
+        app.accounts.failNextWrite = true
+        val removed = app.state().accounts.single { it.status == Status.REMOVED }
+        assertEquals("restore", CliProxyConnectResult.AccountsNotStored, app.sync.restoreAccount(removed.id))
+        app.pass()
+        assertEquals(2, app.repository.accounts().size)
+    }
+
+    @Test fun `two organizations of one address are told apart in settings, also after a removal`() = run { app ->
+        app.server.add("a", organization = "org-4f2a")
+        app.connect()
+        assertEquals("nothing to tell apart", listOf(null), app.state().accounts.map { it.suffix })
+        app.server.add("b", organization = "org-91bc")
+        app.pass()
+        assertEquals(setOf("…4f2a", "…91bc"), app.state().accounts.mapTo(HashSet()) { it.suffix })
+        app.sync.removeAccount(app.repository.accounts().first { it.attributes["workspace"] == "org-91bc" }.localId)
+        assertEquals(
+            mapOf(Status.SYNCED to "…4f2a", Status.REMOVED to "…91bc"),
+            app.state().accounts.associate { it.status to it.suffix },
+        )
     }
 }

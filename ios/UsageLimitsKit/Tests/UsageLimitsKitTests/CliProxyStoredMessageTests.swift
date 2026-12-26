@@ -50,6 +50,11 @@ final class CliProxyStoredMessageTests: XCTestCase {
             StoredMessage.classify("The stored key could not be read. Enter it again."), .cliProxyKeyUnreadable)
     }
 
+    func testTheSentenceOfAccountsThatWereNotStoredIsRecognised() {
+        XCTAssertEqual(
+            StoredMessage.classify(CliProxyAccountsNotStored().localizedDescription), .cliProxyAccountsNotStored)
+    }
+
     func testAnAccountWithItsOwnSignInIsNotTakenForASyncedOne() {
         XCTAssertFalse(StoredMessage.comesFromCliProxy(nil))
         XCTAssertFalse(StoredMessage.comesFromCliProxy(NotificationEvaluator.signInExpiredMessage))

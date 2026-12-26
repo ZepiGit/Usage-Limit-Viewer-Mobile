@@ -9,7 +9,11 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.usagelimits.UsageLimitsApp
 import com.usagelimits.core.credits.MemoryCredentialStore
+import com.usagelimits.core.database.AccountDao
+import com.usagelimits.core.database.AccountEntity
+import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.di.AppContainer
+import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.sync.Publication
 import com.usagelimits.core.sync.SyncWorker
 import com.usagelimits.core.sync.resetTestWorkManager
@@ -48,6 +52,17 @@ class CliProxyTriggersTest {
     private var refreshing: Job? = null
     private var ahead = 0L
 
+    /** Runs once, after the next read of all accounts. */
+    private var afterRead: (suspend () -> Unit)? = null
+
+    private inner class Accounts(private val table: AccountDao) : AccountDao by table {
+        override suspend fun getAll(): List<AccountEntity> = table.getAll().also {
+            val next = afterRead
+            afterRead = null
+            next?.invoke()
+        }
+    }
+
     @Before fun setUp() = runBlocking {
         app.startupJob?.join()
         WorkManager.getInstance(app).cancelAllWork().result.get()
@@ -59,6 +74,9 @@ class CliProxyTriggersTest {
         original = app.container
         container = object : AppContainer(app) {
             override val credentialStore = MemoryCredentialStore()
+            override val repository by lazy {
+                UsageRepository(Accounts(database.accountDao()), database.usageSnapshotDao(), transactions = transactions)
+            }
             override val cliProxySync by lazy {
                 newCliProxySync(nowMs = { System.currentTimeMillis() + ahead }) { address, key, maySend, report ->
                     proxy.client(key, maySend, report, address.base)
@@ -108,6 +126,20 @@ class CliProxyTriggersTest {
     @Test fun `a tap on a widget`() { work { SyncWorker.syncNow(app) } }
 
     @Test fun `a due widget tick without any account`() { work { SyncWorker.syncIfCacheAged(app) } }
+
+    @Test fun `the pin of an account that returns while another one is pinned stays`() = runBlocking {
+        val other = container.repository.upsertFromLogin(ProviderId.CODEX, "other", null, "Other", null, emptyMap())
+        val visible = container.repository.upsertFromLogin(ProviderId.CODEX, "cliproxy:one", null, "Synced", null, emptyMap())
+            .let { it.copy(attributes = mapOf("source" to "cliproxy")) }
+        container.repository.saveAccount(visible.copy(attributes = visible.attributes + ("cliproxyHidden" to "true")))
+        container.settingsStore.setPinnedAccounts(listOf(visible.localId))
+        afterRead = { container.repository.saveAccount(visible) }
+
+        assertTrue(container.statusIconChanges.setPinned(other.localId, true))
+
+        assertEquals("it returned in between", null, afterRead)
+        assertEquals(listOf(visible.localId, other.localId), container.settingsStore.settings.first().pinnedAccountIds)
+    }
 
     @Test fun `a refresh in the app and a removal`() = runBlocking {
         val vm = UsageViewModel(container, app).also { viewModels.put("usage", it) }

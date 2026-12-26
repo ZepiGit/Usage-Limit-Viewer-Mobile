@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.usagelimits.core.cliproxy.CliProxyBackupAccount
+import com.usagelimits.core.cliproxy.CliProxyRestoreTarget
 import com.usagelimits.core.cliproxy.CliProxyRows
 import com.usagelimits.core.cliproxy.CliProxySignIn
 import com.usagelimits.core.cliproxy.isCliProxy
@@ -97,6 +98,7 @@ internal class AndroidBackup(
                 database.withTransaction {
                     val ids = mutableMapOf<String, String>()
                     var added = 0
+                    var leftOut = 0
                     // Hidden accounts too, so that none is added a second time.
                     val stored = rows.read()
                     val existing = stored.associate { it.account.localId to it.account }
@@ -105,7 +107,13 @@ internal class AndroidBackup(
                         stored.map { it.row },
                     )
                     document.usage.forEachIndexed { index, row ->
-                        val match = targets[index]?.let(existing::getValue)
+                        val target = targets[index]
+                        if (target == CliProxyRestoreTarget.LeftOut) {
+                            // Without an entry in ids its pins, mutes, rules and layouts are dropped too.
+                            leftOut++
+                            return@forEachIndexed
+                        }
+                        val match = (target as? CliProxyRestoreTarget.Existing)?.let { existing.getValue(it.localId) }
                         val account = if (match != null) {
                             require(match.backupRegion()?.id == row.region)
                             match
@@ -141,13 +149,13 @@ internal class AndroidBackup(
                     for (widget in document.widgets) {
                         val id = placements[widget.kind]?.getOrNull(widget.slot)
                         if (id == null) skipped++
-                        else widgets.upsert(widget.restore(id, ids, now, widgets.get(id), syncedIds + hiddenIds))
+                        else widget.restore(id, ids, now, widgets.get(id), syncedIds + hiddenIds)?.let { widgets.upsert(it) }
                     }
                     val current = settings.settings.first()
                     previous = current
                     // DataStore's single atomic edit is last: a failed edit rolls back all Room writes.
                     settings.restore(document.settings.restore(ids, current, synced = syncedIds, hidden = hiddenIds))
-                    RestoreResult(added, skipped)
+                    RestoreResult(added, skipped, leftOutAccounts = leftOut)
                 }
             } catch (error: Exception) {
                 // Room can still fail while committing after DataStore has returned.
@@ -178,4 +186,10 @@ internal class AndroidBackup(
     }
 }
 
-internal data class RestoreResult(val newAccounts: Int, val skippedWidgets: Int, val scheduleFailed: Boolean = false)
+internal data class RestoreResult(
+    val newAccounts: Int,
+    val skippedWidgets: Int,
+    val scheduleFailed: Boolean = false,
+    /** Accounts whose id another member of the same Codex workspace holds here. */
+    val leftOutAccounts: Int = 0,
+)

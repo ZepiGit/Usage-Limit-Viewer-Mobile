@@ -7,12 +7,17 @@ import android.app.NotificationManager
 import android.content.Context
 import com.usagelimits.R
 import com.usagelimits.core.cliproxy.CliProxyTestApp
+import com.usagelimits.core.database.TransactionRunner
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.UsageSnapshot
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -27,7 +32,7 @@ import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.ZoneId
 
-/** What happens to the notification that is already shown when a CLIProxyAPI server hides an account. */
+/** What happens to the notification that is already shown when a synced account is hidden or removed. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [36], qualifiers = "en")
 class HiddenAccountNotificationTest {
@@ -35,9 +40,25 @@ class HiddenAccountNotificationTest {
 
     private class Shade(val app: CliProxyTestApp) {
         val manager: NotificationManager = app.context.getSystemService(NotificationManager::class.java)
+        /** Runs once, after the claims of a delivery and before its post. */
+        var afterClaims: (suspend () -> Unit)? = null
         private val publisher = NotificationPublisher(
-            app.context, app.settings, app.db.notificationDao(), now = { app.now }, transactions = app.transactions,
+            app.context, app.settings, app.db.notificationDao(), now = { app.now },
+            transactions = object : TransactionRunner {
+                override suspend fun <T> inTransaction(block: suspend () -> T): T {
+                    val result = app.transactions.inTransaction(block)
+                    afterClaims?.let {
+                        afterClaims = null
+                        it()
+                    }
+                    return result
+                }
+            },
         )
+
+        init {
+            app.withdraw = publisher::withdrawRemoved
+        }
 
         suspend fun publish() = publisher.publishFor(app.repository::accountUsageOnce)
 
@@ -63,6 +84,14 @@ class HiddenAccountNotificationTest {
             app.repository.saveSnapshot(UsageSnapshot(account.localId, app.now, SnapshotStatus.OK, listOf(window)))
         }
 
+        suspend fun beginQuietHours() {
+            val local = Instant.ofEpochMilli(app.now).atZone(ZoneId.systemDefault())
+            val minute = local.hour * 60 + local.minute
+            app.settings.updateAlertPolicy {
+                it.copy(quietHoursEnabled = true, quietStartMinute = minute, quietEndMinute = (minute + 1) % 1440)
+            }
+        }
+
         suspend fun hide(account: ProviderAccount) =
             app.repository.saveAccount(account.copy(attributes = account.attributes + ("cliproxyHidden" to "true")))
     }
@@ -81,11 +110,7 @@ class HiddenAccountNotificationTest {
         val ada = synced()
         publish()
         assertEquals(listOf(ADA), lines())
-        val local = Instant.ofEpochMilli(app.now).atZone(ZoneId.systemDefault())
-        val minute = local.hour * 60 + local.minute
-        app.settings.updateAlertPolicy {
-            it.copy(quietHoursEnabled = true, quietStartMinute = minute, quietEndMinute = (minute + 1) % 1440)
-        }
+        beginQuietHours()
         hide(ada)
         publish()
         assertNull(shown())
@@ -129,6 +154,58 @@ class HiddenAccountNotificationTest {
         )
         publish()
         assertEquals("untouched", shown()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+    }
+
+    @Test fun `removing one synced account takes only its line away and forgets it`() = run {
+        val ada = synced()
+        direct()
+        publish()
+        assertEquals(listOf(BOB, ADA), lines())
+        app.sync.removeAccount(ada.localId)
+        assertEquals(listOf(BOB), lines())
+        assertEquals("silent", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+
+        // What was said about the removed account must not silence a new one.
+        synced()
+        publish()
+        assertEquals(listOf(ADA), lines())
+    }
+
+    @Test fun `removing the server takes the lines of its accounts away, also during quiet hours`() = run {
+        synced()
+        direct()
+        publish()
+        beginQuietHours()
+        app.sync.removeServer()
+        assertEquals(listOf(BOB), lines())
+    }
+
+    @Test fun `a delivery that is under way does not bring a removed account back`() = run {
+        val ada = synced()
+        direct()
+        val claimed = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val deleted = CompletableDeferred<Unit>()
+        afterClaims = {
+            claimed.complete(Unit)
+            release.await()
+        }
+        val withdraw = app.withdraw
+        app.withdraw = {
+            deleted.complete(Unit)
+            withdraw(it)
+        }
+        coroutineScope {
+            val delivery = async(start = CoroutineStart.UNDISPATCHED) { publish() }
+            claimed.await()
+            val removal = async(start = CoroutineStart.UNDISPATCHED) { app.sync.removeAccount(ada.localId) }
+            // The removal shares this thread, so it goes on until it waits for the delivery.
+            deleted.await()
+            release.complete(Unit)
+            delivery.await()
+            removal.await()
+        }
+        assertEquals(listOf(BOB), lines())
     }
 
     private companion object {

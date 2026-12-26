@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.usagelimits.R
+import com.usagelimits.core.cliproxy.CLIPROXY_ACCOUNTS_NOT_STORED
 import com.usagelimits.core.cliproxy.CliProxyAccountEntry
 import com.usagelimits.core.cliproxy.CliProxyAccountEntry.Status
 import com.usagelimits.core.cliproxy.CliProxyAddress
@@ -69,7 +70,8 @@ class CliProxyScreenTest {
     private class FakeService : CliProxyService {
         override val state = MutableStateFlow(CliProxyState())
         var connectResult: CliProxyConnectResult = CliProxyConnectResult.KeyMissing
-        var testResult: CliProxyOutcome? = null
+        var testResult: CliProxyConnectResult? = null
+        var restoreResult: CliProxyConnectResult? = CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE)
         var storageWorks = true
 
         /** Nothing may be sent, so a restored account does not come back yet. */
@@ -89,7 +91,7 @@ class CliProxyScreenTest {
             return connectResult
         }
 
-        override suspend fun test(): CliProxyOutcome? {
+        override suspend fun test(): CliProxyConnectResult? {
             gate.await()
             return testResult
         }
@@ -99,15 +101,16 @@ class CliProxyScreenTest {
             if (storageWorks) state.value = CliProxyState()
         }
 
-        override suspend fun restoreAccount(id: String) {
-            if (!storageWorks) return
+        override suspend fun restoreAccount(id: String): CliProxyConnectResult? {
+            if (!storageWorks) return null
             if (held) {
                 state.value = state.value.copy(accounts = state.value.accounts.filterNot { it.id == id })
-                return
+                return restoreResult
             }
             state.value = state.value.copy(accounts = state.value.accounts.map {
                 if (it.id == id) it.copy(status = Status.SYNCED) else it
             })
+            return restoreResult
         }
     }
 
@@ -185,6 +188,7 @@ class CliProxyScreenTest {
             CliProxyConnectResult.KeyMissing to text(R.string.cliproxy_error_key_missing),
             CliProxyConnectResult.KeyInvalid to "The key contains characters that are not allowed. Copy it again.",
             CliProxyConnectResult.StorageFailed to text(R.string.cliproxy_error_storage),
+            CliProxyConnectResult.AccountsNotStored to CLIPROXY_ACCOUNTS_NOT_STORED,
         ) + CliProxyOutcome.entries.filter { it.stopsPass || it == CliProxyOutcome.INVALID_RESPONSE }
             .map { CliProxyConnectResult.Answered(it) to it.message!!.sentence }
         assertEquals("no two failures share a sentence", failures.size, failures.map { it.second }.toSet().size)
@@ -227,7 +231,7 @@ class CliProxyScreenTest {
     @Test
     fun `a test reports an unreadable key and an answer that was not stored`() {
         show(connected.copy(outcome = CliProxyOutcome.KEY_REJECTED, held = true))
-        service.testResult = CliProxyOutcome.UNREACHABLE
+        service.testResult = CliProxyConnectResult.Answered(CliProxyOutcome.UNREACHABLE)
         click(R.string.cliproxy_test)
         await("The CLIProxyAPI server could not be reached.")
         assertTrue("the stored outcome stays", shown("CLIProxyAPI rejected the management key. Check it in Settings."))
@@ -258,6 +262,34 @@ class CliProxyScreenTest {
         service.held = true
         compose.onNodeWithContentDescription(text(R.string.cliproxy_restore_account, "Claude · e***@example.test")).performClick()
         await("The account comes back with the next successful sync.")
+    }
+
+    @Test
+    fun `accounts that could not be stored are told after a test and a restore`() {
+        show(connected)
+        service.testResult = CliProxyConnectResult.AccountsNotStored
+        click(R.string.cliproxy_test)
+        await(CLIPROXY_ACCOUNTS_NOT_STORED)
+        service.testResult = CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE)
+        click(R.string.cliproxy_test)
+        compose.waitDrained { !shown(CLIPROXY_ACCOUNTS_NOT_STORED) }
+
+        service.held = true
+        service.restoreResult = CliProxyConnectResult.AccountsNotStored
+        compose.onNodeWithContentDescription(text(R.string.cliproxy_restore_account, "Claude · e***@example.test")).performClick()
+        await(CLIPROXY_ACCOUNTS_NOT_STORED)
+    }
+
+    @Test
+    fun `accounts with the same name show the end of their id, also on the restore button`() {
+        show(connected.copy(accounts = listOf(
+            CliProxyAccountEntry("one", ProviderId.CLAUDE, "a***@example.test", Status.SYNCED, suffix = "…4f2a"),
+            CliProxyAccountEntry("two", ProviderId.CLAUDE, "a***@example.test", Status.REMOVED, suffix = "…91bc"),
+            CliProxyAccountEntry("three", ProviderId.XAI, null, Status.HIDDEN, suffix = "…7788"),
+        )))
+        assertTrue(shown("Claude · a***@example.test · …4f2a"))
+        assertTrue(shown("Grok · …7788"))
+        compose.onNodeWithContentDescription("Restore Claude · a***@example.test · …91bc").assertIsEnabled()
     }
 
     @Test
@@ -322,7 +354,7 @@ class CliProxyScreenTest {
         restoration.setContent { Page() }
         await(R.string.cliproxy_test)
         service.gate = CompletableDeferred()
-        service.testResult = CliProxyOutcome.COMPLETE
+        service.testResult = CliProxyConnectResult.Answered(CliProxyOutcome.COMPLETE)
         click(R.string.cliproxy_test)
         await(R.string.cliproxy_working)
         restoration.emulateSavedInstanceStateRestore()

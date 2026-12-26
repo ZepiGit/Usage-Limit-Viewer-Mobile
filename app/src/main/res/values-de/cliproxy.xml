@@ -37,6 +37,7 @@
     <string name="cliproxy_error_key_invalid">Der Schlüssel enthält unzulässige Zeichen. Kopiere ihn erneut.</string>
     <string name="cliproxy_error_key_unreadable">Der gespeicherte Schlüssel konnte nicht gelesen werden. Gib ihn erneut ein.</string>
     <string name="cliproxy_error_storage">Der Server hat den Schlüssel akzeptiert, aber dieses Gerät konnte ihn nicht speichern. Es wurde nichts geändert.</string>
+    <string name="cliproxy_error_accounts_storage">Der CLIProxyAPI-Server hat geantwortet, aber dieses Gerät konnte seine Konten nicht speichern. Aktualisiere, um es erneut zu versuchen.</string>
     <string name="cliproxy_restore_later">Das Konto kommt mit der nächsten erfolgreichen Synchronisierung zurück.</string>
     <string name="cliproxy_error_restore">Das Konto konnte nicht wiederhergestellt werden. Versuche es erneut.</string>
     <string name="cliproxy_error_remove">Der Server konnte nicht vollständig entfernt werden. Versuche es erneut.</string>
@@ -63,5 +64,6 @@
     <string name="stored_cliproxy_relay_failed">CLIProxyAPI konnte den Anbieter nicht erreichen.</string>
     <string name="stored_cliproxy_provider_refused">Der Anbieter hat die Anmeldung von CLIProxyAPI für dieses Konto abgelehnt.</string>
     <string name="stored_cliproxy_sign_in_required">Melde dich in CLIProxyAPI erneut bei diesem Konto an.</string>
+    <string name="stored_cliproxy_project_missing">CLIProxyAPI hat für dieses Konto noch kein Google-Projekt. Verwende das Konto dort einmal und aktualisiere dann.</string>
     <string name="stored_cliproxy_incomplete">Ein Teil der CLIProxyAPI-Kontoliste konnte nicht gelesen werden, deshalb wurden keine Konten ausgeblendet.</string>
 </resources>

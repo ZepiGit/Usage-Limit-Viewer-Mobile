@@ -19,6 +19,16 @@ struct CliProxyBackupAccount: Sendable {
     let label: String?
 }
 
+/// Where a usage account of a backup goes.
+enum CliProxyRestoreTarget: Sendable, Equatable {
+    /// The id of a stored row, which stays as it is.
+    case row(String)
+    /// A new unsigned row.
+    case new
+    /// Another member of the same Codex workspace holds the external id, so there is no place.
+    case leftOut
+}
+
 /// SIGN-IN and RESTORE of `shared/test-vectors/cliproxy-accounts.json`.
 enum CliProxySignIn {
 
@@ -62,48 +72,83 @@ enum CliProxySignIn {
         return CliProxyIdentity(provider: .claude, email: known.email, stableID: known.stableID, workspace: nil)
     }
 
-    /// For each usage account of one backup the row it belongs to, or nil for a new unsigned row.
-    /// No row is given to two accounts.
-    static func restoreTargets(_ backups: [CliProxyBackupAccount], rows: [CliProxyRow]) -> [String?] {
+    /// For each usage account of one backup where it goes. No row is given to two accounts.
+    static func restoreTargets(_ backups: [CliProxyBackupAccount], rows: [CliProxyRow]) -> [CliProxyRestoreTarget] {
+        let subjects = backups.map { account in
+            CliProxySubject(row: CliProxyRow(
+                id: account.externalID, kind: .unsigned, externalID: account.externalID, label: account.label,
+                identity: CliProxyIdentity(provider: account.provider, externalID: account.externalID),
+                credentialIDs: [], hidden: false))
+        }
         var free = rows
-        var targets = [String?](repeating: nil, count: backups.count)
-        func place(_ index: Int) {
-            guard let id = restoreTarget(backups[index], rows: free) else { return }
-            targets[index] = id
-            free.removeAll { CliProxyText($0.id) == CliProxyText(id) }
+        var targets = [CliProxyRestoreTarget?](repeating: nil, count: backups.count)
+        func place(_ index: Int, in row: CliProxyRow?) {
+            guard let row else { return }
+            targets[index] = .row(row.id)
+            free.removeAll { CliProxyText($0.id) == CliProxyText(row.id) }
+        }
+        // For all of them first: a row with the same id must not go to an account that only fits.
+        for index in backups.indices {
+            place(index, in: holder(of: backups[index], subjects[index], rows: free))
         }
         // An account with a digest says which organization or member it is, so one without must
         // not take its row first.
-        let withDigest = backups.map { CliProxyExternalID($0.externalID).digest != nil }
-        for index in backups.indices where withDigest[index] { place(index) }
-        for index in backups.indices where !withDigest[index] { place(index) }
-        return targets
+        let open = backups.indices.filter { targets[$0] == nil }
+        for index in open.filter({ subjects[$0].hintedDigest != nil }) + open.filter({ subjects[$0].hintedDigest == nil }) {
+            place(index, in: relative(of: subjects[index], rows: free))
+            if targets[index] == nil {
+                // Every row counts here, also one that another account got.
+                targets[index] = rows.contains { holds($0, backups[index]) } ? .leftOut : .new
+            }
+        }
+        return targets.map { $0 ?? .new }
     }
 
-    private static func restoreTarget(_ account: CliProxyBackupAccount, rows: [CliProxyRow]) -> String? {
-        let externalID = account.externalID
-        let rows = rows.filter { $0.identity.provider == account.provider }
-        if let same = rows.first(where: {
-            $0.kind != .synced && CliProxyText($0.externalID) == CliProxyText(externalID)
-        }) {
-            return same.id
+    /// Whether a direct or unsigned row has the external id of `account`.
+    private static func holds(_ row: CliProxyRow, _ account: CliProxyBackupAccount) -> Bool {
+        row.kind != .synced && row.identity.provider == account.provider
+            && CliProxyText(row.externalID) == CliProxyText(account.externalID)
+    }
+
+    private static func holder(
+        of account: CliProxyBackupAccount, _ backup: CliProxySubject, rows: [CliProxyRow]
+    ) -> CliProxyRow? {
+        rows.first { row in
+            guard holds(row, account) else { return false }
+            // Members of one Codex workspace share its id. A digest, a user id or an address
+            // already names the member, whatever an old label says.
+            let isShared = account.provider == .codex && backup.hintedDigest == nil
+                && row.identity.workspace.map(CliProxyText.init) == CliProxyText(account.externalID)
+            return !(isShared && member(row).isAnotherAddress(than: backup))
         }
-        let backup = CliProxySubject(row: CliProxyRow(
-            id: externalID, kind: .unsigned, externalID: externalID, label: account.label,
-            identity: CliProxyIdentity(provider: account.provider, externalID: externalID), credentialIDs: [], hidden: false))
+    }
+
+    /// The row that is the account of `backup` although its external id is another one.
+    private static func relative(of backup: CliProxySubject, rows: [CliProxyRow]) -> CliProxyRow? {
+        let rows = rows.filter { $0.identity.provider == backup.identity.provider }
+        if backup.identity.provider == .codex,
+           let row = only(rows.filter { $0.kind != .synced && member($0).isMember(namedBy: backup) }) { return row }
         let tiers: [CliProxyTier] = [.stableID, .email, .restoredHint]
         return only(rows.filter { row in
             guard row.kind == .synced else { return false }
             let synced = CliProxySubject(row: row)
             return !synced.conflicts(with: backup) && tiers.contains { synced.fits(backup, in: $0) }
-        })?.id
+        })
+    }
+
+    /// A stored row with what its label and its digest say, also when it has a sign-in: without an
+    /// address of its own nothing else tells the members of a workspace apart.
+    private static func member(_ row: CliProxyRow) -> CliProxySubject {
+        CliProxySubject(row: CliProxyRow(
+            id: row.id, kind: .unsigned, externalID: row.externalID, label: row.label, identity: row.identity,
+            credentialIDs: [], hidden: row.hidden))
     }
 
     /// The first step that finds exactly one row decides.
     private static func find(_ signIn: CliProxySubject, externalID: String, rows: [CliProxyRow]) -> CliProxyRow? {
         for kind in [CliProxyRowKind.direct, .unsigned, .synced] {
             if let row = only(rows.filter {
-                $0.kind == kind && signIn.fits(CliProxySubject(row: $0), in: .key)
+                $0.kind == kind && signIn.key != nil && signIn.key == key(of: $0, for: signIn)
             }) { return row }
         }
 
@@ -127,6 +172,17 @@ enum CliProxySignIn {
         let partner = CliProxySubject.match(
             [signIn], synced.map(CliProxySubject.init(row:)), tiers: CliProxyTier.match)[0]
         return partner.map { synced[$0] }
+    }
+
+    /// The KEY of `row` as `signIn` can know it. A direct row stored under its address can have an
+    /// id from a synced one beside it, which a sign-in without an id cannot name.
+    private static func key(of row: CliProxyRow, for signIn: CliProxySubject) -> CliProxyKey? {
+        let subject = CliProxySubject(row: row)
+        guard signIn.stableID == nil, row.kind == .direct,
+              CliProxyExternalID(row.externalID).plain.unicodeScalars.contains("@") else { return subject.key }
+        return CliProxyKey(CliProxyIdentity(
+            provider: subject.identity.provider, email: subject.identity.email, stableID: nil,
+            workspace: subject.identity.workspace))
     }
 
     private static func only(_ rows: [CliProxyRow]) -> CliProxyRow? {

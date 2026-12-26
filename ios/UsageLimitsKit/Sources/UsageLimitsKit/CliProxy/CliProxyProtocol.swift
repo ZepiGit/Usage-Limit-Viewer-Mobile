@@ -59,6 +59,7 @@ public enum CliProxyOutcome: String, Codable, Sendable, CaseIterable {
 public enum CliProxyMessage: String, Sendable, CaseIterable {
     case keyRejected, banned, remoteDisabled, blocked, notFound, redirected, serverError, unreachable
     case invalidResponse, credentialUnavailable, relayFailed, providerRefused, signInRequired, incomplete
+    case projectMissing
 
     public var text: String {
         switch self {
@@ -77,6 +78,8 @@ public enum CliProxyMessage: String, Sendable, CaseIterable {
         case .providerRefused: return "The provider refused CLIProxyAPI's sign-in for this account."
         case .signInRequired: return "Sign in to this account again in CLIProxyAPI."
         case .incomplete: return "Part of the CLIProxyAPI account list could not be read, so no accounts were hidden."
+        case .projectMissing:
+            return "CLIProxyAPI has no Google project for this account yet. Use the account there once, then refresh."
         }
     }
 }
@@ -132,6 +135,9 @@ public struct CliProxyCredential: Sendable, Equatable {
     public let plan: String?
     public let enabled: Bool
     public let needsSignIn: Bool
+    /// When the server last wrote the file, exactly as it says so; nil for one that is no file. It
+    /// changes with every renewed token and when another account is stored under the same name.
+    public let revision: String?
 }
 
 /// One credential file the app only names in Settings.
@@ -233,7 +239,9 @@ public struct CliProxyListing: Sendable, Equatable {
             project: provider == .antigravity ? CliProxyJSON.text(entry, "project_id") : nil,
             plan: plan,
             enabled: enabled,
-            needsSignIn: CliProxyJSON.bool(entry["requires_sign_in"]) == true))
+            needsSignIn: CliProxyJSON.bool(entry["requires_sign_in"]) == true,
+            revision: CliProxyJSON.text(entry, "source")?.lowercased() == "file"
+                ? CliProxyJSON.text(entry, "modtime") : nil))
     }
 
     private static func supportedProvider(_ type: String) -> ProviderID? {

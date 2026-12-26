@@ -90,6 +90,8 @@ internal class DirectSignIn(
             ProviderId.CLAUDE -> placement.identity.workspace
             else -> null
         }
+        // An address as the external id cannot say which account it is, so what is known is kept beside it.
+        val stableId = placement.identity.stableId?.takeIf { '@' in placement.externalId.substringBefore('/') }
         val account = ProviderAccount(
             localId = localId,
             provider = provider,
@@ -101,7 +103,11 @@ internal class DirectSignIn(
                 ?: "${provider.id}_$localId",
             createdAt = existing?.createdAt ?: nowMs(),
             lastSuccessfulSync = existing?.lastSuccessfulSync,
-            attributes = if (workspace == null) profile.attributes else profile.attributes + (workspaceKey to workspace),
+            attributes = buildMap {
+                putAll(profile.attributes)
+                workspace?.let { put(workspaceKey, it) }
+                stableId?.let { put(CliProxyAttributes.STABLE_ID, it) }
+            },
         )
         repository.saveAccount(account)
         return account

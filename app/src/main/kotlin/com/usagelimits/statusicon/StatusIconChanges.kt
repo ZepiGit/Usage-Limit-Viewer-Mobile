@@ -4,6 +4,14 @@ import com.usagelimits.core.cliproxy.pinsToStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** What can be pinned, from one read: an account that moves between the two sets must be in one of them. */
+data class PinIds(
+    /** Live usage ids and prefixed credit ids; both count against one limit. */
+    val visible: Set<String>,
+    /** Accounts a CLIProxyAPI server hides. Their pins stay stored and do not count. */
+    val hidden: Set<String> = emptySet(),
+)
+
 /**
  * Every change to which accounts have status icons, applied one at a time: stored, then
  * published, before the next change is stored.
@@ -28,12 +36,9 @@ class StatusIconChanges(
     private val readPinned: suspend () -> List<String>,
     private val writePinned: suspend (List<String>) -> Unit,
     private val writeEnabled: suspend (Boolean) -> Unit,
-    /** Live usage ids and prefixed credit ids; both count against one limit. */
-    private val availablePinIds: suspend () -> Set<String>,
+    private val readPinIds: suspend () -> PinIds,
     private val writeLockScreenVisibility: suspend (Boolean) -> Unit,
     private val forgetAccount: suspend (String) -> Unit,
-    /** Accounts a CLIProxyAPI server hides. Their pins stay stored and do not count. */
-    private val hiddenPinIds: suspend () -> Set<String> = { emptySet() },
     /** The publication that follows each stored change: a presentation change. */
     private val publish: suspend () -> Unit,
 ) {
@@ -48,7 +53,9 @@ class StatusIconChanges(
      * gone or three are pinned already; nothing is stored or published then.
      */
     suspend fun setPinned(accountId: String, pinned: Boolean): Boolean = sequence.withLock {
-        val next = pinsToStore(readPinned(), availablePinIds(), hiddenPinIds(), accountId.takeIf { pinned })
+        val stored = readPinned()
+        val ids = readPinIds()
+        val next = pinsToStore(stored, ids.visible, ids.hidden, accountId.takeIf { pinned })
             ?: return@withLock false
         writePinned(if (pinned) next else next.filterNot { it == accountId })
         publish()

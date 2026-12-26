@@ -6,6 +6,8 @@ enum CliProxyAttribute {
     static let source = "source"
     static let hidden = "cliproxyHidden"
     static let credentials = "cliproxyCredentials"
+    /// Also stored for an account signed in directly under its address, when the synced entry it
+    /// took over knew the id.
     static let stableID = "stableId"
     /// Also stored for a Claude account signed in directly.
     static let workspace = "workspace"
@@ -72,9 +74,7 @@ extension ProviderAccount {
         attributes[CliProxyAttribute.stableID] = group.identity.stableID
         attributes[CliProxyAttribute.workspace] = group.identity.workspace
         if provider == .codex { attributes[CliProxyAttribute.codexWorkspace] = group.identity.workspace }
-        if provider == .antigravity {
-            attributes[CliProxyAttribute.project] = use.project ?? existing?.attributes[CliProxyAttribute.project]
-        }
+        attributes[CliProxyAttribute.project] = group.project
 
         let plan: String?
         if provider == .codex {
@@ -106,10 +106,36 @@ extension CliProxyState {
     /// account comes back under a new id, so any new or changed entry of its provider counts.
     public func awaitsReturn(of entry: CliProxyAccountEntry, since before: CliProxyState) -> Bool {
         guard address != nil, !accounts.contains(where: { $0.id == entry.id }) else { return false }
+        let known = before.accounts.map(\.withoutDistinction)
         return !accounts.contains {
             $0.provider == entry.provider && $0.status != .removed && $0.status != .hidden
-                && !before.accounts.contains($0)
+                && !known.contains($0.withoutDistinction)
         }
+    }
+}
+
+extension CliProxyAccountEntry {
+    /// The entries of the page. Two with the same provider and masked address would read the same,
+    /// so each of them also shows the end of its workspace or organization id, else of its account
+    /// id. One that knows neither shows nothing more.
+    static func distinguished(_ rows: [(entry: CliProxyAccountEntry, identity: CliProxyIdentity)]) -> [CliProxyAccountEntry] {
+        func name(_ entry: CliProxyAccountEntry) -> [CliProxyText?] {
+            [CliProxyText(entry.provider.rawValue), entry.maskedEmail.map { CliProxyText($0.lowercased()) }]
+        }
+        let uses = Dictionary(rows.map { (name($0.entry), 1) }, uniquingKeysWith: +)
+        return rows.map { row in
+            guard uses[name(row.entry), default: 0] > 1,
+                  let id = row.identity.workspace ?? row.identity.stableID else { return row.entry }
+            return row.entry.with(distinction: "…" + String(id.unicodeScalars.suffix(4)))
+        }
+    }
+
+    /// The account alone. The ending comes and goes with the other entries of the page.
+    fileprivate var withoutDistinction: CliProxyAccountEntry { with(distinction: nil) }
+
+    private func with(distinction: String?) -> CliProxyAccountEntry {
+        CliProxyAccountEntry(
+            id: id, provider: provider, maskedEmail: maskedEmail, status: status, distinction: distinction)
     }
 }
 
@@ -146,16 +172,23 @@ extension CliProxyRow {
         let workspace = attributes[
             account.provider == .codex ? CliProxyAttribute.codexWorkspace : CliProxyAttribute.workspace]
         let kind: CliProxyRowKind = account.isCliProxy ? .synced : hasSignIn ? .direct : .unsigned
+        let stableID: String?
+        switch kind {
+        case .synced: stableID = attributes[CliProxyAttribute.stableID]
+        case .direct: stableID = attributes[CliProxyAttribute.stableID] ?? external.stableID
+        case .unsigned: stableID = external.stableID
+        }
         self.init(
             id: account.id, kind: kind, externalID: account.externalAccountID, label: account.label,
             identity: CliProxyIdentity(
                 provider: account.provider, email: account.email,
-                stableID: kind == .synced ? attributes[CliProxyAttribute.stableID] : external.stableID,
+                stableID: stableID,
                 workspace: workspace ?? (kind == .unsigned ? external.workspace : nil)),
             credentialIDs: attributes[CliProxyAttribute.credentials].flatMap {
                 try? JSONDecoder().decode([String].self, from: Data($0.utf8))
             } ?? [],
-            hidden: account.isCliProxyHidden)
+            hidden: account.isCliProxyHidden,
+            project: account.provider == .antigravity ? attributes[CliProxyAttribute.project] : nil)
     }
 }
 
@@ -166,6 +199,7 @@ extension CliProxyServerAccount {
             id: credential.id,
             identity: CliProxyIdentity(
                 provider: credential.provider, email: credential.email, stableID: nil, workspace: credential.workspace),
-            enabled: credential.enabled, needsSignIn: credential.needsSignIn)
+            enabled: credential.enabled, needsSignIn: credential.needsSignIn,
+            revision: credential.revision, project: credential.project)
     }
 }

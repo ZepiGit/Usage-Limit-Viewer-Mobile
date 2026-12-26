@@ -144,8 +144,12 @@ struct BackupSettings: View {
         Task {
             defer { busy = false }
             do {
-                try await store.restoreBackup(archive)
-                report(String(localized: "Backup restored. Sign in again or re-enter the same keys for added accounts."))
+                let leftOut = try await store.restoreBackup(archive)
+                var text = String(localized: "Backup restored. Sign in again or re-enter the same keys for added accounts.")
+                if leftOut > 0 {
+                    text += " " + String(localized: "\(leftOut) accounts were not restored because another member of the same workspace is signed in here.")
+                }
+                report(text)
             } catch BackupError.restoreIncomplete {
                 report(String(localized: "Restore was interrupted. Check accounts and layouts before trying again."))
             } catch {

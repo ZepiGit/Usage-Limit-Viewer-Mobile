@@ -106,10 +106,9 @@ class StatusIconChangesTest {
             readPinned = { settings.pinnedAccountIds },
             writePinned = { settings = settings.copy(pinnedAccountIds = it) },
             writeEnabled = { settings = settings.copy(statusIconsEnabled = it) },
-            availablePinIds = {
-                accounts.map { it.account.localId }.toSet() + credits.map { creditPinId(it.id) }
+            readPinIds = {
+                PinIds(accounts.map { it.account.localId }.toSet() + credits.map { creditPinId(it.id) }, hidden)
             },
-            hiddenPinIds = { hidden },
             writeLockScreenVisibility = { settings = settings.copy(showCreditPinsOnLockScreen = it) },
             forgetAccount = { settings = settings.copy(pinnedAccountIds = settings.pinnedAccountIds - it) },
             publish = {

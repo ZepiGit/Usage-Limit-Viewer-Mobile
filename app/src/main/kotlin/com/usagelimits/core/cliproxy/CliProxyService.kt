@@ -27,6 +27,8 @@ internal data class CliProxyAccountEntry(
     val provider: ProviderId,
     val maskedEmail: String?,
     val status: Status,
+    /** Tells entries with the same provider and address apart; see [withNameSuffixes]. */
+    val suffix: String? = null,
 ) {
     enum class Status {
         SYNCED,
@@ -45,9 +47,26 @@ internal data class CliProxyAccountEntry(
     }
 }
 
+/**
+ * NAMES of `shared/test-vectors/cliproxy-accounts.json`: entries that would read the same get the end
+ * of their workspace or account id. [entries] are all of the page.
+ */
+internal fun withNameSuffixes(entries: List<Pair<CliProxyAccountEntry, CliProxyIdentity>>): List<CliProxyAccountEntry> {
+    fun name(entry: CliProxyAccountEntry) = entry.provider to entry.maskedEmail?.lowercase()
+    val counts = entries.groupingBy { name(it.first) }.eachCount()
+    return entries.map { (entry, identity) ->
+        val id = (identity.workspace ?: identity.stableId)?.takeIf { counts.getValue(name(entry)) > 1 }
+        entry.copy(suffix = id?.let { "…" + it.lastCodePoints(4) })
+    }
+}
+
+private fun String.lastCodePoints(count: Int): String =
+    substring(offsetByCodePoints(0, (codePointCount(0, length) - count).coerceAtLeast(0)))
+
 /** Enabled credentials of one type the app cannot read, for example an API key. */
 internal data class CliProxyUnsupportedType(val type: String, val count: Int)
 
+/** How connecting a server ended, or another request for its list. */
 internal sealed interface CliProxyConnectResult {
     /** The address cannot be used; nothing was sent. */
     data class InvalidAddress(val error: CliProxyAddress.Error) : CliProxyConnectResult
@@ -60,6 +79,12 @@ internal sealed interface CliProxyConnectResult {
 
     /** What the server answered. Address and key are stored only for COMPLETE and INCOMPLETE. */
     data class Answered(val outcome: CliProxyOutcome) : CliProxyConnectResult
+
+    /**
+     * The server sent its list and is connected, but the device could not store the accounts. Those
+     * that are there stay as they are, and the next pass tries again.
+     */
+    data object AccountsNotStored : CliProxyConnectResult
 
     /** The server was removed while this was running. Nothing of it is stored. */
     data object Removed : CliProxyConnectResult
@@ -75,13 +100,14 @@ internal interface CliProxyService {
     /** An empty key with an unchanged address tests the stored key. */
     suspend fun connect(address: String, key: String): CliProxyConnectResult
 
-    /** Null when no server is configured or it is removed meanwhile. */
-    suspend fun test(): CliProxyOutcome?
+    /** Null when nothing was sent, or when no server is configured or it is removed meanwhile. */
+    suspend fun test(): CliProxyConnectResult?
 
     /** Changes nothing on the server. Ends every request to it that is still running. */
     suspend fun removeServer()
 
-    suspend fun restoreAccount(id: String)
+    /** Forgets the removal and asks the server for its list, which ends as in [test]. */
+    suspend fun restoreAccount(id: String): CliProxyConnectResult?
 }
 
 /** Whether this account is read through the CLIProxyAPI server instead of its own sign-in. */

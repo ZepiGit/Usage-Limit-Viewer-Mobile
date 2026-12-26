@@ -4,6 +4,7 @@ import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.database.UsageRepository
 import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
+import com.usagelimits.providers.antigravity.AntigravityProvider
 import com.usagelimits.providers.codex.CodexProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -20,6 +21,8 @@ internal object CliProxyAttributes {
     const val SOURCE_CLIPROXY = "cliproxy"
     const val HIDDEN = "cliproxyHidden"
     const val CREDENTIALS = "cliproxyCredentials"
+
+    /** Also on a direct account stored under its address, when its account id is known. */
     const val STABLE_ID = "stableId"
 
     /** Also on a direct Claude account: the organization. */
@@ -44,6 +47,25 @@ private fun decodeCredentialIds(raw: String?): List<String> = try {
     raw?.let { Json.decodeFromString(idList, it) }.orEmpty()
 } catch (_: IllegalArgumentException) {
     emptyList()
+}
+
+/** Who the account of a [kind] of row is, as far as the row says it. */
+internal fun ProviderAccount.cliProxyIdentity(kind: CliProxyRowKind): CliProxyIdentity = when (kind) {
+    CliProxyRowKind.SYNCED -> CliProxyIdentity(
+        provider, email, attributes[CliProxyAttributes.STABLE_ID], attributes[CliProxyAttributes.WORKSPACE],
+    )
+    CliProxyRowKind.DIRECT -> CliProxyIdentity(
+        provider = provider,
+        email = email,
+        stableId = attributes[CliProxyAttributes.STABLE_ID]
+            ?: externalAccountId.substringBefore('/').takeIf { provider != ProviderId.CODEX && '@' !in it },
+        workspace = when (provider) {
+            ProviderId.CODEX -> attributes[CodexProvider.ATTR_ACCOUNT_ID]
+            ProviderId.CLAUDE -> attributes[CliProxyAttributes.WORKSPACE]
+            else -> null
+        },
+    )
+    CliProxyRowKind.UNSIGNED -> CliProxyIdentity.fromExternalId(provider, externalAccountId)
 }
 
 internal class CliProxyStoredRow(val account: ProviderAccount, val row: CliProxyRow)
@@ -81,8 +103,6 @@ internal class CliProxyRows(
     }
 
     private fun rowOf(account: ProviderAccount, references: Set<String>?): CliProxyRow {
-        val provider = account.provider
-        val attributes = account.attributes
         val kind = when {
             account.isCliProxy -> CliProxyRowKind.SYNCED
             references == null || account.credentialReference in references -> CliProxyRowKind.DIRECT
@@ -93,30 +113,14 @@ internal class CliProxyRows(
             kind = kind,
             externalId = account.externalAccountId,
             label = account.displayName,
-            identity = when (kind) {
-                CliProxyRowKind.SYNCED -> CliProxyIdentity(
-                    provider, account.email, attributes[CliProxyAttributes.STABLE_ID],
-                    attributes[CliProxyAttributes.WORKSPACE],
-                )
-                // The matching itself tells an address in the external id from an account id.
-                CliProxyRowKind.DIRECT -> CliProxyIdentity(
-                    provider = provider,
-                    email = account.email,
-                    stableId = account.externalAccountId.substringBefore('/').takeIf { provider != ProviderId.CODEX },
-                    workspace = when (provider) {
-                        ProviderId.CODEX -> attributes[CodexProvider.ATTR_ACCOUNT_ID]
-                        ProviderId.CLAUDE -> attributes[CliProxyAttributes.WORKSPACE]
-                        else -> null
-                    },
-                )
-                CliProxyRowKind.UNSIGNED -> CliProxyIdentity.fromExternalId(provider, account.externalAccountId)
-            },
+            identity = account.cliProxyIdentity(kind),
             credentialIds = if (kind == CliProxyRowKind.SYNCED) {
-                decodeCredentialIds(attributes[CliProxyAttributes.CREDENTIALS])
+                decodeCredentialIds(account.attributes[CliProxyAttributes.CREDENTIALS])
             } else {
                 emptyList()
             },
             hidden = account.isCliProxyHidden,
+            project = account.attributes[AntigravityProvider.ATTR_PROJECT_ID],
         )
     }
 }

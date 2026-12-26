@@ -25,11 +25,18 @@ internal enum class CliProxyMessage(val sentence: String) {
     RELAY_FAILED("CLIProxyAPI could not reach the provider."),
     PROVIDER_REFUSED("The provider refused CLIProxyAPI's sign-in for this account."),
     SIGN_IN_REQUIRED("Sign in to this account again in CLIProxyAPI."),
+    PROJECT_MISSING(
+        "CLIProxyAPI has no Google project for this account yet. Use the account there once, then refresh.",
+    ),
     INCOMPLETE("Part of the CLIProxyAPI account list could not be read, so no accounts were hidden."),
 }
 
 /** Not a [CliProxyMessage], because nothing was sent and it is never stored; the UI translates it too. */
 internal const val CLIPROXY_KEY_UNREADABLE = "The stored key could not be read. Enter it again."
+
+/** Not a [CliProxyMessage] either: it is about this device, and never stored. */
+internal const val CLIPROXY_ACCOUNTS_NOT_STORED =
+    "The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again."
 
 /** How a request to the server ended. [stopsPass] marks what is about the server, not one account. */
 internal enum class CliProxyOutcome(val message: CliProxyMessage?, val stopsPass: Boolean) {
@@ -71,6 +78,8 @@ internal sealed interface CliProxyListEntry {
         val plan: String?,
         override val enabled: Boolean,
         val needsSignIn: Boolean,
+        /** When the file was last written, unparsed; null when it is not a file or not said. */
+        val revision: String?,
     ) : CliProxyListEntry {
         override fun toString(): String =
             "Supported(provider=${provider.id}, enabled=$enabled, needsSignIn=$needsSignIn)"
@@ -152,6 +161,7 @@ internal object CliProxyProtocol {
             },
             enabled = enabled,
             needsSignIn = boolean(entry["requires_sign_in"]) == true,
+            revision = text(entry, "modtime").takeIf { text(entry, "source").equals("file", ignoreCase = true) },
         )
     }
 

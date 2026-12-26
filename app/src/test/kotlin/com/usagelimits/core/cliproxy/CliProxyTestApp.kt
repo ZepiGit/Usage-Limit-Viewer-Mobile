@@ -10,6 +10,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.usagelimits.core.auth.CredentialStore
 import com.usagelimits.core.auth.OAuthCredentials
 import com.usagelimits.core.credits.MemoryCredentialStore
+import com.usagelimits.core.database.AccountDao
+import com.usagelimits.core.database.AccountEntity
 import com.usagelimits.core.database.RoomTransactionRunner
 import com.usagelimits.core.database.UsageLimitsDatabase
 import com.usagelimits.core.database.UsageRepository
@@ -53,6 +55,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -67,8 +70,9 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
 
     val db = Room.inMemoryDatabaseBuilder(context, UsageLimitsDatabase::class.java).build()
     val transactions = RoomTransactionRunner(db)
+    val accounts = TestAccounts(db.accountDao())
     val repository = UsageRepository(
-        db.accountDao(), db.usageSnapshotDao(), transactions = transactions, nowMs = { now },
+        accounts, db.usageSnapshotDao(), transactions = transactions, nowMs = { now },
     )
     val settings = SettingsStore(preferences("settings"))
     val storage = TestPreferences(preferences("server"))
@@ -83,12 +87,17 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
     val server = ScriptedServer()
     private val proxy = CliProxyTestServer().also { it.server.dispatcher = server }
     val published = AtomicInteger()
+
+    /** Told the ids of the deleted accounts, as the app's notifications are. */
+    @Volatile
+    var withdraw: suspend (Set<String>) -> Unit = {}
     val sync = newSync()
 
     /** What the app builds at its start. A second one is the app after a restart. */
     fun newSync(store: CliProxyStore = this.store, onClient: () -> Unit = {}) = CliProxySync(
         store, credentials, repository, rows, transactions, engine,
         forgetAccounts = settings::forgetAccounts,
+        withdrawNotifications = { withdraw(it) },
         publish = { published.incrementAndGet() },
         nowMs = { now },
         newClient = { address, key, maySend, report ->
@@ -126,6 +135,20 @@ internal class CliProxyTestApp(val folder: File) : Closeable {
 
     companion object {
         const val ADDRESS = "https://proxy.example.test"
+    }
+}
+
+/** The account table, whose next write can fail. */
+internal class TestAccounts(private val table: AccountDao) : AccountDao by table {
+    @Volatile
+    var failNextWrite = false
+
+    override suspend fun upsert(account: AccountEntity) {
+        if (failNextWrite) {
+            failNextWrite = false
+            throw IOException("no storage")
+        }
+        table.upsert(account)
     }
 }
 
@@ -241,6 +264,17 @@ internal class ScriptedServer : Dispatcher() {
     @Volatile
     var usageAnswer: MockResponse? = null
 
+    /** Replaces the answer to every identity request. */
+    @Volatile
+    var identityAnswer: MockResponse? = null
+
+    /** The type of the entries [entry] makes, and their Google project. */
+    @Volatile
+    var type = "claude"
+
+    @Volatile
+    var project: String? = null
+
     /** Account and organization by auth index; without an entry the identity request fails. */
     val identities = ConcurrentHashMap<String, Pair<String, String>>()
 
@@ -282,7 +316,14 @@ internal class ScriptedServer : Dispatcher() {
         if (url == ProviderEndpoints.Claude.USAGE_URL) {
             return usageAnswer?.clone() ?: delivered(200, """{"five_hour":{"utilization":$usedPercent}}""")
         }
+        if (url in ProviderEndpoints.Antigravity.QUOTA_URLS) {
+            return delivered(
+                200, """{"groups":[{"displayName":"Pool","buckets":[{"bucketId":"b","window":"5h","remainingFraction":0.5}]}]}""",
+            )
+        }
+        identityAnswer?.let { return it.clone() }
         val (account, organization) = identities[index] ?: return delivered(500, "")
+        if (url == ProviderEndpoints.Antigravity.USERINFO_ENDPOINT) return delivered(200, """{"id":"$account"}""")
         return delivered(200, """{"account":{"uuid":"$account"},"organization":{"uuid":"$organization"}}""")
     }
 
@@ -297,18 +338,24 @@ internal class ScriptedServer : Dispatcher() {
     /** Lists one more Claude credential, whose identity request answers with these ids. */
     fun add(
         id: String = "a", account: String = "uuid-one", organization: String = "org-one", needsSignIn: Boolean = false,
-        email: String? = "ada@example.test",
+        email: String? = "ada@example.test", writtenAt: String? = null,
     ) {
         identities["index-$id"] = account to organization
-        files = files + entry(id, needsSignIn = needsSignIn, email = email)
+        files = files + entry(id, needsSignIn = needsSignIn, email = email, writtenAt = writtenAt)
     }
 
     fun entry(
         id: String, disabled: Boolean = false, needsSignIn: Boolean = false, email: String? = "ada@example.test",
+        writtenAt: String? = null,
     ) = buildJsonObject {
         put("id", id)
         put("auth_index", "index-$id")
-        put("type", "claude")
+        put("type", type)
+        project?.let { put("project_id", it) }
+        writtenAt?.let {
+            put("source", "file")
+            put("modtime", it)
+        }
         put("email", email)
         put("disabled", disabled)
         put("requires_sign_in", needsSignIn)

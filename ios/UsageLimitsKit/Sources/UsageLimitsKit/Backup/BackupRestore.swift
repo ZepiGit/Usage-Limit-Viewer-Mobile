@@ -63,8 +63,17 @@ extension UsageLimitsContainer {
         }
     }
 
+    /// What a restore came to.
+    public struct RestoreReport: Sendable {
+        /// The settings as they are stored afterwards.
+        public let settings: AppSettings
+        /// How many accounts were not restored because another member of the same Codex workspace
+        /// has their place.
+        public let leftOutCount: Int
+    }
+
     @discardableResult
-    public func restoreBackup(_ archive: BackupArchive, presets: WidgetPresetStore = .shared) async throws -> AppSettings {
+    public func restoreBackup(_ archive: BackupArchive, presets: WidgetPresetStore = .shared) async throws -> RestoreReport {
         try archive.validate()
         return try await withRegisterHeld { container in
             try await container.rollBackInterruptedRestore(presets: presets)
@@ -72,7 +81,7 @@ extension UsageLimitsContainer {
         }
     }
 
-    private func applyBackup(_ archive: BackupArchive, presets: WidgetPresetStore) async throws -> AppSettings {
+    private func applyBackup(_ archive: BackupArchive, presets: WidgetPresetStore) async throws -> RestoreReport {
         let previousUsage = try await repository.allUsage().map(\.account)
         let previousCredits = try await checkedCredits().map(\.account)
         let previousLayouts = try await presets.load()
@@ -97,7 +106,7 @@ extension UsageLimitsContainer {
             }
             let stored = try await save(settings: plan.settings)
             try FileManager.default.removeItem(at: restoreJournalURL)
-            return stored
+            return RestoreReport(settings: stored, leftOutCount: plan.leftOutCount)
         } catch {
             do {
                 try await rollBackInterruptedRestore(presets: presets)
@@ -138,6 +147,7 @@ struct BackupRestore {
     var credits: [CreditAccount] = []
     var layouts: [WidgetPreset] = []
     var settings: AppSettings
+    private(set) var leftOutCount = 0
 
     /// - Parameters:
     ///   - local: every stored account, the hidden ones too.
@@ -151,11 +161,20 @@ struct BackupRestore {
         let targets = CliProxySignIn.restoreTargets(archive.usage.map {
             CliProxyBackupAccount(provider: $0.provider, externalID: $0.externalID, label: $0.label)
         }, rows: rows)
+        // By position in the archive, which its layouts refer to; nil for one that is left out.
+        var placedIDs: [String?] = []
         for (row, target) in zip(archive.usage, targets) {
             let matches: [ProviderAccount]
             let canonicalID: String
             if CliProxyAccounts.providers.contains(row.provider) {
-                matches = local.filter { $0.id == target }
+                switch target {
+                case .row(let id): matches = local.filter { $0.id == id }
+                case .new: matches = []
+                case .leftOut:
+                    placedIDs.append(nil)
+                    leftOutCount += 1
+                    continue
+                }
                 canonicalID = ProviderAccount.localID(
                     provider: row.provider, externalID: row.externalID, taken: Set(local.map(\.id) + accounts.map(\.id)))
             } else {
@@ -177,6 +196,7 @@ struct BackupRestore {
                     instanceID: UUID().uuidString)
             }
             accounts.append(account)
+            placedIDs.append(account.id)
             if row.pinned { settings.pinnedAccountKeys.append(account.pinKey) }
             if row.muted { settings.notifications.mutedAccountIDs.insert(account.id) }
             settings.notifications.alertPolicy.accountOverrides[account.id] = row.alerts
@@ -228,7 +248,7 @@ struct BackupRestore {
         }
         let synced = Set(local.filter(\.isCliProxy).map(\.id))
         for layout in archive.layouts {
-            let restored = layout.accountIndexes.map { accounts[$0].id }
+            let restored = layout.accountIndexes.compactMap { placedIDs[$0] }
             // An export leaves synced accounts out of a layout; restoring it must not remove them.
             let kept = localLayouts.first { $0.id == layout.id }?.accountIDs
                 .filter { synced.contains($0) && !restored.contains($0) } ?? []

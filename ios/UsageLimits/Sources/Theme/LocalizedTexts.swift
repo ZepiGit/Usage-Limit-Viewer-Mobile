@@ -234,6 +234,8 @@ enum DisplayText {
             return cliProxy(message)
         case .cliProxyKeyUnreadable:
             return String(localized: "The stored key could not be read. Enter it again.")
+        case .cliProxyAccountsNotStored:
+            return String(localized: "The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again.")
         }
     }
 
@@ -267,6 +269,8 @@ enum DisplayText {
             return String(localized: "Sign in to this account again in CLIProxyAPI.")
         case .incomplete:
             return String(localized: "Part of the CLIProxyAPI account list could not be read, so no accounts were hidden.")
+        case .projectMissing:
+            return String(localized: "CLIProxyAPI has no Google project for this account yet. Use the account there once, then refresh.")
         }
     }
 

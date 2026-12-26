@@ -5582,6 +5582,51 @@
           "stringUnit" : { "state" : "translated", "value" : "Dieses Konto lässt sich nicht von einem anderen unterscheiden, das schon hier ist. Es wurde nichts geändert." }
         }
       }
+    },
+    "The CLIProxyAPI server answered, but this device could not store its accounts. Refresh to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "Der CLIProxyAPI-Server hat geantwortet, aber dieses Gerät konnte seine Konten nicht speichern. Aktualisiere, um es erneut zu versuchen." }
+        }
+      }
+    },
+    "CLIProxyAPI has no Google project for this account yet. Use the account there once, then refresh." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : { "state" : "translated", "value" : "CLIProxyAPI hat für dieses Konto noch kein Google-Projekt. Verwende das Konto dort einmal und aktualisiere dann." }
+        }
+      }
+    },
+    "%lld accounts were not restored because another member of the same workspace is signed in here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : { "state" : "translated", "value" : "%lld Konto wurde nicht wiederhergestellt, weil hier ein anderes Mitglied desselben Workspace angemeldet ist." }
+              },
+              "other" : {
+                "stringUnit" : { "state" : "translated", "value" : "%lld Konten wurden nicht wiederhergestellt, weil hier ein anderes Mitglied desselben Workspace angemeldet ist." }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : { "state" : "translated", "value" : "%lld account was not restored because another member of the same workspace is signed in here." }
+              },
+              "other" : {
+                "stringUnit" : { "state" : "translated", "value" : "%lld accounts were not restored because another member of the same workspace is signed in here." }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
