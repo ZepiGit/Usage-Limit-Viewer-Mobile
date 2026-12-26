@@ -136,6 +136,13 @@ internal fun LazyListScope.overviewDials(
     }
 }
 
+@Composable
+internal fun DialIdentity.label(): String? = when (this) {
+    is DialIdentity.Email -> address
+    is DialIdentity.Number -> stringResource(R.string.overview_dial_account_number, position)
+    DialIdentity.ProviderOnly -> null
+}
+
 /** The real tile at app or Settings-preview scale; previews have no account action. */
 @Composable
 internal fun OverviewDialTile(
@@ -162,11 +169,7 @@ internal fun OverviewDialTile(
     }
     val presentation = window.presentation(validity, mode)
     val figure = percentFigureText(presentation.token)
-    val identityLabel = when (identity) {
-        is DialIdentity.Email -> identity.address
-        is DialIdentity.Number -> stringResource(R.string.overview_dial_account_number, identity.position)
-        DialIdentity.ProviderOnly, null -> null
-    }
+    val identityLabel = identity?.label()
     val stamp = resetStamp(window, validity, nowMs, zone)
     val label = window?.let { windowLabel(it) }
 

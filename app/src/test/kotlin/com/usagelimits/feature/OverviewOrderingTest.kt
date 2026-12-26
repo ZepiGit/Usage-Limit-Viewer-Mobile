@@ -182,6 +182,39 @@ class OverviewOrderingTest {
         compose.runOnIdle { assertTrue(move.action()) }
     }
 
+    @Test fun `arranging accounts with the same masked address keeps their dial numbers after a move`() {
+        fun claude(id: String, createdAt: Long) = usage(id).copy(
+            account = account(id, createdAt).copy(provider = ProviderId.CLAUDE),
+        )
+        state = UsageUiState(listOf(claude("ada", now), claude("amy", now - 1)), AppSettings(accountsManuallyOrdered = true))
+        showOverview()
+        compose.onNodeWithText("Reorder").performClick()
+        fun numberedHandle(number: Int) = compose.onNodeWithContentDescription("Move Claude Account $number")
+        fun checkOrder(first: Int, second: Int) {
+            fun labelTop(number: Int) = compose.onNodeWithText("Account $number").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            fun handleTop(number: Int) = numberedHandle(number).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            assertTrue(labelTop(first) < labelTop(second))
+            assertTrue(handleTop(first) < handleTop(second))
+        }
+        checkOrder(2, 1)
+        val move = numberedHandle(1).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Move up" }
+        compose.runOnIdle { assertTrue(move.action()) }
+        assertEquals(listOf("amy", "ada"), saved.single())
+        checkOrder(1, 2)
+    }
+
+    @Test fun `arranging a provider-only account shows and speaks its name once`() {
+        val synced = usage("synced").copy(account = account("synced").copy(
+            provider = ProviderId.CLAUDE, email = null, displayName = "Claude", attributes = mapOf("source" to "cliproxy"),
+        ))
+        state = UsageUiState(listOf(synced, usage("ada")))
+        showOverview()
+        compose.onNodeWithText("Reorder").performClick()
+        compose.onNodeWithContentDescription("Move Claude").assertIsDisplayed()
+        compose.onNodeWithText("Claude").assertIsDisplayed()
+        handle("ada").assertIsDisplayed()
+    }
+
     @Test fun `the first drag starts ranked and saves the changed order on release before Done`() {
         start()
         assertEquals(listOf("bravo", "charlie", "alpha"), shownOrder("alpha", "bravo", "charlie"))

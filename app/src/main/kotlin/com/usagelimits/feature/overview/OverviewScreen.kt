@@ -224,8 +224,8 @@ fun OverviewScreen(
         session.cross(from.key.toString(), to.key.toString())
     } else null
     val showList = !dials && session == null
-    val identities = if (dials && session == null) remember(projection.entries) {
-        dialIdentities(projection.entries.map { it.usage.account })
+    val identities = if (dials || session != null) remember(state.accounts) {
+        dialIdentities(state.accounts.map { it.account })
     } else emptyMap()
     val lines = if (showList) listWindowLines(projection.entries, state.settings.percentDisplay, presentationTime, zone, state.staleAfterMs) else emptyMap()
 
@@ -268,7 +268,7 @@ fun OverviewScreen(
                 }
             }
             if (session != null && reorderState != null) {
-                arrangeAccounts(session, reorderState, listMotion)
+                arrangeAccounts(session, identities, reorderState, listMotion)
                 return@LazyColumn
             }
 

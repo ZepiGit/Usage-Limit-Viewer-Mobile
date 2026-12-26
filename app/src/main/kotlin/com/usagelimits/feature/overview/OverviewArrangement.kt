@@ -91,6 +91,7 @@ internal class OverviewArrangement(initial: List<AccountUsage>, private val save
 
 internal fun LazyListScope.arrangeAccounts(
     arrangement: OverviewArrangement,
+    identities: Map<String, DialIdentity>,
     reorderState: ReorderableLazyListState,
     motion: UsageMotion,
 ) {
@@ -106,12 +107,13 @@ internal fun LazyListScope.arrangeAccounts(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val provider = account.provider.displayName
-                val identity = account.maskedEmail ?: account.label
+                val identity = identities[id]?.label()
+                    ?: (account.maskedEmail ?: account.label).takeUnless { it.trim().equals(provider, ignoreCase = true) }
                 Column(Modifier.weight(1f)) {
                     Text(provider, style = MaterialTheme.typography.titleMedium, color = UsageColors.Ink)
-                    Text(identity, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
+                    if (identity != null) Text(identity, style = MaterialTheme.typography.bodySmall, color = UsageColors.Muted)
                 }
-                val name = stringResource(R.string.overview_move_account, "$provider $identity")
+                val name = stringResource(R.string.overview_move_account, if (identity == null) provider else "$provider $identity")
                 val up = stringResource(R.string.overview_move_up)
                 val down = stringResource(R.string.overview_move_down)
                 Box(
