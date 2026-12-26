@@ -70,7 +70,7 @@ class ActivityFixtureTestSupportTest {
             }
         }
         val container = object : AppContainer(app) {
-            override val settingsStore = SettingsStore(gated)
+            override val settingsStore = SettingsStore(gated, StandardTestDispatcher(scheduler))
         }
         val store = container.settingsStore
         val instrumentation = InstrumentationRegistry.getInstrumentation()
