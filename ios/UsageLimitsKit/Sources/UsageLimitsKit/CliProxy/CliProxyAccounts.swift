@@ -661,7 +661,9 @@ struct CliProxySubject: Sendable {
             guard other.hintedDigest != nil, other.hintedDigest == ownDigest else { return false }
             switch identity.provider {
             case .codex: return workspace != nil && workspace == other.workspace
-            case .claude: return stableID != nil && stableID == other.stableID
+            case .claude:
+                // A row stored under its address knows no id.
+                return other.stableID == nil ? fits(other, in: .email) : stableID == other.stableID
             case .antigravity, .xai, .kimi, .devin, .meta, .zai, .opencode, .ollama, .minimax, .ccode: return false
             }
         case .restoredMask:

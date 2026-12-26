@@ -610,7 +610,9 @@ internal class CliProxySubject(
         CliProxyTier.EMAIL -> same(email, other.email)
         CliProxyTier.RESTORED_DIGEST -> same(other.hintedDigest, ownDigest) && when (identity.provider) {
             ProviderId.CODEX -> same(identity.workspace, other.identity.workspace)
-            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId)
+            // A row stored under its address has no id to compare.
+            ProviderId.CLAUDE -> same(identity.stableId, other.identity.stableId) ||
+                (other.identity.stableId == null && same(email, other.email))
             else -> false
         }
         CliProxyTier.RESTORED_MASK -> identity.provider == ProviderId.CODEX &&

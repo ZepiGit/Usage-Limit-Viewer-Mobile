@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -26,6 +27,7 @@ import com.usagelimits.providers.ProviderRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -269,6 +271,37 @@ class CliProxyTriggersTest {
         assertEquals(2, publicationsOfStoppedWorker {
             container.repository.upsertFromLogin(ProviderId.CLAUDE, "uuid-three", null, "Later", null, emptyMap())
         })
+
+    @Test fun `stopping the worker publishes when the stored state cannot be read`() {
+        assertEquals(2, publicationsOfStoppedWorker { afterRead = { throw IOException("no storage") } })
+        assertEquals("the read has failed", null, afterRead)
+    }
+
+    @Test fun `a stored state that cannot be read ends neither the pass nor its early publication`() = runBlocking {
+        signedIn()
+        server.held = ScriptedServer.LIST
+        // The server waits and the accounts to refresh are known, so the next read is the comparison.
+        direct.beforeUsage = {
+            server.arrived.receive()
+            afterRead = { throw IOException("no storage") }
+        }
+        try {
+            withTimeout(10_000) {
+                val earlier = publications.value
+                val worker = TestListenableWorkerBuilder<SyncWorker>(app).build()
+                val pass = async { worker.doWork() }
+                publications.first { it > earlier }
+                assertEquals("the read has failed", null, afterRead)
+                assertEquals("the server is still running", 1, container.repository.accounts().size)
+                server.releaseAll()
+                assertEquals(ListenableWorker.Result.success(), pass.await())
+                assertEquals("the server's account is stored", 2, container.repository.accounts().size)
+                assertEquals("early and at the end", earlier + 2, publications.value)
+            }
+        } finally {
+            server.releaseAll()
+        }
+    }
 
     /** Stops the worker while the server still holds its list; [meanwhile] runs after the early publication. */
     private fun publicationsOfStoppedWorker(meanwhile: suspend () -> Unit): Int = runBlocking {

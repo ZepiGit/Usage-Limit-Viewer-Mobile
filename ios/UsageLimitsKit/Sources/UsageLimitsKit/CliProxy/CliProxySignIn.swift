@@ -102,11 +102,15 @@ enum CliProxySignIn {
         for index in backups.indices {
             place(index, in: holder(of: backups[index], subjects[index], rows: candidates(index)))
         }
-        // An account with a digest says which organization or member it is, so one without must
-        // not take its row first.
+        // The more an external id says, the earlier it is: one that names an organization or a member,
+        // then an id, then only an address. Otherwise the vaguer one could take the row of the other.
+        // Only Codex and Claude have a digest that says something.
+        func rank(_ index: Int) -> Int {
+            if [.codex, .claude].contains(backups[index].provider), subjects[index].hintedDigest != nil { return 0 }
+            return isAddress(backups[index].externalID) ? 2 : 1
+        }
         let open = backups.indices.filter { targets[$0] == nil }
-        func hasDigest(_ index: Int) -> Bool { CliProxyExternalID(backups[index].externalID).digest != nil }
-        for index in open.filter(hasDigest) + open.filter({ !hasDigest($0) }) {
+        for index in (0...2).flatMap({ wanted in open.filter { rank($0) == wanted } }) {
             place(index, in: relative(of: subjects[index], rows: candidates(index)))
             if targets[index] == nil {
                 // Every row counts here, also one that another account got.
@@ -220,7 +224,9 @@ enum CliProxySignIn {
             // one account can have been stored under the other of the two.
             let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
             let subjects = renamed.map(CliProxySubject.init(row:))
-            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID])[0] { return renamed[match] }
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID, .restoredDigest])[0] {
+                return renamed[match]
+            }
             if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0],
                !isInDoubt(renamed[match]) { return renamed[match] }
         }

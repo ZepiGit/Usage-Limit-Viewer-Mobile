@@ -88,8 +88,8 @@ internal object CliProxySignIn {
             free.firstOrNull { it.holdsIdOf(account) && !it.isOtherMemberThan(account) && !it.isNamedByAnother(account) }
                 ?.let { give(index, it) }
         }
-        // One that names its organization or member goes first, or a plain id could take its row.
-        for (index in accounts.indices.sortedByDescending { '/' in accounts[it].externalId }) {
+        // The one that says most about itself goes first, or another one could take its row.
+        for (index in accounts.indices.sortedBy { restoreRank(accounts[it]) }) {
             if (targets[index] != null) continue
             val account = accounts[index]
             val open = free.filterNot { it.isNamedByAnother(account) }
@@ -101,6 +101,16 @@ internal object CliProxySignIn {
             }
         }
         return targets.map { checkNotNull(it) }
+    }
+
+    /** Lower goes first: a digest that names the organization or member, then an id, then only an address. */
+    private fun restoreRank(account: CliProxyBackupAccount): Int {
+        val hasDiscriminator = account.provider == ProviderId.CODEX || account.provider == ProviderId.CLAUDE
+        return when {
+            hasDiscriminator && hintIn(account.provider, account.externalId) != null -> 0
+            !isAddress(account.externalId) -> 1
+            else -> 2
+        }
     }
 
     private fun CliProxyRow.holdsIdOf(account: CliProxyBackupAccount): Boolean =
@@ -218,7 +228,7 @@ internal object CliProxySignIn {
             val underAddress = stored.filter { isAddress(externalId) || isAddress(it.externalId) }
             val subjects = underAddress.map(::subjectOf)
             fun match(tier: CliProxyTier) = matchSubjects(listOf(signIn), subjects, listOf(tier)).single()
-            match(CliProxyTier.STABLE_ID)?.let { return underAddress[it] }
+            (match(CliProxyTier.STABLE_ID) ?: match(CliProxyTier.RESTORED_DIGEST))?.let { return underAddress[it] }
             match(CliProxyTier.EMAIL)?.let { unlessInDoubt(underAddress[it]) }?.let { return it }
         }
         // (e)

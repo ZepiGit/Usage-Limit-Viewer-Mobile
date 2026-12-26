@@ -171,16 +171,25 @@ class SyncWorker(
             withContext(NonCancellable) { publish() }
         }
 
-        /** Everything a pass stores that is shown outside the app. */
-        internal suspend fun cachedState(container: AppContainer): Pair<List<AccountUsage>, List<CreditEntry>> =
+        /**
+         * Everything a pass stores that is shown outside the app. It only serves to skip a needless
+         * publication, so a failed read must not end the pass: it gives null, the unknown state.
+         */
+        internal suspend fun cachedState(container: AppContainer): Pair<List<AccountUsage>, List<CreditEntry>>? = try {
             container.repository.accountUsageOnce() to container.creditRepository.entriesOnce()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("SyncWorker", "stored state could not be read for comparison", error)
+            null
+        }
 
         /**
          * Runs [pass] and publishes. If it is interrupted, for example because the screen is gone or
-         * the system stops the worker, it publishes only when the stored state differs from the one it
-         * last published, for example because the server's list hides accounts. Until its first
-         * publication [publishedState] counts as that one; with null an interrupted pass that has not
-         * published yet always does.
+         * the system stops the worker, it skips that only when the stored state is known to equal the
+         * one it last published. They differ for example because the server's list hides accounts.
+         * Until its first publication [publishedState] counts as the published one. Null is an unknown
+         * state, before or after, and then it always publishes.
          */
         internal suspend fun <T> publishingPass(
             container: AppContainer,
