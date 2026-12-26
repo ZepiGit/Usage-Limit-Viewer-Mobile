@@ -35,11 +35,12 @@ class WhatsNewTest {
         val preferences = context.getSharedPreferences("whats-new-test", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()
         val marker = WhatsNewMarker(preferences)
-        assertFalse(marker.claim(889, legacyUpgrade = false))
-        assertFalse("same build reinstalled", marker.claim(889, legacyUpgrade = true))
-        assertTrue(marker.claim(890, legacyUpgrade = false))
-        assertFalse(marker.claim(889, legacyUpgrade = true))
-        assertEquals(890, preferences.getInt("last_seen_build_code", 0))
+        assertFalse(marker.claim(890, legacyUpgrade = false))
+        assertFalse("same build reinstalled", marker.claim(890, legacyUpgrade = true))
+        assertTrue(marker.claim(891, legacyUpgrade = false))
+        assertFalse("second opening after upgrade", marker.claim(891, legacyUpgrade = true))
+        assertFalse(marker.claim(890, legacyUpgrade = true))
+        assertEquals(891, preferences.getInt("last_seen_build_code", 0))
     }
 
     @Test fun `package timestamps identify a legacy upgrade`() {

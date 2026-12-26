@@ -186,18 +186,20 @@ On Android phones, use at least one on Android 16 or later and, where available,
 - [ ] **I6, iOS motion from #81:** no device motion observation is recorded. Observe List insertions/removals, figure/side changes, deep-link jumps and the credit dialog Add busy mark, with Reduce Motion on and off. Check foreground return, inactive-only interruptions and the integrated next-open Hooray; Android evidence does not substitute.
 - [ ] **A17/I7, Claude Code cameo:** on an Android phone and an iPhone, enable “Animate Claude Code icon” and turn reduced motion off. Check that cold launch shows no cameo. Leave and reopen the app on Overview up to 20 times, stopping at the first peek or walk (one chance in five per eligible return). Check that taps still reach the screen underneath and the figure disappears within a few seconds. Turn reduced motion on and start a fresh process to avoid the 20-minute cooldown. Check for no cameo on 20 returns. Record the number of returns and what appeared in each mode.
 
+- [ ] **A18/I8, CLIProxyAPI sync:** on Android and iOS, tap **Sync CLIProxyAPI** below **Add account** on Overview. Connect a test server over HTTPS with its management key. Check that enabled, supported accounts appear with their limits, then disable and re-enable one on the server and refresh after each change. Remove the server in the app and confirm that the synced accounts disappear but direct sign-ins and the server stay unchanged. Keep the key out of screenshots and logs.
+
 ## Owner responsibilities
 
 Before public distribution, obtain provider permission and review terms for first-party OAuth registrations, internal usage endpoints and compatibility headers. Resolve Kimi's permission to use the `UsageLimits` identity. Use supported integration routes; TLS fingerprint imitation, bot-challenge bypasses and borrowed application identities are outside project policy. Vertex quota belongs to cloud projects and service-account/IAM access rather than personal subscription windows.
 
 The owner supplies privacy policy, legal and store copy, signing-key custody and publication approval. Pushing a version tag is that approval, because the tag run publishes the release. Push tags only from the existing authenticated **ZepiGit** account, preserving repository protections and existing signing keys.
 
-Update the English and German highlights in Android’s `whats_new_*` strings and the iOS `WhatsNewSheet` and catalog for each release. Keep both platforms’ build numbers in sync and update the version expected by `WhatsNewUITests`. Verify that a fresh install skips the notice and an upgrade shows it only on the first opening.
+By the owner’s decision of 26 December 2026, the “What’s new” popup is English only, including its button and screen reader text. Update Android’s non-translatable `whats_new_*` strings and the iOS `WhatsNewSheet` for each release. Keep the build numbers in sync and update `WhatsNewDialogTest` and `WhatsNewUITests`. Check with the app in German at the largest text size: a fresh install skips the popup, an upgrade shows it only on the first opening, and the rest of the app stays in German. Check English speech with TalkBack and VoiceOver.
 
 Choose an unused version and merge the reviewed preparation commit that sets the source version name and raises `app.versionCode`. Build the candidate without publishing: run the release workflow manually on `main` with that version and download `release-assets-<version>` from the run; its `RELEASE-METADATA.txt` names the commit. Complete the checklist with that APK, then tag that commit and push the tag:
 
 ```sh
-RELEASE_VERSION=0.6.1
+RELEASE_VERSION=0.7.0
 RELEASE_TAG="v$RELEASE_VERSION"
 RELEASE_COMMIT=<commit from RELEASE-METADATA.txt>
 gh api user --jq .login

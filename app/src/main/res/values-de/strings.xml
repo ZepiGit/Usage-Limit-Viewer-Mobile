@@ -627,8 +627,4 @@
     <string name="update_failed_checksum">Die heruntergeladene Datei passt nicht zur Prüfsumme, die mit dem Release veröffentlicht wurde. Sie wurde nicht installiert.</string>
     <string name="update_failed_install">Android hat das Update nicht installiert.</string>
     <string name="update_action_close">Schließen</string>
-
-    <string name="whats_new_title">Neu in %1$s</string>
-    <string name="whats_new_design">Ein kleines Skadoodlido am Design gemacht</string>
-    <string name="whats_new_dismiss">Verstanden</string>
 </resources>

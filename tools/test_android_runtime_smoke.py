@@ -1234,10 +1234,10 @@ class BaselineUpdateOfferTest(unittest.TestCase):
         </hierarchy>''')
 
     def test_upgrade_waits_for_the_installed_version_before_dismissing(self):
-        old = self.offer("What’s new in 0.5.4", "Got it")
-        foreign = self.offer("What’s new in 0.6.0", "Got it")
+        old = self.offer("What’s new in 0.6.1", "Got it")
+        foreign = self.offer("What’s new in 0.7.0", "Got it")
         foreign[1].set("package", "other.app")
-        current = self.offer("What’s new in 0.6.0", "Got it")
+        current = self.offer("What’s new in 0.7.0", "Got it")
         overview = OverviewReadyTest.overview("Nothing to monitor yet")
         with TemporaryDirectory() as directory:
             smoke = Smoke(Path(directory), "test-device")
@@ -1245,7 +1245,7 @@ class BaselineUpdateOfferTest(unittest.TestCase):
                     patch.object(smoke, "tap") as tap, patch.object(smoke, "capture"), \
                     patch.object(smoke, "adb", return_value="com.usagelimits/.MainActivity"), \
                     patch.object(runtime_smoke.time, "sleep"):
-                smoke.launch("current-start", upgraded_version="0.6.0")
+                smoke.launch("current-start", upgraded_version="0.7.0")
             tap.assert_called_once_with(current[1])
 
     def test_baseline_taps_the_localized_skip_only_once_and_records_it(self):

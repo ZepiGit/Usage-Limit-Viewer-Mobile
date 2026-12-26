@@ -28,7 +28,7 @@
   </picture>
 </p>
 
-<p align="center"><a href="#widgets">Widgets</a> · <a href="#services">Services</a> · <a href="#appearance">Appearance</a> · <a href="#your-data">Your data</a> · <a href="#install">Install</a></p>
+<p align="center"><a href="#widgets">Widgets</a> · <a href="#cliproxyapi">CLIProxyAPI</a> · <a href="#services">Services</a> · <a href="#appearance">Appearance</a> · <a href="#your-data">Your data</a> · <a href="#install">Install</a></p>
 
 <h2 id="widgets">
   <picture>
@@ -53,6 +53,26 @@ See [Widgets](docs/widgets.md) for layouts and [Notifications](docs/notification
   <img src="docs/images/readme/06-notifications-light.png" width="820" alt="Status bar icon settings and the notification shade, with a close-up of the pinned status-bar icons: clock 4:20, Codex at 99% left, Claude exhausted, Grok at 76% left.">
 </picture>
 </p>
+
+<p align="center"><img src="docs/images/readme/cliproxyapi-logo.png" width="64" height="64" alt="CLIProxyAPI logo"></p>
+
+<h3 id="cliproxyapi" align="center">Use CLIProxyAPI? Connect it once.</h3>
+
+<p align="center">See the limits of the Claude, Codex, Grok and Antigravity accounts on your server, in the app and on widgets, without signing in to each one again.</p>
+
+<p align="center">
+  <strong>1.</strong> Open the app.<br>
+  <strong>2.</strong> Tap <strong>Sync CLIProxyAPI</strong> below <strong>Add account</strong> on Overview (or open <strong>Settings → CLIProxyAPI</strong>).<br>
+  <strong>3.</strong> Enter the address and management key, then tap <strong>Connect</strong>.
+</p>
+
+<p align="center">It then stays in step by itself: accounts you add or turn off on the server appear or disappear at the next refresh.</p>
+
+<p align="center">You need a recent CLIProxyAPI with remote management on, an <code>https://</code> address your phone can reach, and the management key (the password of your server’s control page).</p>
+
+<p align="center">The key gives full control of the server. It stays encrypted on your phone and goes only to that server. The app changes nothing there.</p>
+
+<p align="center"><a href="docs/cliproxyapi.md">Read the full guide →</a></p>
 
 <h2 id="services">
   <picture>

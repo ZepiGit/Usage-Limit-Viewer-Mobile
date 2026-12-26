@@ -61,9 +61,11 @@ final class WhatsNewTests: XCTestCase {
 
     func testFreshInstallBaselineDoesNotShowAndNextBuildDoes() throws {
         let fresh = container()
-        XCTAssertNil(try WhatsNew(container: fresh, version: "0.6.0", build: 889))
-        XCTAssertNil(try WhatsNew(container: fresh, version: "0.6.0", build: 889))
-        XCTAssertNotNil(try WhatsNew(container: fresh, version: "0.6.1", build: 890))
+        XCTAssertNil(try WhatsNew(container: fresh, version: "0.6.1", build: 890))
+        XCTAssertNil(try WhatsNew(container: fresh, version: "0.6.1", build: 890))
+        let notice = try XCTUnwrap(try WhatsNew(container: fresh, version: "0.7.0", build: 891))
+        try notice.recordBuild()
+        XCTAssertNil(try WhatsNew(container: fresh, version: "0.7.0", build: 891))
     }
 
     func testLegacyUpgradeRemainsPendingAcrossBackgroundPreparation() async throws {
