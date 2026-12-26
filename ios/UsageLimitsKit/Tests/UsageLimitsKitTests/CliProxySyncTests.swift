@@ -477,6 +477,39 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(statuses, [.synced])
     }
 
+    /// Drop `unresolved` from `uncertain` in `reconcile`: the hint and the mark in Settings go although
+    /// nobody could say whose file it is.
+    func testAnUnresolvedFileTakesNoSignInHintBack() async throws {
+        // Such a file is not asked who it is, so nothing is remembered.
+        let app = try await connected([ServerFile.one.with { $0.needsSignIn = true }])
+        let needed = await app.usage()
+        XCTAssertEqual(needed.first?.snapshot?.connectionStatus, .reconnectRequired)
+        func statuses() async -> [CliProxyAccountEntry.Status] { await app.cliProxy.state().accounts.map(\.status) }
+
+        await world.set(files: [.one])
+        await world.fail(profiles: ["one.json"])
+        await world.fail(usages: ["one.json"])
+        let calls = await world.calls.count
+        let unresolved = try await app.refresh()
+        let sent = await world.calls.dropFirst(calls)
+        XCTAssertEqual(
+            Array(sent), [ProviderEndpoints.Claude.profileURL, ProviderEndpoints.Claude.usageURL].map { "one.json " + $0 })
+        XCTAssertEqual(unresolved.map(\.account.id), needed.map(\.account.id))
+        XCTAssertEqual(unresolved.first?.snapshot?.connectionStatus, .reconnectRequired)
+        let marked = await statuses()
+        XCTAssertEqual(marked, [.needsSignIn])
+
+        // A reading decides as always, and the pass that identifies the file ends the mark.
+        await world.fail(usages: [])
+        let read = try await app.refresh()
+        XCTAssertEqual(read.first?.snapshot?.status, .ok)
+        XCTAssertNotEqual(read.first?.snapshot?.connectionStatus, .reconnectRequired)
+        await world.fail(profiles: [])
+        _ = try await app.refresh()
+        let repaired = await statuses()
+        XCTAssertEqual(repaired, [.synced])
+    }
+
     /// Take the rows for `signedIn` in `reconcile` from the stored `needsSignInRowIDs`: that mark is
     /// gone after the account was hidden, and the hint stays.
     func testAnAccountRepairedWhileItWasHiddenAsksForNoSignIn() async throws {
@@ -1586,6 +1619,39 @@ final class CliProxySyncTests: XCTestCase {
         XCTAssertEqual(usage.first(where: \.account.isCliProxy)?.account.attributes["stableId"], "uuid-two")
     }
 
+    /// Drop `isInDoubt` from step (a) or (c) in `CliProxySignIn.find`: the sign-in, which can be that of
+    /// the synced account, replaces the credential of the one stored under the address. (a) finds it
+    /// without an organization, (c) with one.
+    func testASignInThatCouldBeTheSyncedAccountReplacesNoCredential() async throws {
+        let address = "ada@example.test"
+        for organization in ["", "org-one"] {
+            let app = try await connected()
+            await world.set(direct: ServerFile.one.with { ($0.stableID, $0.organization) = ("", organization) })
+            let first = try await signIn(app)
+            XCTAssertEqual(first.externalAccountID, address, organization)
+            XCTAssertEqual(first.attributes["stableId"], "uuid-one", organization)
+            XCTAssertEqual(first.attributes["workspace"], organization.isEmpty ? nil : organization)
+            try await vault.save(OAuthCredentials(accessToken: "first-access"), reference: first.credentialReference)
+            await world.set(files: [ServerFile.one.with {
+                ($0.id, $0.stableID, $0.organization) = ("other.json", "uuid-two", "org-two")
+            }])
+            let both = try await app.refresh()
+            XCTAssertEqual(both.count, 2, organization)
+
+            await world.set(direct: ServerFile.one.with { ($0.stableID, $0.organization) = ("", "") })
+            let second = try await signIn(app)
+            XCTAssertEqual(second.externalAccountID, address + "/" + CreditAccount.shortDigest(address), organization)
+            let kept = try await vault.load(reference: first.credentialReference)
+            XCTAssertEqual(kept?.accessToken, "first-access", organization)
+            let left = await ids(app)
+            XCTAssertEqual(Set(left), Set(both.map(\.account.id) + [second.id]), organization)
+            XCTAssertEqual(left.count, 3, organization)
+
+            try await app.cliProxy.removeServer()
+            for id in [first.id, second.id] { try await app.remove(id: id) }
+        }
+    }
+
     /// Break the address step in `CliProxySignIn.find`: the second sign-in makes a second entry.
     func testAnIDThatAppearsOrIsMissingMakesNoSecondEntry() async throws {
         let named = ServerFile.one
@@ -2109,8 +2175,7 @@ final class CliProxySyncTests: XCTestCase {
         let next = try await app.refreshWithReport()
         XCTAssertFalse(next.accountsNotStored)
         let sent = await world.calls.dropFirst(calls)
-        XCTAssertFalse(sent.isEmpty)
-        XCTAssertTrue(sent.allSatisfy { $0.hasPrefix("three.json ") }, "\(sent)")
+        XCTAssertEqual(Array(sent), ["three.json " + ProviderEndpoints.Claude.usageURL])
         XCTAssertEqual(
             Set(next.usage.map(\.account.email)), ["ada@example.test", "dan@example.test", "eve@example.test"])
         let hidden = try await app.repository.allUsage().map(\.account).filter(\.isCliProxyHidden)
@@ -2531,15 +2596,19 @@ final class CliProxySyncTests: XCTestCase {
         }
     }
 
-    /// Drop the step for `renamed` in `relative`: every restore makes a second entry. Ask for `rows` of
-    /// the CLIProxyAPI providers only in `applyBackup`: the one of Devin still does.
+    /// Drop the step for `renamed` in `relative`: every restore makes a second entry. Drop the branch for
+    /// other providers in `BackupRestore` and `relative`: the one of Devin makes none any more.
     func testARestoreFindsAnAccountStoredUnderItsAddress() async throws {
         let address = "ada@example.test"
-        let cases: [(provider: ProviderID, external: String, attributes: [String: String], backup: String)] = [
-            (.claude, address, ["stableId": "uuid-one"], "uuid-one"), (.claude, "uuid-one", [:], address),
-            (.devin, "user-one", [:], address),
+        let cases: [(
+            provider: ProviderID, external: String, attributes: [String: String], backup: String, ids: [String]
+        )] = [
+            (.claude, address, ["stableId": "uuid-one"], "uuid-one", ["local"]),
+            (.claude, "uuid-one", [:], address, ["local"]),
+            // No server syncs these, so only the whole external id counts, as in their sign-in.
+            (.devin, "user-one", [:], address, ["devin:" + address, "local"]), (.devin, address, [:], address, ["local"]),
         ]
-        for (provider, external, attributes, backup) in cases {
+        for (provider, external, attributes, backup, expected) in cases {
             let name = "\(provider.rawValue), \(external)"
             let app = app()
             try await vault.save(OAuthCredentials(accessToken: "direct-access"), reference: "local")
@@ -2555,9 +2624,9 @@ final class CliProxySyncTests: XCTestCase {
                 accounts: [account("away", backup)], credits: [], settings: settings, layouts: [])
             let report = try await app.restoreBackup(archive, presets: presets)
             let left = await ids(app)
-            XCTAssertEqual(left, ["local"], name)
-            XCTAssertEqual(report.settings.notifications.mutedAccountIDs, ["local"], name)
-            try await app.remove(id: "local")
+            XCTAssertEqual(left, expected, name)
+            XCTAssertEqual(report.settings.notifications.mutedAccountIDs, [expected[0]], name)
+            for id in left { try await app.remove(id: id) }
         }
     }
 

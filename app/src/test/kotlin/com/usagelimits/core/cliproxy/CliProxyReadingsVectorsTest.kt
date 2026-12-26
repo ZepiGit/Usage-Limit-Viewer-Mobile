@@ -131,7 +131,8 @@ class CliProxyReadingsVectorsTest {
             assertEquals("${case.name}: message", message, reading.errorMessage)
             assertEquals("${case.name}: connection", connection, reading.connectionStatus)
         } else {
-            assertEquals("${case.name}: message", sentences.getValue(checkNotNull(case.message)), reading.errorMessage)
+            val message = case.message?.let(sentences::getValue) ?: asDirect(checkNotNull(case.innerStatus), unchanged).first
+            assertEquals("${case.name}: message", message, reading.errorMessage)
             val expected = when (case.connection) {
                 "reconnectRequired" -> ConnectionStatus.RECONNECT_REQUIRED
                 "unchanged" -> unchanged

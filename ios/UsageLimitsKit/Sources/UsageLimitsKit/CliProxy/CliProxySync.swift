@@ -647,10 +647,11 @@ actor CliProxySync: CliProxyService {
         let direct = plan.groups.filter { $0.result == .direct }.compactMap(\.matchedID)
         let seen = Set(shown.map { $0.id })
         let needsSignIn = shown.filter { $0.group.needsSignIn }.map { $0.id }
-        // Another account can be behind these files by now, so they say nothing about the sign-in yet.
-        let unconfirmed = Set(shown.filter { $0.group.unconfirmed && !$0.group.needsSignIn }.map { $0.id })
+        // Another account can be behind these files, so they say nothing about the sign-in yet.
+        let uncertain = Set(
+            shown.filter { ($0.group.unconfirmed || $0.group.unresolved) && !$0.group.needsSignIn }.map { $0.id })
         // Nothing else ends an old hint while a rate-limit pause holds back the usage.
-        let signedIn = seen.subtracting(needsSignIn).subtracting(unconfirmed)
+        let signedIn = seen.subtracting(needsSignIn).subtracting(uncertain)
         // Visible accounts this list says nothing certain about keep what was known.
         let hidden = Set(plan.hiddenRowIDs)
         let unsettled = Set(stored.values.filter(\.isCliProxy).map(\.id)).subtracting(seen).subtracting(hidden)
@@ -664,7 +665,7 @@ actor CliProxySync: CliProxyService {
             state.removed = plan.removals
             state.unsupported = unsupported
             state.needsSignInRowIDs = state.needsSignInRowIDs.filter {
-                unsettled.contains($0) || unconfirmed.contains($0)
+                unsettled.contains($0) || uncertain.contains($0)
             } + needsSignIn
             if complete {
                 state.directRowIDs = direct
@@ -786,7 +787,7 @@ actor CliProxyPassGate {
 ///
 /// No account has a second reading while one waits here: a pass reads each account once, and the
 /// next pass starts after `storeWaiting`.
-actor CliProxySink: SyncSink {
+actor CliProxySink {
     static let groupSize = 10
 
     private let repository: AccountRepository
@@ -802,9 +803,8 @@ actor CliProxySink: SyncSink {
         self.generation = generation
     }
 
-    func record(_ outcome: SyncOutcome, at time: Date, accountCreatedAt: Date, accountInstanceID: String?) async {
-        waiting.append(SyncReading(
-            outcome: outcome, time: time, accountCreatedAt: accountCreatedAt, accountInstanceID: accountInstanceID))
+    func record(_ reading: SyncReading) async {
+        waiting.append(reading)
         if waiting.count >= Self.groupSize { await storeWaiting() }
     }
 

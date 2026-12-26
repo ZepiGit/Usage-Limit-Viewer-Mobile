@@ -130,7 +130,9 @@ class SyncEngine(
 
     /**
      * Stores why the usage of a synced account may not be asked for. Like [recordSignInRequired] it
-     * sends nothing, so a pause does not hold it back, and one that is running keeps its deadline.
+     * sends nothing, so a pause does not hold it back, and one that is running keeps its deadline. The
+     * connection stays too: a refusal here is not about the usage of the account, which may be another
+     * one by now.
      */
     internal suspend fun recordNotAsked(
         account: ProviderAccount,
@@ -138,10 +140,7 @@ class SyncEngine(
         store: suspend (suspend () -> Unit) -> Unit,
     ): SyncOutcome = accountLock(account.localId).withLock {
         val paused = RateLimitCooldown.shouldSkip(automatic = true, nowMs) { repository.backgroundNotBefore(account.localId) }
-        attempt(account, direct = false, keepsPause = paused, store = store) { onRefused ->
-            if (failure is ProviderException.Forbidden) onRefused()
-            throw failure
-        }
+        attempt(account, direct = false, keepsPause = paused, store = store) { throw failure }
     }
 
     /** Stores that a synced account needs a new sign-in on its server. No request is sent for it. */

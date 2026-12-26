@@ -675,7 +675,9 @@ internal class CliProxySync(
                 val unread = accountById.values
                     .filter { it.isCliProxy && it.localId !in listed && it.localId !in plan.hiddenLocalIds }
                     .mapTo(HashSet()) { it.localId }
-                val keepsStatus = unread + targets.filter { it.unconfirmed }.map { it.localId }
+                // Nor does one whose file could not be identified.
+                val keepsStatus = unread +
+                    targets.filter { it.unconfirmed || it.entry.id in unresolved }.map { it.localId }
                 store.update {
                     it.copy(
                         removals = plan.removals,

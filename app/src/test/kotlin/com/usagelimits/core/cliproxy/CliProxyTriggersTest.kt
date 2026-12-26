@@ -26,7 +26,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -44,7 +46,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Every trigger of a refresh reaches the server, also before there is any account. */
 @RunWith(RobolectricTestRunner::class)
@@ -64,7 +65,7 @@ class CliProxyTriggersTest {
     private var afterRead: (suspend () -> Unit)? = null
 
     private val direct = DirectClaude()
-    private val publications = AtomicInteger()
+    private val publications = MutableStateFlow(0)
 
     /** Synced accounts cannot be written. */
     private var failSynced = false
@@ -104,7 +105,7 @@ class CliProxyTriggersTest {
             }
             override val publication = object : Publication {
                 override suspend fun cacheMoved() {
-                    publications.incrementAndGet()
+                    publications.update { it + 1 }
                 }
                 override suspend fun presentationChanged() = Unit
                 override suspend fun notificationsAllowedAgain() = Unit
@@ -182,30 +183,35 @@ class CliProxyTriggersTest {
             container.repository.snapshot(own.localId)!!.status)
     }
 
-    /** Starts a refresh, waits until the direct reading is held and [stored] holds, then leaves the screen. */
-    private suspend fun leaveDuring(
-        start: UsageViewModel.(String) -> Unit, stored: (List<ProviderAccount>) -> Boolean,
-    ): Int = withTimeout(10_000) {
+    private suspend fun signedIn(): ProviderAccount {
         val own = container.repository.upsertFromLogin(
             ProviderId.CLAUDE, "uuid-two", "bob@example.test", null, null, mapOf("workspace" to "org-two"),
         )
         container.credentialStore.save(own.credentialReference, OAuthCredentials("direct-token", null, null, null))
+        return own
+    }
+
+    /** Starts a refresh, waits until the direct reading is held and [stored] holds, then leaves the screen. */
+    private suspend fun leaveDuring(
+        start: UsageViewModel.(String) -> Unit, stored: (List<ProviderAccount>) -> Boolean,
+    ): Int = withTimeout(10_000) {
+        val own = signedIn()
         val entered = CompletableDeferred<Unit>()
         direct.beforeUsage = {
             entered.complete(Unit)
             awaitCancellation()
         }
-        val earlier = publications.get()
+        val earlier = publications.value
         val vm = UsageViewModel(container, app).also { viewModels.put("usage", it) }
         val scope = vm.viewModelScope.coroutineContext[Job]!!
         refreshing = scope
         vm.start(own.localId)
         entered.await()
         container.repository.observeAllAccounts().first { stored(it) }
-        assertEquals("nothing is published before", earlier, publications.get())
+        assertEquals("nothing is published before", earlier, publications.value)
         viewModels.clear()
         scope.join()
-        publications.get() - earlier
+        publications.value - earlier
     }
 
     private fun publishesWhatWasStored(start: UsageViewModel.(String) -> Unit) = runBlocking {
@@ -223,6 +229,34 @@ class CliProxyTriggersTest {
     @Test fun `leaving during a refresh that stored nothing publishes nothing`() = runBlocking {
         container.cliProxy.removeServer()
         assertEquals(0, leaveDuring({ refresh() }) { true })
+    }
+
+    @Test fun `leaving a full refresh after the direct reading was published publishes nothing more`() =
+        publishesOnce { refresh() }
+
+    @Test fun `leaving the refresh of one account after its reading was published publishes nothing more`() =
+        publishesOnce { refreshAccount(it) }
+
+    private fun publishesOnce(start: UsageViewModel.(String) -> Unit) = runBlocking {
+        val own = signedIn()
+        server.held = ScriptedServer.LIST
+        try {
+            withTimeout(10_000) {
+                val earlier = publications.value
+                val vm = UsageViewModel(container, app).also { viewModels.put("usage", it) }
+                val scope = vm.viewModelScope.coroutineContext[Job]!!
+                refreshing = scope
+                vm.start(own.localId)
+                server.arrived.receive()
+                publications.first { it > earlier }
+                viewModels.clear()
+                scope.join()
+                assertEquals("the reading is stored", 1, container.repository.snapshot(own.localId)!!.windows.size)
+                assertEquals(earlier + 1, publications.value)
+            }
+        } finally {
+            server.releaseAll()
+        }
     }
 
     @Test fun `a refresh in the app and a removal`() = runBlocking {

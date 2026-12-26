@@ -121,6 +121,8 @@ struct CliProxyGroupPlan: Sendable {
     let needsSignIn: Bool
     /// Whether the used credential is; then no usage is read through it.
     let unconfirmed: Bool
+    /// Whether the used credential is.
+    let unresolved: Bool
     /// The Google project to ask with; nil when neither the list nor the row knows one.
     let project: String?
     let result: CliProxyGroupResult
@@ -779,7 +781,7 @@ private struct CliProxyGroup {
         return CliProxyGroupPlan(
             credentialIDs: credentialIDs, useCredentialID: use.id, identity: identity,
             // The used credential needs a sign-in only when every one does.
-            needsSignIn: use.needsSignIn, unconfirmed: use.unconfirmed,
+            needsSignIn: use.needsSignIn, unconfirmed: use.unconfirmed, unresolved: use.unresolved,
             project: subject.project ?? (result == .synced ? match?.project : nil),
             result: result, matchedID: match?.id)
     }

@@ -185,7 +185,7 @@ public actor SyncEngine {
     /// Reads synced accounts through their server, under the same account lock and cooldown as
     /// the direct ones. No credential is loaded or renewed for them. An outcome about the server
     /// is recorded for no account.
-    func sync(_ reads: [CliProxyRead], automatic: Bool, sink: any SyncSink) async throws {
+    func sync(_ reads: [CliProxyRead], automatic: Bool, sink: CliProxySink) async throws {
         try Task.checkCancellation()
         try await withThrowingTaskGroup(of: Void.self) { group in
             for read in reads {
@@ -195,13 +195,14 @@ public actor SyncEngine {
         }
     }
 
-    private func run(_ read: CliProxyRead, automatic: Bool, sink: any SyncSink) async throws {
+    private func run(_ read: CliProxyRead, automatic: Bool, sink: CliProxySink) async throws {
         let account = read.account
         await acquireAccountLock(account.id)
         defer { releaseAccountLock(account.id) }
 
         try Task.checkCancellation()
         let outcome: SyncOutcome?
+        var keepsConnection = false
         switch read.usage {
         case .request(let usage):
             if automatic {
@@ -213,6 +214,9 @@ public actor SyncEngine {
         case .signInRequired:
             outcome = .failure(accountID: account.id, message: CliProxyMessage.signInRequired.text)
         case .failed(let error):
+            // No usage was asked for, so even a refusal says nothing about the sign-in: the file
+            // can hold another account by now.
+            keepsConnection = true
             // Nothing is sent, so a pause holds nothing back here. Nor may this move its end.
             let deadline = await sink.automaticSyncNotBefore(accountID: account.id)
             let known = try await isolatedOutcome(for: account) { throw error }
@@ -224,7 +228,9 @@ public actor SyncEngine {
             }
         }
         if let outcome {
-            await sink.record(outcome, at: now(), accountCreatedAt: account.createdAt, accountInstanceID: account.instanceID)
+            await sink.record(SyncReading(
+                outcome: outcome, time: now(), accountCreatedAt: account.createdAt,
+                accountInstanceID: account.instanceID, keepsConnection: keepsConnection))
         }
         try Task.checkCancellation()
     }

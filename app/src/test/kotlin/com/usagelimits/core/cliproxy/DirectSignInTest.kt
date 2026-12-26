@@ -19,6 +19,7 @@ import com.usagelimits.core.model.ProviderAccount
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SnapshotStatus
 import com.usagelimits.core.model.WidgetScope
+import com.usagelimits.core.network.ProviderException
 import com.usagelimits.core.settings.AppSettings
 import com.usagelimits.core.sync.NotificationPublisher
 import com.usagelimits.core.sync.Publication
@@ -547,5 +548,48 @@ class DirectSignInTest {
             app.repository.allAccounts().associate { it.email to it.localId },
         )
         assertTrue(app.repository.accounts().all { it.isCliProxy })
+    }
+
+    @Test fun `an account stored under its address keeps its credential when another one could be meant`() = run { app ->
+        suspend fun signInWithoutId(token: String) = app.signIn.store(
+            ProviderId.CLAUDE, ProviderProfile("ada@example.test", "ada@example.test", null, "Pro"),
+            OAuthCredentials(token, null, null, null),
+        )
+        // The id comes from the server, the external id stays the address.
+        app.server.add("a")
+        app.connect()
+        val ada = signInWithoutId("first-token")
+        assertEquals("ada@example.test", ada.externalAccountId)
+        assertEquals("uuid-one", ada.attributes["stableId"])
+        app.server.files = emptyList()
+        app.server.add("b", account = "uuid-two", organization = "org-two")
+        app.pass()
+        val before = app.repository.allAccounts()
+        assertEquals(2, before.size)
+
+        val new = signInWithoutId("second-token")
+
+        assertFalse("a third entry", new.localId in before.map { it.localId })
+        assertEquals("first-token", app.credentials.items.getValue(ada.credentialReference).accessToken)
+        assertEquals(before, app.repository.allAccounts().filter { it.localId != new.localId })
+        // No external id is left for a fourth one.
+        val stored = app.repository.allAccounts()
+        assertTrue(runCatching { signInWithoutId("third-token") }.exceptionOrNull() is ProviderException.AmbiguousAccount)
+        assertEquals(stored, app.repository.allAccounts())
+        assertEquals("first-token", app.credentials.items.getValue(ada.credentialReference).accessToken)
+    }
+
+    @Test fun `a restore of a provider no server syncs compares the whole external id only`() = run { app ->
+        val own = app.signIn.store(
+            ProviderId.DEVIN, ProviderProfile("user-one", "ada@example.test", null, null),
+            OAuthCredentials("direct-token", null, null, null),
+        )
+        val document = BackupDocument(
+            1, listOf(BackupUsage("devin", "ada@example.test", null, null)), emptyList(),
+            BackupSettingsData.capture(AppSettings(), emptyMap()), emptyList(),
+        )
+        assertEquals(1, backup(app).applyDocument(document, emptyMap()).newAccounts)
+        assertEquals(own, app.repository.account(own.localId))
+        assertEquals(2, app.repository.allAccounts().size)
     }
 }

@@ -347,7 +347,9 @@ public actor AccountRepository {
                 resetCreditCount: previous?.resetCreditCount,
                 applicableResetCreditCount: previous?.applicableResetCreditCount,
                 errorMessage: message,
-                connectionStatus: connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
+                connectionStatus: reading.keepsConnection
+                    ? previous?.connectionStatus ?? .unknown
+                    : connectionStatus(afterFailure: message, previous: previous?.connectionStatus),
                 lastAttemptAt: time)
             stored.retainHistory(at: time)
         }
@@ -469,6 +471,8 @@ struct SyncReading: Sendable {
     /// Nil applies to whatever account has the id now.
     let accountCreatedAt: Date?
     let accountInstanceID: String?
+    /// For a failure without a usage request, which says nothing about the sign-in.
+    var keepsConnection = false
 }
 
 /// Why the account register could not be used.

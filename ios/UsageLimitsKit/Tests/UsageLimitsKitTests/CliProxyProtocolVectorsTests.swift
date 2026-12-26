@@ -583,8 +583,16 @@ final class CliProxyProtocolVectorsTests: XCTestCase {
                     XCTAssertEqual(after, direct, name)
                     continue
                 }
-                let message = try XCTUnwrap(vector.message.flatMap(CliProxyMessage.init(rawValue:)), name)
-                XCTAssertEqual(after?.errorMessage, message.text, name)
+                let message: String?
+                if let key = vector.message {
+                    message = try XCTUnwrap(CliProxyMessage(rawValue: key), name).text
+                } else {
+                    message = try await directSnapshot(
+                        status: try XCTUnwrap(vector.innerStatus, name), earlier: earlier, signedIn: isSignedIn,
+                        now: now)?.errorMessage
+                }
+                XCTAssertNotNil(message, name)
+                XCTAssertEqual(after?.errorMessage, message, name)
                 XCTAssertEqual(after?.lastAttemptAt, now, name)
                 XCTAssertEqual(after?.windows, before?.windows ?? [], name)
                 switch vector.connection {

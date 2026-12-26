@@ -140,8 +140,9 @@ enum CliProxySignIn {
         let stored = rows.filter { $0.kind != .synced }
         if backup.identity.provider == .codex {
             if let row = only(stored.filter { member($0).isMember(namedBy: backup) }) { return row }
-        } else {
-            // Another phone can have stored the account under its address, or this one can.
+        } else if CliProxyAccounts.providers.contains(backup.identity.provider) {
+            // Another phone can have stored the account under its address, or this one can. Not for
+            // other providers: their sign-in compares whole external ids only.
             let renamed = stored.filter {
                 (backup.email != nil || isAddress($0.externalID)) && !hasAnotherDigest($0, than: backup)
             }
@@ -175,10 +176,25 @@ enum CliProxySignIn {
 
     /// The first step that finds exactly one row decides.
     private static func find(_ signIn: CliProxySubject, externalID: String, rows: [CliProxyRow]) -> CliProxyRow? {
+        let synced = rows.filter { $0.kind == .synced }
+        let syncedSubjects = synced.map(CliProxySubject.init(row:))
+        var tiers = CliProxyTier.match
+        /// DOUBT, for a stored row that only the address found. A synced account with this address that
+        /// is another one could have signed in as well, and then the address decides nothing.
+        func isInDoubt(_ row: CliProxyRow) -> Bool {
+            guard signIn.identity.provider != .codex, row.kind != .synced else { return false }
+            let subject = CliProxySubject(row: row)
+            guard syncedSubjects.contains(where: {
+                signIn.matches($0, in: [.email]) && $0.conflicts(with: subject)
+            }) else { return false }
+            tiers = [.key, .stableID, .credential]
+            return true
+        }
+
         for kind in [CliProxyRowKind.direct, .unsigned, .synced] {
             if let row = only(rows.filter {
                 $0.kind == kind && signIn.key != nil && signIn.key == key(of: $0, for: signIn)
-            }) { return row }
+            }), signIn.stableID != nil || !isInDoubt(row) { return row }
         }
 
         let stored = rows.filter { $0.kind != .synced }
@@ -195,26 +211,16 @@ enum CliProxySignIn {
             if signIn.identity.provider == .codex, signIn.email == nil,
                subject.email != nil || subject.hintedMask != nil || subject.hintedDigest != nil { return false }
             return !signIn.conflicts(with: subject)
-        }) { return row }
+        }), signIn.stableID != nil || !isInDoubt(row) { return row }
 
-        let synced = rows.filter { $0.kind == .synced }
-        let syncedSubjects = synced.map(CliProxySubject.init(row:))
-        var tiers = CliProxyTier.match
         if signIn.identity.provider != .codex {
             // The provider does not always name the id, and then the address is the external id. So
             // one account can have been stored under the other of the two.
             let renamed = stored.filter { isAddress(externalID) || isAddress($0.externalID) }
             let subjects = renamed.map(CliProxySubject.init(row:))
             if let match = CliProxySubject.match([signIn], subjects, tiers: [.stableID])[0] { return renamed[match] }
-            if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0] {
-                // A synced account with this address that is another one could have signed in as
-                // well. The address then decides nothing.
-                let isInDoubt = syncedSubjects.contains {
-                    signIn.matches($0, in: [.email]) && $0.conflicts(with: subjects[match])
-                }
-                guard isInDoubt else { return renamed[match] }
-                tiers = [.key, .stableID, .credential]
-            }
+            if let match = CliProxySubject.match([signIn], subjects, tiers: [.email])[0],
+               !isInDoubt(renamed[match]) { return renamed[match] }
         }
 
         let partner = CliProxySubject.match([signIn], syncedSubjects, tiers: tiers)[0]

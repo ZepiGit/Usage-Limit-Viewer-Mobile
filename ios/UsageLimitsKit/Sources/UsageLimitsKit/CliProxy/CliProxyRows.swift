@@ -146,13 +146,11 @@ extension CliProxyAccounts {
     /// The providers whose accounts the app can read through the server.
     static let providers: Set<ProviderID> = [.claude, .codex, .xai, .antigravity]
 
-    /// The stored accounts of `providers` as the rules see them.
+    /// The stored accounts as the rules see them, without those of other providers.
     ///
     /// An account without a stored sign-in counts as unsigned. A store that cannot be read says
     /// nothing about that, so its accounts count as direct and stay as they are.
-    static func rows(
-        _ accounts: [ProviderAccount], of providers: Set<ProviderID> = providers, credentials: any CredentialStore
-    ) async -> [CliProxyRow] {
+    static func rows(_ accounts: [ProviderAccount], credentials: any CredentialStore) async -> [CliProxyRow] {
         var rows: [CliProxyRow] = []
         for account in accounts where providers.contains(account.provider) {
             var hasSignIn = false
