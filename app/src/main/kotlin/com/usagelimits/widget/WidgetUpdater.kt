@@ -127,9 +127,7 @@ object WidgetUpdater {
          * running session holds, which is what makes that session draw its times again.
          */
         val zone: ZoneId = ZoneId.systemDefault(),
-    ) {
-        val transparent: Boolean get() = style.background.isTransparent
-    }
+    )
 
     /** Every credit account, worst first, rebuilt at [now] in [zone] on the same repaint input as [observe]. */
     fun observeCredits(

@@ -33,8 +33,9 @@ class DatabaseUpgradeTest {
 
     private val schemaDir = File("schemas/com.usagelimits.core.database.UsageLimitsDatabase")
 
-    private fun currentVersion(): Int =
-        schemaDir.listFiles()!!.map { it.nameWithoutExtension.toInt() }.max()
+    private val versions = schemaDir.listFiles()!!.map { it.nameWithoutExtension.toInt() }.sorted()
+
+    private fun currentVersion(): Int = versions.last()
 
     /** Creates the tables exactly as version [version] shipped them. */
     private fun createSchema(db: SQLiteDatabase, version: Int): JSONObject {
@@ -71,7 +72,7 @@ class DatabaseUpgradeTest {
     fun `every shipped version upgrades to the current one keeping its rows`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val current = currentVersion()
-        for (version in 1 until current) {
+        for (version in versions.dropLast(1)) {
             context.deleteDatabase("usage_limits.db")
             val file = context.getDatabasePath("usage_limits.db")
             file.parentFile!!.mkdirs()

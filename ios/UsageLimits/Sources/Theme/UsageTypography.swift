@@ -71,7 +71,7 @@ enum UsageTypography {
 extension UsageFont {
     var isFigure: Bool {
         switch self {
-        case .lead, .widgetLead, .money, .widgetMoney, .rowMoney, .figure, .figureLarge,
+        case .lead, .widgetLead, .money, .rowMoney, .figure, .figureLarge,
              .ringFigure, .compactFigure, .dialFigure, .previewFigure, .displayPreviewFigure:
             return true
         default: return false
@@ -80,7 +80,7 @@ extension UsageFont {
 
     var weightValue: Int {
         switch self {
-        case .money, .widgetMoney, .rowMoney: return 700
+        case .money, .rowMoney: return 700
         case .title, .section, .accountTitle, .emptyTitle: return 600
         case .body, .small, .previewWindow: return 450
         default: return isFigure ? 500 : 560

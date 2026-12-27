@@ -11,7 +11,6 @@ public final class UNMutableNotificationContent {
     public var body: String = ""
     public var sound: UNNotificationSound?
     public var threadIdentifier: String = ""
-    public var categoryIdentifier: String = ""
     public var userInfo: [AnyHashable: Any] = [:]
 }
 

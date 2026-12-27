@@ -78,15 +78,7 @@ public enum ProviderEndpoints {
         public static let profileURL = "https://api.anthropic.com/api/oauth/profile"
         public static let usageURL = "https://api.anthropic.com/api/oauth/usage"
 
-        /// On iOS this is a custom scheme rather than the loopback URI Android must use:
-        /// `ASWebAuthenticationSession` handles the callback in-process, which removes the
-        /// pinned-port design and every failure that came with it.
-        ///
-        /// It must still be registered with the provider to be accepted; until it is, the
-        /// loopback URI remains the only value that works, and that is a real open question
-        /// for the iOS port rather than a settled detail.
         public static let redirectURI = "http://localhost:54545/callback"
-        public static let callbackScheme = "usagelimits"
 
         public static let scope =
             "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
@@ -128,7 +120,6 @@ public enum ProviderEndpoints {
         public static let userInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo?alt=json"
 
         public static let redirectURI = "http://localhost:51121/oauth-callback"
-        public static let callbackScheme = "usagelimits"
 
         public static let scopes = [
             "https://www.googleapis.com/auth/cloud-platform",
@@ -347,7 +338,6 @@ public enum ProviderEndpoints {
             "urn:ietf:params:oauth:grant-type:device_code"
 
         public static let keyURL = "https://api.meta.ai/muse-code/key"
-        public static let apiBaseURL = "https://api.meta.ai/v1"
         public static let userAgent = "muse-code/1.0.2"
         public static let apiVersion = "1.0.0"
     }
@@ -374,7 +364,6 @@ public enum ProviderEndpoints {
         public static let novitaBalance = "https://api.novita.ai/openapi/v1/billing/balance/detail"
         /// A management key, not an inference key; the wallet is what one account holds.
         public static let tokenRouterWallet = "https://api.tokenrouter.com/api/management/self/wallet"
-        public static let vercelCredits = "https://ai-gateway.vercel.sh/v1/credits"
 
         /// The gateway's credits call names no team in its documentation: the key is the team, and
         /// `teamId` is documented only for the API-key management calls on api.vercel.com. A team id

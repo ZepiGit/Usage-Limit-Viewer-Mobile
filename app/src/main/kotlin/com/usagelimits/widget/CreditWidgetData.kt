@@ -23,11 +23,7 @@ data class CreditWidgetRow(
  * it is part of the value so a running widget redraws after a zone change (see
  * [WidgetUpdater.observeCredits]).
  */
-data class CreditWidgetSnapshot(val rows: List<CreditWidgetRow>, val zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) {
-    companion object {
-        val Empty = CreditWidgetSnapshot(emptyList())
-    }
-}
+data class CreditWidgetSnapshot(val rows: List<CreditWidgetRow>, val zone: java.time.ZoneId = java.time.ZoneId.systemDefault())
 
 /**
  * Reduces the credit cache to what the Credits widget draws: every account, worst first.

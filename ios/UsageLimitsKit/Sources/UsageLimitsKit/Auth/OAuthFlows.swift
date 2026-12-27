@@ -3,8 +3,8 @@
 //  UsageLimitsKit
 //
 //  OAuth 2.0 login plumbing shared by every provider integration: the
-//  authorisation-code flow with PKCE (RFC 7636) and the Device Authorization
-//  Grant (RFC 8628).
+//  authorisation-code flow with PKCE (RFC 7636). Device sign-in is in
+//  DeviceLogin.swift.
 //
 //  Policy, stated up front: this kit only ever signs users in through a
 //  provider's normal, published login flows. Nothing in this file scrapes
@@ -287,98 +287,9 @@ public enum OAuthCallbackError: Error, Equatable {
     case providerError(code: String, description: String?)
 }
 
-// MARK: - Device Authorization Grant (RFC 8628)
-
-/// A provider's response to a device-authorisation request (RFC 8628 §3.2):
-/// what to show the user, what to poll with, and for how long.
-public struct DeviceAuthorization: Sendable {
-
-    /// The provider's handle on this attempt. Equivalent to a credential
-    /// within this grant: only the token endpoint should ever see it.
-    public let deviceCode: String
-
-    /// The short, human-typable code the user must enter at
-    /// `verificationURI`. Show it prominently with obvious spacing; it is
-    /// short-lived and not secret.
-    public let userCode: String
-
-    /// The provider's published verification page — the user's sign-in
-    /// happens there, in the browser, through the provider's normal login
-    /// flow. This kit never drives that page itself.
-    public let verificationURI: String
-
-    /// The verification page with the user code pre-filled, when the
-    /// provider offers one; open this in preference to `verificationURI`
-    /// when present.
-    public let verificationURIComplete: String?
-
-    /// The instant after which the provider will refuse the device code.
-    /// Derived from `expires_in` and the passed-in clock, so callers do not
-    /// each have to reinterpret the provider's relative value.
-    public let expiresAt: Date
-
-    /// The minimum number of seconds between token polls. Five when the
-    /// provider omits `interval` — the RFC 8628 default; `slowDown` outcomes
-    /// add five seconds to whatever interval is in force.
-    public let interval: TimeInterval
-
-    public init(
-        deviceCode: String,
-        userCode: String,
-        verificationURI: String,
-        verificationURIComplete: String?,
-        expiresAt: Date,
-        interval: TimeInterval
-    ) {
-        self.deviceCode = deviceCode
-        self.userCode = userCode
-        self.verificationURI = verificationURI
-        self.verificationURIComplete = verificationURIComplete
-        self.expiresAt = expiresAt
-        self.interval = interval
-    }
-}
-
-/// The outcome of one poll of the token endpoint during the Device
-/// Authorization Grant (RFC 8628 §3.5).
-public enum DevicePollOutcome: Sendable, Equatable {
-
-    /// The user has not finished signing in. Poll again after the current
-    /// interval; do not reset any back-off already in force.
-    case pending
-
-    /// The provider asked for a slower cadence: wait `newInterval` seconds
-    /// before the next poll and keep using `newInterval` for subsequent
-    /// polls.
-    case slowDown(newInterval: TimeInterval)
-
-    /// The user (or the provider) refused the sign-in. Do not retry
-    /// automatically — the decision was the user's to make.
-    case denied
-
-    /// The device code expired before sign-in completed. The grant must be
-    /// restarted from a fresh device-authorisation request if the user still
-    /// wants in.
-    case expired
-
-    /// The grant completed. `accessToken` is a bearer credential: never log
-    /// it, never include it in an error, never store it unencrypted.
-    /// `refreshToken` is nil when the provider issues none. `expiresAt` is
-    /// nil when the response carried no usable `expires_in`.
-    case success(accessToken: String, refreshToken: String?, expiresAt: Date?)
-
-    /// The response could not be interpreted. The payload is a short,
-    /// machine-readable reason — typically the provider's `error` code, or
-    /// one of this kit's own identifiers such as `missing_access_token`. It
-    /// never contains a token, an authorisation code, a verifier, or
-    /// free-form provider prose such as `error_description`.
-    case failure(String)
-}
-
 // MARK: - Shared flow mechanics
 
-/// Cross-provider mechanics for the two OAuth flows this kit needs: the
-/// authorisation-code redirect and the Device Authorization Grant.
+/// Cross-provider mechanics for the authorisation-code redirect.
 ///
 /// Provider-specific endpoints, client identifiers and scopes live with each
 /// provider's integration; everything here is the protocol-safe plumbing
@@ -464,105 +375,6 @@ public enum OAuthFlows {
         }
         return code
     }
-
-    // MARK: Device Authorization Grant (RFC 8628)
-
-    /// Parses a device-authorisation response (RFC 8628 §3.2) into its
-    /// strongly typed form.
-    ///
-    /// Both snake_case and camelCase keys are accepted: the providers this
-    /// kit reads quota from serve both conventions, and which one a provider
-    /// uses is not something a client should have to guess.
-    ///
-    /// Returns nil when a REQUIRED member (`device_code`, `user_code`,
-    /// `verification_uri`, `expires_in`) is missing or unusable. Deliberately
-    /// all-or-nothing: a half-parsed value with an invented expiry or a
-    /// guessed interval would misbehave quietly later, whereas nil makes the
-    /// caller report the provider as unsupported for this flow — the
-    /// documented response to a provider that does not behave as published.
-    public static func parseDeviceAuthorization(_ json: [String: Any], now: Date) -> DeviceAuthorization? {
-        guard
-            let deviceCode = nonEmptyString(in: json, keys: ["device_code", "deviceCode"]),
-            let userCode = nonEmptyString(in: json, keys: ["user_code", "userCode"]),
-            let verificationURI = nonEmptyString(in: json, keys: ["verification_uri", "verificationUri"]),
-            let expiresInSeconds = positiveNumber(in: json, keys: ["expires_in", "expiresIn"])
-        else {
-            return nil
-        }
-
-        let verificationURIComplete = nonEmptyString(in: json, keys: [
-            "verification_uri_complete",
-            "verificationUriComplete",
-            "verificationURIComplete",
-        ])
-
-        // RFC 8628 §3.2: a missing (or nonsensical) `interval` means poll no
-        // faster than every five seconds — the RFC's stated default.
-        let interval = positiveNumber(in: json, keys: ["interval"]) ?? 5
-
-        return DeviceAuthorization(
-            deviceCode: deviceCode,
-            userCode: userCode,
-            verificationURI: verificationURI,
-            verificationURIComplete: verificationURIComplete,
-            expiresAt: now.addingTimeInterval(expiresInSeconds),
-            interval: interval
-        )
-    }
-
-    /// Interprets one poll of the token endpoint during the Device
-    /// Authorization Grant (RFC 8628 §3.5).
-    ///
-    /// The RFC's error codes are mapped to typed outcomes so a caller cannot
-    /// mistake "keep waiting" for failure, or failure for "keep waiting":
-    ///
-    /// - `authorization_pending` → `.pending`: the user is mid-sign-in; poll
-    ///   again after the current interval.
-    /// - `slow_down` → `.slowDown`: the RFC *requires* waiting an additional
-    ///   five seconds over the current interval, and sticking to the
-    ///   increased interval for subsequent polls. A client that ignored this
-    ///   would be hammering the provider's token endpoint — rude, and
-    ///   grounds for blocking.
-    /// - `access_denied` → `.denied`: the user (or provider policy) refused.
-    /// - `expired_token` → `.expired`: the device code is dead; restart the
-    ///   grant from scratch if the user still wants in.
-    /// - any other error code → `.failure` carrying that code.
-    ///
-    /// A response with neither an `error` nor an `access_token` is malformed
-    /// and reported as `.failure`; it is never treated as success by
-    /// optimism.
-    public static func interpretPoll(_ json: [String: Any], now: Date, currentInterval: TimeInterval) -> DevicePollOutcome {
-        if let error = nonEmptyString(in: json, keys: ["error"]) {
-            switch error {
-            case "authorization_pending":
-                return .pending
-            case "slow_down":
-                return .slowDown(newInterval: currentInterval + 5)
-            case "access_denied":
-                return .denied
-            case "expired_token":
-                return .expired
-            default:
-                // An unknown error code is surfaced as data. It is an
-                // RFC-style identifier, not secret material, so carrying it
-                // is safe; nothing richer — never an `error_description`,
-                // never a token — belongs in a `.failure`.
-                return .failure(error)
-            }
-        }
-
-        guard let accessToken = nonEmptyString(in: json, keys: ["access_token", "accessToken"]) else {
-            return .failure("missing_access_token")
-        }
-
-        let refreshToken = nonEmptyString(in: json, keys: ["refresh_token", "refreshToken"])
-        let expiresInSeconds = positiveNumber(in: json, keys: ["expires_in", "expiresIn"])
-        return .success(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            expiresAt: expiresInSeconds.map { now.addingTimeInterval($0) }
-        )
-    }
 }
 
 // MARK: OAuthFlows: constant-time comparison
@@ -637,49 +449,6 @@ extension OAuthFlows {
 // MARK: OAuthFlows: tolerant response reading
 
 extension OAuthFlows {
-
-    /// The first present, non-empty string value among alternative spellings
-    /// of a JSON member.
-    ///
-    /// WHY two spellings: the providers this kit talks to return both
-    /// snake_case and camelCase keys — sometimes from the same provider on
-    /// different endpoints — so every member is looked up under both forms.
-    /// Empty strings count as absent: a provider that sends `""` for a
-    /// REQUIRED member has effectively not sent it.
-    static func nonEmptyString(in json: [String: Any], keys: [String]) -> String? {
-        for key in keys {
-            if let value = json[key] as? String, !value.isEmpty {
-                return value
-            }
-        }
-        return nil
-    }
-
-    /// The first present numeric value among alternative spellings of a JSON
-    /// member, accepting any numeric JSON shape and numeric strings (which
-    /// some providers emit for `expires_in` and friends).
-    static func numberValue(in json: [String: Any], keys: [String]) -> Double? {
-        for key in keys {
-            if let value = json[key] {
-                switch value {
-                case let double as Double: return double
-                case let integer as Int: return Double(integer)
-                case let integer as Int64: return Double(integer)
-                case let unsigned as UInt64: return Double(unsigned)
-                case let string as String: return Double(string)
-                default: continue
-                }
-            }
-        }
-        return nil
-    }
-
-    /// `numberValue(in:keys:)` restricted to strictly positive values — the
-    /// only meaningful range for durations and poll intervals.
-    static func positiveNumber(in json: [String: Any], keys: [String]) -> Double? {
-        guard let value = numberValue(in: json, keys: keys), value > 0 else { return nil }
-        return value
-    }
 
     /// The first present, non-empty value among alternative spellings of a
     /// query parameter.

@@ -269,6 +269,7 @@ class MetaProviderTest {
 
         assertEquals("muse@example.test", profile.email)
         assertEquals("Muse Test", profile.plan)
+        assertEquals("Muse Test", usage.plan)
         assertEquals(2, usage.windows.size)
         assertEquals("Bearer dca:synthetic-token", seen[0].request.header("Authorization"))
         assertEquals("Bearer dca:synthetic-token", seen[1].request.header("Authorization"))

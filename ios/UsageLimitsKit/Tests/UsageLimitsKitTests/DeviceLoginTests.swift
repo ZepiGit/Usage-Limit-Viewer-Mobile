@@ -84,7 +84,6 @@ final class DeviceLoginTests: XCTestCase {
         XCTAssertEqual(DeviceLoginSupport.style(for: .ccode), .pastedKey)
         XCTAssertTrue(DeviceLoginSupport.acceptsPastedKey(.kimi))
         XCTAssertFalse(DeviceLoginSupport.acceptsPastedKey(.codex))
-        XCTAssertEqual(DeviceLoginSupport.supported, ProviderID.allCases)
     }
 
     func testMetaStartsItsDeviceGrantWithMuseClientID() async throws {

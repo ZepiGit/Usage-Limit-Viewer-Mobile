@@ -2,7 +2,6 @@ package com.usagelimits.core.time
 
 import java.time.Instant
 import java.time.OffsetDateTime
-import java.time.format.DateTimeParseException
 
 /**
  * Turns the assorted timestamp shapes providers emit into epoch millis.

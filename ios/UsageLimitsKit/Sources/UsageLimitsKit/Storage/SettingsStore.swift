@@ -23,9 +23,16 @@ public actor SettingsStore {
         self.fileURL = directory.appendingPathComponent(fileName)
     }
 
+    /// The stored settings, or the defaults while the file cannot be read.
     public func settings() -> AppSettings {
+        (try? checkedSettings()) ?? AppSettings()
+    }
+
+    /// The stored settings. Throws `AccountStoreError.unreadable` while the file is there and cannot
+    /// be opened, as before the first unlock; a later call reads again.
+    public func checkedSettings() throws -> AppSettings {
         if let current { return current }
-        let loaded = Self.load(from: fileURL)
+        let loaded = try Self.load(from: fileURL)
         current = loaded
         return loaded
     }
@@ -34,8 +41,11 @@ public actor SettingsStore {
     ///
     /// The interval is normalised to the supported minimum, so the returned value may differ
     /// from the input. The settings screen uses the returned value.
+    ///
+    /// Throws while the stored file cannot be opened: replacing it would lose choices nobody has seen.
     @discardableResult
     public func save(_ settings: AppSettings) throws -> AppSettings {
+        _ = try checkedSettings()
         // Copy-based normalization preserves every preference, including fields added later.
         let normalised = settings.normalised()
 
@@ -55,7 +65,7 @@ public actor SettingsStore {
     /// harmless, because it names an instance that no longer exists. Throws the write error
     /// afterwards; the next call writes again, even if it changes nothing more.
     func update(_ change: @Sendable (inout AppSettings) -> Void) throws {
-        let before = settings()
+        let before = try checkedSettings()
         var changed = before
         change(&changed)
         guard changed != before || isUnsaved else { return }
@@ -64,14 +74,17 @@ public actor SettingsStore {
         try save(changed)
     }
 
-    private static func load(from url: URL) -> AppSettings {
-        guard
-            let data = try? Data(contentsOf: url),
-            let stored = try? JSONDecoder().decode(AppSettings.self, from: data)
-        else {
-            // Defaults rather than a failure. These are preferences: losing them costs the user
-            // a trip back to the settings screen, where refusing to launch over an unreadable
-            // preferences file costs them the app.
+    private static func load(from url: URL) throws -> AppSettings {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            if FileManager.default.fileExists(atPath: url.path) { throw AccountStoreError.unreadable }
+            return AppSettings()
+        }
+        // Content that does not decode never will. These are preferences, so the user sets them
+        // again rather than being unable to save any.
+        guard let stored = try? JSONDecoder().decode(AppSettings.self, from: data) else {
             return AppSettings()
         }
         // Normalised again, for the same reason as `save`.

@@ -18,10 +18,8 @@ import org.junit.Test
 /**
  * The widget bar inks and fills what the bar's own rule gives.
  *
- * The widgets read the presentation module, not `WidgetStyle.bar`, so the style tests alone would
- * not prove the path a widget takes. `referenceInk` and `referencePainted` are independent copies of
- * the bar's rule; the sweep compares the module against them, so a wrong mapping fails here and not
- * on a home screen.
+ * `referenceInk` and `referencePainted` are independent copies of that rule; the sweep compares the
+ * presentation module against them, so a wrong mapping fails here and not on a home screen.
  */
 class WidgetBarEquivalenceTest {
 
@@ -101,13 +99,6 @@ class WidgetBarEquivalenceTest {
             lengths += painted
         }
         assertTrue("the sweep never reached a partial or full bar", lengths.any { it > 0f && it < 1f } && 1f in lengths)
-    }
-
-    @Test
-    fun `the bar the style returns is the reference ink`() {
-        sweep { style, row, validity, mode, at ->
-            assertEquals(at, referenceInk(style, row, validity, mode), style.bar(row, validity, mode))
-        }
     }
 
     @Test

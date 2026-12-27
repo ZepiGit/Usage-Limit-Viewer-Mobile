@@ -74,8 +74,10 @@ class ZaiProvider(private val http: HttpClient) : UsageProvider, KeyLoginCapable
         )
     }
 
-    override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult =
-        UsageResult(windows = ZaiUsageParser.parse(fetchPayload(credentials, account.attributes)))
+    override suspend fun fetchUsage(account: ProviderAccount, credentials: OAuthCredentials): UsageResult {
+        val payload = fetchPayload(credentials, account.attributes)
+        return UsageResult(windows = ZaiUsageParser.parse(payload), plan = ZaiUsageParser.plan(payload))
+    }
 
     private fun region(credentials: OAuthCredentials, attributes: Map<String, String> = emptyMap()) =
         ProviderRegion.stored(ProviderId.ZAI, credentials.providerData, attributes)

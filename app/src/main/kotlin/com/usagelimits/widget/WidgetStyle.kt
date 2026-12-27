@@ -6,11 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.usagelimits.R
 import com.usagelimits.core.model.FillState
-import com.usagelimits.core.model.PercentDisplay
-import com.usagelimits.core.model.ReadingValidity
 import com.usagelimits.core.model.Severity
-import com.usagelimits.core.model.fillState
-import com.usagelimits.core.model.windowPresentation
 
 /**
  * How one placed widget is painted: the panel behind it and the ink on top.
@@ -129,26 +125,6 @@ data class WidgetStyle(
     /** A tone for words, or the primary ink where the tone would measure under 4.5:1 on this panel. */
     private fun readable(tone: Color): Color = if (contrast(tone, Color(background.argb)) >= 4.5) tone else textPrimary
 
-    /**
-     * Bar fill for one row, or null for the bare track.
-     *
-     * [validity] is the owning account's DATA validity — stale, failed or needing
-     * reconnection — and outranks the row. Stale is grey; a failed or unknown reading and an
-     * exhausted row draw no fill, whatever percentage they still report.
-     *
-     * In USED mode an exhausted row IS the full bar, so when the severity ink is null but
-     * the row's displayed fraction is positive, the fill takes the data hue instead of
-     * vanishing beside a "100%" figure. Raw exhaustion only — a stale reading keeps its grey.
-     *
-     * Kept as the reference WidgetBarEquivalenceTest holds the widgets' presentation-based fill
-     * equal to, and WidgetStyleTest pins its rules. The widgets paint from the row's presentation
-     * through [fill], so no widget calls this.
-     */
-    fun bar(row: WidgetRow, validity: Severity? = null, mode: PercentDisplay): Color? {
-        val length = windowPresentation(row.remainingPercent, row.severity, ReadingValidity.CURRENT, mode).fill
-        return fill(fillState(ReadingValidity.CURRENT, (validity ?: row.validity) ?: row.severity, length, mode))
-    }
-
     /** The ink for a [FillState] on this panel; null is the bare track. */
     fun fill(state: FillState): Color? = when (state) {
         FillState.DATA -> data
@@ -156,7 +132,7 @@ data class WidgetStyle(
         FillState.NO_FILL -> null
     }
 
-    /** [bar] for the row's figure. */
+    /** The colour of the row's figure. [validity] is the owning account's data validity and outranks the row. */
     fun barText(row: WidgetRow, validity: Severity? = null): Color =
         textColor((validity ?: row.validity) ?: row.severity)
 

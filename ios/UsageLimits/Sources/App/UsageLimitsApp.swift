@@ -281,7 +281,7 @@ struct RootView: View {
             return true
         }
         #endif
-        return store.settingsLoaded
+        return store.settingsLoaded || store.settingsUnreadable
     }
     enum Tab: Hashable { case overview, resets, settings }
 

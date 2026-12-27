@@ -242,9 +242,10 @@ class NotificationPublisher(
         // Newly claimed events lead: the six-line cap must not push a fresh escalation below a
         // standing fact the user has already seen.
         val alerts = buildList {
-            for (event in claimed) if (event.line.isNotBlank()) add(PostedLine(event.accountId, event.line))
+            for (event in claimed) if (event.line.isNotBlank()) add(PostedLine(event.accountId, event.line, isAlert = true))
             for (entry in lowBalances) {
-                add(PostedLine(creditPinId(entry.id), context.getString(R.string.notification_low_prepaid_balance, entry.account.label)))
+                val line = context.getString(R.string.notification_low_prepaid_balance, entry.account.label)
+                add(PostedLine(creditPinId(entry.id), line, isAlert = true))
             }
         }
 
@@ -274,7 +275,9 @@ class NotificationPublisher(
         // A refresh that only restates standing facts replaces the notification silently.
         // setOnlyAlertOnce cannot do this job: it would also mute a genuine escalation from
         // 18 % to 8 % while the earlier notification is still on screen.
-        val posted = post(alerts + outcome.standing.map { PostedLine(it.accountId, it.line) }, silent = alerts.isEmpty())
+        // It takes the place of everything shown, so it repeats the alerts that are still unread.
+        val leading = alerts.ifEmpty { shownLines().filter { it.isAlert && (it.isCredit || it.accountId in live) } }
+        val posted = post(leading + outcome.standing.map { PostedLine(it.accountId, it.line) }, silent = alerts.isEmpty())
         // Permission can be revoked after hasPermission(); claimed events stay consumed.
         if (!posted) return
         if (outcome.standing.isNotEmpty() && standingNow != lastStanding) rememberStanding()
@@ -289,15 +292,21 @@ class NotificationPublisher(
         val shown = postedLines(standingPrefs.getString(POSTED_LINES, null))
         val left = shown.filterNot { it.accountId in gone }
         if (left.size == shown.size) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val active = manager?.activeNotifications.orEmpty().any { it.id == NOTIFICATION_ID }
+        val active = isShown()
         if (active && left.isNotEmpty()) {
             post(left, silent = true)
             return
         }
         rememberPosted(left)
-        if (active) manager?.cancel(NOTIFICATION_ID)
+        if (active) context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
+
+    private fun isShown(): Boolean =
+        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().any { it.id == NOTIFICATION_ID }
+
+    /** The lines of the notification while it is in the shade. */
+    private fun shownLines(): List<PostedLine> =
+        if (isShown()) postedLines(standingPrefs.getString(POSTED_LINES, null)) else emptyList()
 
     /** False when Android does not allow it. */
     private fun post(findings: List<PostedLine>, silent: Boolean): Boolean {
@@ -387,7 +396,6 @@ class NotificationPublisher(
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.notification_channel_name),
@@ -408,9 +416,12 @@ class NotificationPublisher(
 
     private val standingPrefs get() = context.getSharedPreferences(STANDING_PREFS, Context.MODE_PRIVATE)
 
-    /** One line of the notification. [accountId] is a usage account id or a [creditPinId]. */
+    /**
+     * One line of the notification. [accountId] is a usage account id or a [creditPinId]. [isAlert] is
+     * false for a standing finding, and for every line stored before the two were told apart.
+     */
     @Serializable
-    private data class PostedLine(val accountId: String, val line: String) {
+    private data class PostedLine(val accountId: String, val line: String, val isAlert: Boolean = false) {
         val isCredit get() = creditAccountId(accountId) != null
     }
 

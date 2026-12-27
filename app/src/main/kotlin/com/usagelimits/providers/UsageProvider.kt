@@ -22,6 +22,8 @@ data class ProviderProfile(
 /** What a usage fetch yields, before it is stamped with a time and persisted. */
 data class UsageResult(
     val windows: List<UsageWindow>,
+    /** The plan named beside the windows. Null leaves the stored one as it is. */
+    val plan: String? = null,
     val resetCredits: List<ResetCredit> = emptyList(),
     /**
      * Provider-reported credit count, when it gives one.
@@ -116,9 +118,6 @@ interface DeviceCodeLoginCapable {
  */
 interface UsageProvider {
     val providerId: ProviderId
-
-    /** False while a provider is implemented but not yet ready to be offered in "Add account". */
-    val isLoginAvailable: Boolean get() = true
 
     /** Starts a login and returns what the user has to do next. */
     suspend fun beginLogin(): LoginChallenge

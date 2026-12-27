@@ -23,8 +23,6 @@ struct LocalizedCountdownTexts: CountdownTexts {
     func resetsAt(stamp: String) -> String { String(localized: "Resets \(stamp)") }
     func asOf(stamp: String) -> String { String(localized: "As of \(stamp)") }
     func latestUpdate(stamp: String) -> String { String(localized: "Latest update \(stamp)") }
-    func updatedJustNow() -> String { String(localized: "Updated just now") }
-    func updatedAgo(duration: String) -> String { String(localized: "Updated \(duration) ago") }
 }
 
 /// The notification sentences from the catalog. The evaluator decides what is true; see

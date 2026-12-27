@@ -256,9 +256,10 @@ class KimiProvider(
     override suspend fun fetchUsage(
         account: ProviderAccount,
         credentials: OAuthCredentials,
-    ): UsageResult = UsageResult(
-        windows = KimiUsageParser.parse(fetchUsagePayload(credentials, account.attributes)),
-    )
+    ): UsageResult {
+        val payload = fetchUsagePayload(credentials, account.attributes)
+        return UsageResult(windows = KimiUsageParser.parse(payload), plan = tier(payload))
+    }
 
     private suspend fun fetchUsagePayload(
         credentials: OAuthCredentials,

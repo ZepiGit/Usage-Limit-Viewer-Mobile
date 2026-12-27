@@ -18,9 +18,7 @@ import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.layout.*
 import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
 import androidx.glance.text.FontWeight
-import androidx.glance.unit.ColorProvider
 import com.usagelimits.R
 import com.usagelimits.UsageLimitsActivity
 import com.usagelimits.core.model.PercentDisplay

@@ -107,15 +107,6 @@ public enum Countdown {
         return texts.latestUpdate(stamp: absolute(updatedAt, now: now, calendar: calendar))
     }
 
-    /// "Updated just now" / "Updated 37m ago", for a surface that re-renders on a clock.
-    public static func updatedLine(
-        secondsAgo: Int, texts: any CountdownTexts = EnglishCountdownTexts()
-    ) -> String {
-        secondsAgo < 60
-            ? texts.updatedJustNow()
-            : texts.updatedAgo(duration: format(seconds: secondsAgo, texts: texts))
-    }
-
     /// The absolute local time, for a surface that cannot tick.
     ///
     /// A widget recomposes only when its worker updates it, so a relative countdown rendered

@@ -50,7 +50,7 @@ extension UsageLimitsContainer {
         let archive = try await withRegisterHeld { container in
             try await container.rollBackInterruptedRestore(presets: presets)
             return try await BackupArchive(accounts: container.checkedUsage().map(\.account),
-                credits: container.checkedCredits().map(\.account), settings: container.settings(), layouts: presets.load())
+                credits: container.checkedCredits().map(\.account), settings: container.checkedSettings(), layouts: presets.load())
         }
         return try archive.encrypted(password: password)
     }
@@ -85,7 +85,7 @@ extension UsageLimitsContainer {
         let previousUsage = try await repository.allUsage().map(\.account)
         let previousCredits = try await checkedCredits().map(\.account)
         let previousLayouts = try await presets.load()
-        let previousSettings = await settings()
+        let previousSettings = try await checkedSettings()
         let aliases = try await creditAliases(for: archive.credits, local: previousCredits)
         let rows = await CliProxyAccounts.rows(previousUsage, credentials: credentials)
         let plan = try BackupRestore(archive, accounts: previousUsage, rows: rows, credits: previousCredits, aliases: aliases,

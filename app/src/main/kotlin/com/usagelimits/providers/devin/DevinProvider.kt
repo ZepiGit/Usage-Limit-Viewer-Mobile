@@ -49,9 +49,6 @@ class DevinProvider(
         return credentials
     }
 
-    /** The browser flow is available on every Android device with a web browser. */
-    override val isLoginAvailable: Boolean get() = true
-
     // PKCE/state/listener are process-local by design. They never enter Room or the credential
     // store, and are cleared immediately after the one redirect is handled.
     @Volatile
@@ -306,7 +303,7 @@ class DevinProvider(
         if (windows.isEmpty()) {
             throw ProviderException.MalformedPayload("Devin response had no quota windows")
         }
-        return UsageResult(windows = windows)
+        return UsageResult(windows = windows, plan = DevinQuotaParser.parsePlan(payload))
     }
 
     private suspend fun fetchStatusPayload(token: String): JsonObject {

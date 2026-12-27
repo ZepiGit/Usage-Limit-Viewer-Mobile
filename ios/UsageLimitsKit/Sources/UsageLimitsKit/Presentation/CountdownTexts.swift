@@ -35,11 +35,6 @@ public protocol CountdownTexts: Sendable {
 
     /// The aggregate form of `asOf`: the newest fetch across several accounts, not one account's.
     func latestUpdate(stamp: String) -> String
-
-    func updatedJustNow() -> String
-
-    /// `duration` is already formatted, e.g. "37m".
-    func updatedAgo(duration: String) -> String
 }
 
 /// The wording the app shipped with, kept as the default so context-free callers are unchanged.
@@ -58,6 +53,4 @@ public struct EnglishCountdownTexts: CountdownTexts {
     public func resetsAt(stamp: String) -> String { "Resets \(stamp)" }
     public func asOf(stamp: String) -> String { "As of \(stamp)" }
     public func latestUpdate(stamp: String) -> String { "Latest update \(stamp)" }
-    public func updatedJustNow() -> String { "Updated just now" }
-    public func updatedAgo(duration: String) -> String { "Updated \(duration) ago" }
 }

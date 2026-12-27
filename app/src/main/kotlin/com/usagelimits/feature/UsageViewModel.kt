@@ -123,10 +123,6 @@ data class UsageUiState(
     val lastUpdated: Long?
         get() = accounts.mapNotNull { it.measurementAt }.maxOrNull()
 
-    fun overallSeverityAt(nowMs: Long): Severity =
-        accounts.mapNotNull { it.snapshot?.severityAt(nowMs, staleAfterMs) }.maxOrNull()
-            ?: Severity.STALE
-
     /** Chronological reset timeline of the resets still ahead at [nowMs]. */
     fun upcomingResets(nowMs: Long): List<UpcomingReset> =
         accounts.flatMap { usage ->

@@ -239,6 +239,7 @@ class SyncEngine(
                     ),
                     backgroundNotBefore = rateLimit?.let { RateLimitCooldown.deadline(fetchedAt, it.retryAfterMs) },
                     direct = direct,
+                    plan = result.plan,
                 )
             }
             SyncOutcome(account.localId, success = result.status != SnapshotStatus.FAILED, message = message)

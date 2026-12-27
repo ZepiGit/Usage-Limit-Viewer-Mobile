@@ -36,7 +36,10 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 
-/** What happens to the notification that is already shown when a synced account is hidden or removed. */
+/**
+ * What happens to the notification that is already shown when another finding joins it, or when a
+ * synced account is hidden or removed.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [36], qualifiers = "en")
 class HiddenAccountNotificationTest {
@@ -136,6 +139,28 @@ class HiddenAccountNotificationTest {
         }
     }
 
+    @Test fun `an unread alert stays when only a standing finding is new`() = run {
+        direct()
+        publish()
+        assertEquals(listOf(BOB), lines())
+        expired()
+        publish()
+        assertEquals(listOf(BOB, CLEO), lines())
+        assertEquals("silent", Notification.GROUP_ALERT_SUMMARY, shown()!!.groupAlertBehavior)
+        synced()
+        publish()
+        assertEquals("a finding is not repeated as an alert", listOf(BOB, CLEO, ADA), lines())
+    }
+
+    @Test fun `a dismissed alert does not come back with a new standing finding`() = run {
+        direct()
+        publish()
+        manager.cancel(NotificationPublisher.NOTIFICATION_ID)
+        expired()
+        publish()
+        assertEquals(listOf(CLEO), lines())
+    }
+
     @Test fun `a notification about hidden accounts only is cancelled, also during quiet hours`() = run {
         val ada = synced()
         publish()
@@ -198,7 +223,7 @@ class HiddenAccountNotificationTest {
         // What was said about the removed account must not silence a new one.
         synced()
         publish()
-        assertEquals(listOf(ADA), lines())
+        assertEquals(listOf(BOB, ADA), lines())
     }
 
     @Test fun `removing the server takes the lines of its accounts away, also during quiet hours`() = run {

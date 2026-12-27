@@ -140,6 +140,9 @@ final class UsageStore: ObservableObject {
     /// asked yet", not "no accounts", and the screens draw a skeleton instead of an empty state.
     @Published private(set) var hasLoaded = false
     @Published private(set) var settingsLoaded = false
+    /// Whether the settings file is there and could not be read. The app draws with the defaults and
+    /// takes no edits, which would replace the stored choices, until a later load reads the file.
+    @Published private(set) var settingsUnreadable = false
     @Published private(set) var lastError: String?
     /// Whether the account register is on this device and could not be read.
     ///
@@ -462,15 +465,18 @@ final class UsageStore: ObservableObject {
             await holdSettingsLoad(at: "before-read")
             SettingsTrace.record("load settings read begin")
             #endif
-            let loadedSettings = await container.settings()
+            let loadedSettings = try? await container.checkedSettings()
             #if DEBUG
-            SettingsTrace.record("load settings read returned value={\(Self.traceSettings(loadedSettings))}")
+            SettingsTrace.record("load settings read returned value={\(loadedSettings.map { Self.traceSettings($0) } ?? "unreadable")}")
             await holdSettingsLoad(at: "before-apply")
             settingsTraceSource = "load apply"
             #endif
             if !settingsLoaded {
-                applyLoaded(loadedSettings)
-                settingsLoaded = true
+                if let loadedSettings {
+                    applyLoaded(loadedSettings)
+                    settingsLoaded = true
+                }
+                settingsUnreadable = loadedSettings == nil
             }
             #if DEBUG
             SettingsTrace.record("load settings installed")

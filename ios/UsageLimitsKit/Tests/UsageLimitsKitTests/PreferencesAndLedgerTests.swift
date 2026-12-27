@@ -282,7 +282,35 @@ final class PreferencesAndLedgerTests: XCTestCase {
         XCTAssertEqual(settings.syncIntervalMinutes, AppSettings.defaultSyncIntervalMinutes)
     }
 
-    func testAnUnreadableFileFallsBackToDefaults() async throws {
+    func testAFileThatCannotBeOpenedYetKeepsItsChoices() async throws {
+        let file = directory.appendingPathComponent("settings.json")
+        try await SettingsStore(directory: directory).save(AppSettings(pinnedAccountKeys: ["b", "a"]))
+        let stored = try Data(contentsOf: file)
+        // A directory where the file belongs exists and cannot be opened as data, which is the
+        // shape a protected file has before the first unlock.
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let store = SettingsStore(directory: directory)
+
+        let meanwhile = await store.settings()
+        XCTAssertEqual(meanwhile, AppSettings())
+        do {
+            try await store.save(AppSettings(syncIntervalMinutes: 180))
+            XCTFail("a save must not replace choices that could not be read")
+        } catch {
+            XCTAssertEqual(error as? AccountStoreError, .unreadable)
+        }
+
+        try FileManager.default.removeItem(at: file)
+        try stored.write(to: file)
+        try await store.update { $0.showRenewalTime = true }
+
+        let reopened = await SettingsStore(directory: directory).settings()
+        XCTAssertEqual(reopened.pinnedAccountKeys, ["b", "a"], "the same store must read again")
+        XCTAssertTrue(reopened.showRenewalTime)
+    }
+
+    func testAFileThatDoesNotDecodeFallsBackToDefaults() async throws {
         // Preferences, not data: losing them costs a trip back to the settings screen, where
         // refusing to launch over the file would cost the whole app.
         try "not json".write(
