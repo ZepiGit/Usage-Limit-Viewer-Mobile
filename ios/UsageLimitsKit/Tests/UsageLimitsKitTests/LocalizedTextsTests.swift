@@ -24,8 +24,6 @@ private struct GermanTestTexts: CountdownTexts {
     func resetsIn(duration: String) -> String { "Reset in \(duration)" }
     func resetsAt(stamp: String) -> String { "Reset \(stamp)" }
     func asOf(stamp: String) -> String { "Stand \(stamp)" }
-    func updatedJustNow() -> String { "Gerade aktualisiert" }
-    func updatedAgo(duration: String) -> String { "Aktualisiert vor \(duration)" }
     // Android has no twin for these two: wording follows the same glossary.
     func resetPending() -> String { "Reset · Aktualisierung ausstehend" }
     func latestUpdate(stamp: String) -> String { "Letzte Aktualisierung \(stamp)" }
@@ -184,11 +182,6 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             Countdown.latestUpdateLine(updatedAt: reset, now: now, calendar: utc),
             "Latest update \(stamp)")
-
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 0), "Updated just now")
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 59), "Updated just now")
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 60), "Updated 1m ago")
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 3 * 3_600), "Updated 3h ago")
     }
 
     func testEveryLineGoesThroughTheInjectedTexts() {
@@ -214,12 +207,6 @@ final class LocalizedTextsTests: XCTestCase {
         XCTAssertEqual(
             Countdown.latestUpdateLine(updatedAt: reset, now: now, calendar: utc, texts: german),
             "Letzte Aktualisierung \(stamp)")
-
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 10, texts: german), "Gerade aktualisiert")
-        XCTAssertEqual(Countdown.updatedLine(secondsAgo: 37 * 60, texts: german), "Aktualisiert vor 37 Min.")
-        XCTAssertEqual(
-            Countdown.updatedLine(secondsAgo: 3 * 3_600 + 5 * 60, texts: german),
-            "Aktualisiert vor 3 Std. 5 Min.")
     }
 
     // MARK: - Notification sentences

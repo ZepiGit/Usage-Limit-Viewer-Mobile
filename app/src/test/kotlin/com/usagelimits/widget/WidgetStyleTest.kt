@@ -1,7 +1,6 @@
 package com.usagelimits.widget
 
 import androidx.compose.ui.graphics.Color
-import com.usagelimits.core.model.PercentDisplay
 import com.usagelimits.core.model.Severity
 import com.usagelimits.core.model.WindowCategory
 import org.junit.Assert.assertEquals
@@ -37,9 +36,8 @@ class WidgetStyleTest {
         assertTrue(cream.textColor(Severity.LOW) != WidgetStyle.Amber)
         assertEquals(navy.textPrimary, navy.textColor(Severity.MEDIUM))
         // The bar is the data hue on both, in the panel's own form of it.
-        val row = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 40.0, null, Severity.MEDIUM)
-        assertEquals(WidgetStyle.Terracotta, navy.bar(row, mode = PercentDisplay.LEFT))
-        assertEquals(WidgetStyle.TerracottaOnLight, cream.bar(row, mode = PercentDisplay.LEFT))
+        assertEquals(WidgetStyle.Terracotta, navy.data)
+        assertEquals(WidgetStyle.TerracottaOnLight, cream.data)
     }
 
     @Test
@@ -69,49 +67,6 @@ class WidgetStyleTest {
     }
 
     @Test
-    fun `a stale full quota is grey, not the data hue`() {
-        // Data validity outranks quota decoration: stale readings are untrusted.
-        val full = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 100.0, null, Severity.HEALTHY)
-        val style = WidgetStyle()
-        assertEquals(WidgetStyle.Terracotta, style.bar(full, mode = PercentDisplay.LEFT))
-        assertEquals(WidgetStyle.Stale, style.bar(full, Severity.STALE, mode = PercentDisplay.LEFT))
-        assertEquals(style.textColor(Severity.STALE), style.barText(full, Severity.STALE))
-    }
-
-    @Test
-    fun `a row whose reset has passed is drawn stale, not in its cached colour`() {
-        // The figure is the spent window's; the provider has opened a fresh one the cache
-        // has not seen. The data hue may not vouch for it.
-        val overtaken = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 100.0, null, Severity.HEALTHY, resetElapsed = true)
-        val style = WidgetStyle()
-        assertEquals(WidgetStyle.Stale, style.bar(overtaken, mode = PercentDisplay.LEFT))
-        assertEquals(style.textColor(Severity.STALE), style.barText(overtaken))
-        // An account-level failure still outranks it, and a failed reading draws no fill at all.
-        assertNull(style.bar(overtaken, Severity.ERROR, mode = PercentDisplay.LEFT))
-    }
-
-    @Test
-    fun `an error full quota draws the bare track`() {
-        val full = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 100.0, null, Severity.HEALTHY)
-        val style = WidgetStyle()
-        assertNull(style.bar(full, Severity.ERROR, mode = PercentDisplay.LEFT))
-        assertEquals(style.textColor(Severity.ERROR), style.barText(full, Severity.ERROR))
-    }
-
-    @Test
-    fun `a healthy short window does not inherit an exhausted long window's treatment`() {
-        // Data validity is account-wide; quota severity stays per row, so an exhausted
-        // monthly limit must not recolor a healthy five-hour limit.
-        val short = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 40.0, null, Severity.MEDIUM)
-        val style = WidgetStyle()
-        assertEquals(WidgetStyle.Terracotta, style.bar(short, mode = PercentDisplay.LEFT))
-        assertEquals(WidgetStyle.Terracotta, style.bar(short, validity = null, mode = PercentDisplay.LEFT))
-        // And a depleted long horizon on the same account does not make the data untrusted.
-        val exhaustedAccount = WidgetAccount("a", "A", null, emptyList(), Severity.EXHAUSTED)
-        assertNull(exhaustedAccount.dataValidity)
-    }
-
-    @Test
     fun `the data hue falls back to ink where the panel would swallow it`() {
         // Terracotta on the Terracotta panel measures 2.9:1; the bar is ink there.
         val terracottaPanel = WidgetStyle(WidgetBackground(0xFF6E3A2B.toInt(), 100))
@@ -124,6 +79,8 @@ class WidgetStyleTest {
     @Test
     fun `data validity is staleness, failure or reconnection — nothing else`() {
         assertNull(WidgetAccount("a", "A", null, emptyList(), Severity.HEALTHY).dataValidity)
+        // A used-up quota does not make the reading untrusted.
+        assertNull(WidgetAccount("a", "A", null, emptyList(), Severity.EXHAUSTED).dataValidity)
         assertEquals(Severity.STALE, WidgetAccount("a", "A", null, emptyList(), Severity.STALE).dataValidity)
         assertEquals(Severity.ERROR, WidgetAccount("a", "A", null, emptyList(), Severity.ERROR).dataValidity)
         assertEquals(
@@ -164,113 +121,14 @@ class WidgetStyleTest {
     }
 
     @Test
-    fun `the widget view derives transparency from its style`() {
-        val view = WidgetUpdater.WidgetView(WidgetSnapshot.Empty, WidgetStyle(WidgetBackground(0, 0)),
-            percentDisplay = PercentDisplay.LEFT)
-        assertTrue(view.transparent)
-        assertFalse(WidgetUpdater.WidgetView(WidgetSnapshot.Empty, percentDisplay = PercentDisplay.LEFT).transparent)
-    }
-
-    @Test
-    fun `an exhausted row draws no fill whatever percentage it still reports`() {
+    fun `a figure takes the account's validity first, then its own passed reset, then its severity`() {
+        val healthy = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 100.0, null, Severity.HEALTHY)
         for (style in listOf(WidgetStyle(), WidgetStyle(WidgetBackground(0xFFF3F0E8.toInt(), 100)))) {
-            val blockedFull = WidgetRow("Weekly", WindowCategory.WEEKLY, 100.0, null, Severity.EXHAUSTED)
-            assertNull(style.bar(blockedFull, mode = PercentDisplay.LEFT))
-            assertEquals(style.textColor(Severity.EXHAUSTED), style.barText(blockedFull))
-
-            // Full is a full data bar now; there is no separate "untouched" colour.
-            val healthyFull = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 100.0, null, Severity.HEALTHY)
-            assertEquals(style.data, style.bar(healthyFull, mode = PercentDisplay.LEFT))
-            val small = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 0.4, null, Severity.LOW)
-            assertEquals(style.data, style.bar(small, mode = PercentDisplay.LEFT))
-            // The last fifth is told by the figure, not the fill.
-            assertEquals(style.textColor(Severity.LOW), style.barText(small))
-
-            // Data validity still outranks both.
-            assertEquals(style.stale, style.bar(blockedFull, Severity.STALE, mode = PercentDisplay.LEFT))
-            assertEquals(style.stale, style.bar(healthyFull, Severity.STALE, mode = PercentDisplay.LEFT))
-            assertNull(style.bar(healthyFull, Severity.UNKNOWN, mode = PercentDisplay.LEFT))
-            assertEquals(style.stale, style.bar(blockedFull.copy(resetElapsed = true), mode = PercentDisplay.LEFT))
+            assertEquals(style.textColor(Severity.STALE), style.barText(healthy, Severity.STALE))
+            assertEquals(style.textColor(Severity.ERROR), style.barText(healthy, Severity.ERROR))
+            assertEquals(style.textColor(Severity.STALE), style.barText(healthy.copy(resetElapsed = true)))
+            assertEquals(style.textColor(Severity.EXHAUSTED), style.barText(healthy.copy(severity = Severity.EXHAUSTED)))
+            assertEquals(style.textColor(Severity.LOW), style.barText(healthy.copy(severity = Severity.LOW)))
         }
-    }
-
-    @Test
-    fun `LEFT mode paints every severity exactly as before the mode existed`() {
-        // LEFT is the historical reading and must stay pixel-identical, so it is pinned against the
-        // literal expectation rather than against another call that could drift with it.
-        for (style in listOf(WidgetStyle(), WidgetStyle(WidgetBackground(0xFFF3F0E8.toInt(), 100)))) {
-            for (severity in Severity.entries) {
-                val row = WidgetRow("Weekly", WindowCategory.WEEKLY, 40.0, null, severity)
-                val expected = when (severity) {
-                    Severity.STALE -> style.stale
-                    Severity.ERROR, Severity.UNKNOWN, Severity.EXHAUSTED -> null
-                    else -> style.data
-                }
-                assertEquals("$severity row, no validity", expected, style.bar(row, mode = PercentDisplay.LEFT))
-            }
-        }
-    }
-
-    @Test
-    fun `USED mode fills an exhausted row in the data hue even with a positive remainder`() {
-        // D4: in USED an exhausted window IS the full bar, agreeing with its "100%" figure. In LEFT
-        // the same row is the bare track, so the fill must not vanish beside a "100%" it contradicts.
-        for (style in listOf(WidgetStyle(), WidgetStyle(WidgetBackground(0xFFF3F0E8.toInt(), 100)))) {
-            val blocked = WidgetRow("Weekly", WindowCategory.WEEKLY, 15.0, null, Severity.EXHAUSTED)
-            assertEquals("USED exhausted with 15% remaining fills in the data hue",
-                style.data, style.bar(blocked, mode = PercentDisplay.USED))
-            assertNull("the same row in LEFT stays the bare track", style.bar(blocked, mode = PercentDisplay.LEFT))
-        }
-    }
-
-    @Test
-    fun `USED mode fills an exhausted row that reports no percentage at all`() {
-        // The provider's verdict is the figure: fillFraction forces 1.0, so a null remainder must
-        // not turn the bar into the empty track beside a "100%" label.
-        val style = WidgetStyle()
-        val unknownBlocked = WidgetRow("Weekly", WindowCategory.WEEKLY, null, null, Severity.EXHAUSTED)
-        assertEquals("USED exhausted with no percentage fills in the data hue",
-            style.data, style.bar(unknownBlocked, mode = PercentDisplay.USED))
-        assertNull("LEFT has nothing to fill for the same row", style.bar(unknownBlocked, mode = PercentDisplay.LEFT))
-    }
-
-    @Test
-    fun `USED mode keeps a stale reading grey whatever else it says`() {
-        // Raw exhaustion alone earns the data hue; data validity outranks it, so a stale or
-        // reset-overtaken exhausted row keeps the stale treatment in USED as it does in LEFT.
-        for (style in listOf(WidgetStyle(), WidgetStyle(WidgetBackground(0xFFF3F0E8.toInt(), 100)))) {
-            val healthy = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 60.0, null, Severity.HEALTHY)
-            val blocked = WidgetRow("Weekly", WindowCategory.WEEKLY, 15.0, null, Severity.EXHAUSTED)
-            assertEquals("stale validity on a healthy row in USED",
-                style.stale, style.bar(healthy, Severity.STALE, PercentDisplay.USED))
-            assertEquals("stale validity outranks USED exhaustion",
-                style.stale, style.bar(blocked, Severity.STALE, PercentDisplay.USED))
-            assertEquals("a passed reset is stale in USED too",
-                style.stale, style.bar(blocked.copy(resetElapsed = true), mode = PercentDisplay.USED))
-        }
-    }
-
-    @Test
-    fun `USED mode still draws no fill for a failed or unknown reading`() {
-        val style = WidgetStyle()
-        val healthy = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 60.0, null, Severity.HEALTHY)
-        val blocked = WidgetRow("Weekly", WindowCategory.WEEKLY, 15.0, null, Severity.EXHAUSTED)
-        for (validity in listOf(Severity.ERROR, Severity.UNKNOWN)) {
-            assertNull("$validity validity on a healthy row", style.bar(healthy, validity, PercentDisplay.USED))
-            assertNull("$validity validity outranks USED exhaustion", style.bar(blocked, validity, PercentDisplay.USED))
-        }
-        for (severity in listOf(Severity.ERROR, Severity.UNKNOWN)) {
-            val row = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 60.0, null, severity)
-            assertNull("a $severity row has no fill in USED", style.bar(row, mode = PercentDisplay.USED))
-        }
-    }
-
-    @Test
-    fun `USED mode paints an ordinary row in the data hue like LEFT`() {
-        // Only the fill LENGTH changes with the mode; the ink of a non-exhausted row does not.
-        val style = WidgetStyle()
-        val row = WidgetRow("5h limit", WindowCategory.FIVE_HOUR, 40.0, null, Severity.MEDIUM)
-        assertEquals(style.bar(row, mode = PercentDisplay.LEFT), style.bar(row, mode = PercentDisplay.USED))
-        assertEquals(style.data, style.bar(row, mode = PercentDisplay.USED))
     }
 }

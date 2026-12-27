@@ -135,7 +135,7 @@ class StatusIconPublisher(
         // Settings' to explain; Android would drop or remove anything posted. Nothing is shown.
         // Allowing them again restores every pinned account explicitly; this empty selection only
         // lets a repaint do the same when no return to the app observed the change.
-        if (!canShow()) {
+        if (!canShow(context)) {
             shown.write(emptyList())
             return@withLock
         }
@@ -354,8 +354,6 @@ class StatusIconPublisher(
             },
         )
     }
-
-    private fun canShow(): Boolean = canShow(context)
 
     companion object {
         /** Separate from the alert channel, so a person can silence one without the other. */

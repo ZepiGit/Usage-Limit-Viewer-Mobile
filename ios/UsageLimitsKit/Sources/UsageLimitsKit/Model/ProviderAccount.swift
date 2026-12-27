@@ -325,8 +325,6 @@ public struct UsageSnapshot: Sendable, Codable, Equatable {
         return messages.isEmpty ? nil : messages.joined(separator: " · ")
     }
 
-    public var nextReset: Date? { windows.compactMap(\.resetAt).min() }
-
     /// Severity ignoring age. Prefer `severity(at:)` wherever a clock is available.
     public var severity: Severity {
         status == .failed ? .error : quotaSeverity

@@ -43,7 +43,7 @@ final class ProductionShapeTests: XCTestCase {
         let credits = try XCTUnwrap(input["rate_limit_reset_credits"] as? [String: Any])
         XCTAssertEqual(CodexUsageParser.availableCreditCount(credits), 0)
         XCTAssertEqual(CodexUsageParser.applicableCreditCount(credits), 0)
-        XCTAssertTrue(CodexUsageParser.parseEmbeddedResetCredits(input).isEmpty)
+        XCTAssertTrue(CodexUsageParser.parseResetCredits(credits).isEmpty)
     }
 
     // Pins production integer limits-array percents alongside flat windows, nulls and a bare Boolean.

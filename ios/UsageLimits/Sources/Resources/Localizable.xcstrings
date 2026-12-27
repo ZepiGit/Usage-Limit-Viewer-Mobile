@@ -3818,28 +3818,6 @@
         }
       }
     },
-    "Updated %@ ago" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aktualisiert vor %@"
-          }
-        }
-      }
-    },
-    "Updated just now" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gerade aktualisiert"
-          }
-        }
-      }
-    },
     "Usage Bars" : {
       "extractionState" : "manual",
       "localizations" : {

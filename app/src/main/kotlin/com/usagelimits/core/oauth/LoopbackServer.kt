@@ -20,7 +20,6 @@ data class AuthorizationResponse(
     val code: String?,
     val state: String?,
     val error: String?,
-    val errorDescription: String?,
 )
 
 /**
@@ -227,7 +226,6 @@ class LoopbackServer(
             code = params["code"],
             state = params["state"],
             error = params["error"],
-            errorDescription = params["error_description"],
         )
     }
 

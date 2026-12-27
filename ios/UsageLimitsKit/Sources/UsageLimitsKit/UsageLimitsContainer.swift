@@ -300,9 +300,7 @@ public actor UsageLimitsContainer {
             return try await KimiDeviceLogin(httpClient: http, now: now, region: region).begin()
         }
         guard let login = logins[provider] else {
-            throw DeviceLoginError.unsupportedOnThisPlatform(
-                DeviceLoginSupport.unsupportedReason(for: provider)
-                    ?? "This provider cannot be signed into here.")
+            throw DeviceLoginError.unsupportedOnThisPlatform("This provider cannot be signed into here.")
         }
         return try await login.begin()
     }
@@ -323,9 +321,7 @@ public actor UsageLimitsContainer {
         challenge: DeviceLoginChallenge
     ) async throws -> ProviderAccount {
         guard let login = logins[provider] else {
-            throw DeviceLoginError.unsupportedOnThisPlatform(
-                DeviceLoginSupport.unsupportedReason(for: provider)
-                    ?? "This provider cannot be signed into here.")
+            throw DeviceLoginError.unsupportedOnThisPlatform("This provider cannot be signed into here.")
         }
 
         let credentials = try await login.complete(challenge)

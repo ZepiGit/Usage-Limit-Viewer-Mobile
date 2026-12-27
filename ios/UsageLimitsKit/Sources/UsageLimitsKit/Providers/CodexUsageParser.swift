@@ -92,15 +92,6 @@ public enum CodexUsageParser: Sendable {
         }
     }
 
-    public static func parseEmbeddedResetCredits(
-        _ payload: [String: Any]
-    ) -> [ResetCredit] {
-        // This summary remains useful if the authoritative credits endpoint fails.
-        parseResetCredits(
-            JSONSupport.object(payload, "rate_limit_reset_credits", "rateLimitResetCredits")
-        )
-    }
-
     public static func availableCreditCount(_ payload: [String: Any]?) -> Int? {
         count(payload, "available_count", "availableCount")
     }

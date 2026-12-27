@@ -12,8 +12,6 @@ import UsageLimitsKit
 @MainActor
 enum NotificationScheduler {
 
-    private static let categoryIdentifier = "com.usagelimits.quota"
-
     /// Asks once, and reports whether alerts may be posted at all.
     ///
     /// `.alert` and `.sound` only: this app has nothing to badge. A badge count on a quota
@@ -80,7 +78,6 @@ enum NotificationScheduler {
             // something that just changed, keeps it. One notification per event, so this is
             // Android's rule (silent unless the post carries an alert) applied per post.
             content.sound = event.isStanding ? nil : .default
-            content.categoryIdentifier = categoryIdentifier
             // A balance has no quota detail. Keep its id out of the usage-account router.
             if let creditID = event.creditAccountID {
                 content.userInfo = ["creditAccountId": creditID]

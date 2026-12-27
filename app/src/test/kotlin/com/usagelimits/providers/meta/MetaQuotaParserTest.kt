@@ -5,7 +5,6 @@ import com.usagelimits.core.network.JsonSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Synthetic Meta/Muse responses; no account or credential data is used. */

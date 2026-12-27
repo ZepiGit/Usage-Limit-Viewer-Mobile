@@ -34,7 +34,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.usagelimits.core.settings.AppSettings
-import com.usagelimits.core.settings.OverviewCreditLayout
 import com.usagelimits.core.settings.OverviewShowFirst
 import com.usagelimits.feature.settings.SettingsScreen
 import com.usagelimits.ui.theme.UsageLimitsTheme

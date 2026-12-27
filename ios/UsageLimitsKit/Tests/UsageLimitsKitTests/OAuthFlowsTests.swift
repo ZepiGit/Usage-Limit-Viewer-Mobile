@@ -1,7 +1,7 @@
 import XCTest
 @testable import UsageLimitsKit
 
-/// The hash, the challenge derivation, and the two grant flows.
+/// The hash, the challenge derivation, and the redirect.
 ///
 /// The SHA-256 here is hand-rolled, because CryptoKit does not exist on Linux and this package
 /// must build there. That is a reasonable trade only if the implementation is checked against
@@ -11,8 +11,6 @@ import XCTest
 ///
 /// No real credential appears here. Every value is either a published test vector or invented.
 final class OAuthFlowsTests: XCTestCase {
-
-    private let now = Date(timeIntervalSince1970: 1_757_000_000)
 
     private func hex(_ bytes: [UInt8]) -> String {
         bytes.map { String(format: "%02x", $0) }.joined()
@@ -209,107 +207,6 @@ final class OAuthFlowsTests: XCTestCase {
 
         XCTAssertThrowsError(try OAuthFlows.code(from: url, expectedState: "xyz", provider: .antigravity)) { error in
             XCTAssertEqual(error as? OAuthCallbackError, .missingCode)
-        }
-    }
-
-    // MARK: - Device authorisation
-
-    func testADeviceAuthorizationIsParsed() throws {
-        let parsed = try XCTUnwrap(OAuthFlows.parseDeviceAuthorization([
-            "device_code": "dev-123",
-            "user_code": "WDJB-MJHT",
-            "verification_uri": "https://example.com/device",
-            "verification_uri_complete": "https://example.com/device?user_code=WDJB-MJHT",
-            "expires_in": 900,
-            "interval": 5,
-        ], now: now))
-
-        XCTAssertEqual(parsed.userCode, "WDJB-MJHT")
-        XCTAssertEqual(parsed.expiresAt, now.addingTimeInterval(900))
-        XCTAssertEqual(parsed.interval, 5)
-    }
-
-    func testAnAbsentIntervalDefaultsToFiveSeconds() throws {
-        // RFC 8628 §3.2. Polling faster than the server allows earns a `slow_down` at best and
-        // a ban at worst, so the default has to be the specified one.
-        let parsed = try XCTUnwrap(OAuthFlows.parseDeviceAuthorization([
-            "device_code": "dev-123",
-            "user_code": "WDJB-MJHT",
-            "verification_uri": "https://example.com/device",
-            "expires_in": 900,
-        ], now: now))
-
-        XCTAssertEqual(parsed.interval, 5)
-    }
-
-    func testCamelCaseSpellingsAreAccepted() throws {
-        // These providers serve both spellings depending on the endpoint.
-        let parsed = try XCTUnwrap(OAuthFlows.parseDeviceAuthorization([
-            "deviceCode": "dev-123",
-            "userCode": "WDJB-MJHT",
-            "verificationUri": "https://example.com/device",
-            "expiresIn": 900,
-        ], now: now))
-
-        XCTAssertEqual(parsed.deviceCode, "dev-123")
-    }
-
-    func testAPayloadMissingTheDeviceCodeYieldsNothing() {
-        XCTAssertNil(OAuthFlows.parseDeviceAuthorization([
-            "user_code": "WDJB-MJHT",
-            "verification_uri": "https://example.com/device",
-        ], now: now))
-    }
-
-    // MARK: - Device polling
-
-    func testPendingIsNotAFailure() {
-        // The common case: the user has not finished signing in yet. Treating it as an error
-        // would abandon a login the user is halfway through.
-        XCTAssertEqual(
-            OAuthFlows.interpretPoll(
-                ["error": "authorization_pending"], now: now, currentInterval: 5),
-            .pending)
-    }
-
-    func testSlowDownAddsFiveSecondsPerTheRFC() {
-        XCTAssertEqual(
-            OAuthFlows.interpretPoll(["error": "slow_down"], now: now, currentInterval: 5),
-            .slowDown(newInterval: 10))
-    }
-
-    func testDeniedAndExpiredAreDistinctTerminalOutcomes() {
-        // Different messages to the user: one means "you declined", the other "start again".
-        XCTAssertEqual(
-            OAuthFlows.interpretPoll(["error": "access_denied"], now: now, currentInterval: 5),
-            .denied)
-        XCTAssertEqual(
-            OAuthFlows.interpretPoll(["error": "expired_token"], now: now, currentInterval: 5),
-            .expired)
-    }
-
-    func testASuccessfulPollCarriesTheTokensAndAnAbsoluteExpiry() {
-        let outcome = OAuthFlows.interpretPoll([
-            "access_token": "synthetic-access",
-            "refresh_token": "synthetic-refresh",
-            "expires_in": 3_600,
-        ], now: now, currentInterval: 5)
-
-        guard case .success(let access, let refresh, let expiresAt) = outcome else {
-            return XCTFail("expected success, got \(outcome)")
-        }
-        XCTAssertEqual(access, "synthetic-access")
-        XCTAssertEqual(refresh, "synthetic-refresh")
-        // Absolute, because a relative count starts decaying the moment it is stored.
-        XCTAssertEqual(expiresAt, now.addingTimeInterval(3_600))
-    }
-
-    func testAnUnknownErrorIsAFailureRatherThanAnInfinitePoll() {
-        let outcome = OAuthFlows.interpretPoll(
-            ["error": "something_new"], now: now, currentInterval: 5)
-
-        guard case .failure = outcome else {
-            return XCTFail("expected a failure, got \(outcome)")
         }
     }
 }

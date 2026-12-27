@@ -144,7 +144,7 @@ extension Color {
 ///
 /// Sizes scale with Dynamic Type relative to the text style named beside each.
 enum UsageFont {
-    case title, lead, widgetLead, money, widgetMoney, rowMoney
+    case title, lead, widgetLead, money, rowMoney
     case section, body, bodyStrong, figure, figureLarge, ringFigure
     case small, smallStrong, micro, compactFigure, accountTitle, emptyTitle
     case dialFigure, previewTitle, previewFigure, displayPreviewFigure, previewWindow
@@ -155,7 +155,6 @@ enum UsageFont {
         case .lead: return (30, .medium, .monospaced, .largeTitle)
         case .widgetLead: return (22, .medium, .monospaced, .title2)
         case .money: return (20, .bold, .monospaced, .title3)
-        case .widgetMoney: return (22, .bold, .monospaced, .title2)
         case .rowMoney: return (14, .bold, .monospaced, .subheadline)
         case .section: return (16, .medium, .default, .headline)
         case .body: return (14, .regular, .default, .subheadline)

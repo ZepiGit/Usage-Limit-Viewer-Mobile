@@ -119,9 +119,6 @@ interface DeviceCodeLoginCapable {
 interface UsageProvider {
     val providerId: ProviderId
 
-    /** False while a provider is implemented but not yet ready to be offered in "Add account". */
-    val isLoginAvailable: Boolean get() = true
-
     /** Starts a login and returns what the user has to do next. */
     suspend fun beginLogin(): LoginChallenge
 

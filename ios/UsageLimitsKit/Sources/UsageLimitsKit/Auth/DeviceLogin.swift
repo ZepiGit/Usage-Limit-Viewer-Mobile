@@ -770,13 +770,6 @@ public enum DeviceLoginSupport {
     /// Kimi Code: the flow is the default, but the coding API admits only programs Moonshot
     /// has allowlisted by name, and a key from the user's console works either way.
     public static func acceptsPastedKey(_ provider: ProviderID) -> Bool { provider == .kimi }
-
-    /// Nil for every provider now. Kept because "can this be signed into here" is a question the
-    /// UI asks, and answering it through a function leaves one place to change if a provider
-    /// ever withdraws a flow.
-    public static func unsupportedReason(for provider: ProviderID) -> String? { nil }
-
-    public static var supported: [ProviderID] { ProviderID.allCases }
 }
 
 /// Keeps OAuth protocol errors available without passing raw error bodies to the UI.

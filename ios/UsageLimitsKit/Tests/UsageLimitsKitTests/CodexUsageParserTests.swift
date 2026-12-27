@@ -271,14 +271,14 @@ final class CodexUsageParserTests: XCTestCase {
     }
 
     func testEmbeddedResetCreditsAreReadFromTheUsagePayload() {
-        let credits = CodexUsageParser.parseEmbeddedResetCredits(payload("""
+        let credits = CodexUsageParser.parseResetCredits(JSONSupport.object(payload("""
         {
           "rate_limit_reset_credits": {
             "available_count": 1,
             "credits": [ { "id": "z", "reset_type": "codex_rate_limits", "status": "available" } ]
           }
         }
-        """))
+        """), "rate_limit_reset_credits"))
 
         XCTAssertEqual(credits.map(\.id), ["z"])
     }

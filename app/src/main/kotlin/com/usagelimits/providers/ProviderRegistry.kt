@@ -45,9 +45,7 @@ class ProviderRegistry(private val providers: Map<ProviderId, UsageProvider>) {
 
     fun forId(id: ProviderId): UsageProvider? = providers[id]
 
-    /** Providers that can currently be added, in the order the picker shows them. */
+    /** In the order the picker shows them. */
     fun available(): List<UsageProvider> =
-        ProviderId.entries.mapNotNull { providers[it] }.filter { it.isLoginAvailable }
-
-    fun all(): List<UsageProvider> = ProviderId.entries.mapNotNull { providers[it] }
+        ProviderId.entries.mapNotNull { providers[it] }
 }
