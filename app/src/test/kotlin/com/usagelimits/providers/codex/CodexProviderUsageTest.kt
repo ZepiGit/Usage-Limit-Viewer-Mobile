@@ -80,6 +80,11 @@ class CodexProviderUsageTest {
         assertEquals(SnapshotStatus.OK, result.status)
     }
 
+    @Test fun `a usage read carries the plan`() = runBlocking {
+        val body = """{"plan_type":"pro","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":40}}}"""
+        assertEquals("Pro", provider(body) { 200 to "{}" }.fetchUsage(account, credentials).plan)
+    }
+
     @Test fun `a measured zero from the credit endpoint stays zero`() = runBlocking {
         val result = provider { 200 to """{"credits":[],"available_count":0}""" }.fetchUsage(account, credentials)
         assertEquals(0, result.resetCreditCount)

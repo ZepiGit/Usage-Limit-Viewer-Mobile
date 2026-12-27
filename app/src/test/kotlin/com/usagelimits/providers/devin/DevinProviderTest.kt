@@ -203,6 +203,7 @@ class DevinProviderTest {
         assertEquals(listOf("devin-daily", "devin-weekly"), result.windows.map { it.id })
         assertEquals(39.0, result.windows[0].usedPercent!!, 0.0001)
         assertEquals(16.0, result.windows[1].usedPercent!!, 0.0001)
+        assertEquals("Team", result.plan)
 
         val status = seen.single { it.request.url.encodedPath == Devin.STATUS_PATH }
         assertEquals("application/json", status.request.header("Content-Type"))

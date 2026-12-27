@@ -358,23 +358,26 @@ class UsageRepository(
      * An account that no longer exists has no usage worth recording.
      *
      * [direct] says that the account's own sign-in was used. Such a reading is dropped when the
-     * account has become a synced one meanwhile.
+     * account has become a synced one meanwhile. A known [plan] replaces the account's.
      */
     suspend fun saveSnapshot(
         snapshot: UsageSnapshot,
         backgroundNotBefore: Long? = null,
         direct: Boolean = false,
+        plan: String? = null,
     ) = transactions.inTransaction {
         // The guard and the write are one step. Apart, the account could be deleted in the gap
         // between them and the insert would raise the very constraint violation the guard
         // exists to prevent — the failure the paragraph above describes, still reachable.
         val account = accountDao.getById(snapshot.accountId)
         if (account != null && !(direct && account.isSynced())) {
-            if (account.provider == ProviderId.CLAUDE.id && account.pendingResetConfirmationAt == null &&
+            val confirmsReset = account.provider == ProviderId.CLAUDE.id && account.pendingResetConfirmationAt == null &&
                 snapshot.confirmedResetWindowIds(snapshotDao.getForAccount(snapshot.accountId)?.toDomain(ProviderId.CLAUDE)).isNotEmpty()
-            ) {
-                accountDao.upsert(account.copy(pendingResetConfirmationAt = snapshot.fetchedAt))
-            }
+            val updated = account.copy(
+                plan = plan ?: account.plan,
+                pendingResetConfirmationAt = if (confirmsReset) snapshot.fetchedAt else account.pendingResetConfirmationAt,
+            )
+            if (updated != account) accountDao.upsert(updated)
             snapshotDao.upsert(
                 UsageSnapshotEntity(
                     accountId = snapshot.accountId,

@@ -614,14 +614,9 @@ public actor UsageLimitsContainer {
         // usable refresh token in the store the whole time. The user was told their credit
         // could not be spent for a reason entirely inside this app, and a spend is exactly the
         // action where that is least acceptable.
-        let usable: OAuthCredentials
-        do {
-            usable = try await engine.usableCredentials(
-                reference: usage.account.credentialReference,
-                provider: usage.account.provider.rawValue)
-        } catch {
-            throw ResetCreditError.notAvailable
-        }
+        let usable = try await engine.usableCredentials(
+            reference: usage.account.credentialReference,
+            provider: usage.account.provider.rawValue)
 
         try await CodexClient(httpClient: http, now: now)
             .redeemResetCredit(credentials: usable, attributes: usage.account.attributes)
@@ -791,6 +786,11 @@ public actor UsageLimitsContainer {
 
     public func settings() async -> AppSettings {
         await settingsStore.settings()
+    }
+
+    /// The settings, or the reason the file could not be read.
+    public func checkedSettings() async throws -> AppSettings {
+        try await settingsStore.checkedSettings()
     }
 
     /// The register and the flag live in separate files. Write the order first, so that a
@@ -1166,14 +1166,14 @@ public actor UsageLimitsContainer {
 
 private extension SettingsStore {
     func setManualOrder(_ enabled: Bool) throws {
-        var value = settings()
+        var value = try checkedSettings()
         guard value.accountsManuallyOrdered != enabled else { return }
         value.accountsManuallyOrdered = enabled
         try save(value)
     }
 
     func forgetCredit(_ id: String) throws {
-        let current = settings()
+        let current = try checkedSettings()
         let kept = UsageLimitsContainer.forgettingCredit(id, in: current)
         if kept != current { try save(kept) }
     }

@@ -106,6 +106,7 @@ class ZaiProviderTest {
         assertEquals(keyIdentity("zk-synthetic"), subject.fetchProfile(key()).externalAccountId)
         assertFalse(profile.externalAccountId.contains("zk-synthetic"))
         assertEquals("Max", profile.plan)
+        assertEquals("Max", usage.plan)
         assertEquals(mapOf("region" to "cn"), profile.attributes)
     }
 

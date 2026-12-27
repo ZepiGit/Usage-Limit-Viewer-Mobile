@@ -91,6 +91,13 @@ class KimiRegionTest {
     }
 
     @Test
+    fun `a usage read carries the membership tier`() = runBlocking {
+        val body = """{"membership":{"name":"allegretto"}}"""
+        val usage = subject(200 to body, seen = mutableListOf()).fetchUsage(account(), OAuthCredentials("sk", null, null, null))
+        assertEquals("Allegretto", usage.plan)
+    }
+
+    @Test
     fun `usage reads credentials first, then attributes, then the China default`() = runBlocking {
         val seen = mutableListOf<RecordedRequest>()
         val kimi = subject(200 to usageJson, seen = seen)

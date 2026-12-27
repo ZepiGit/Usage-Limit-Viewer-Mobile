@@ -681,6 +681,31 @@ final class UsageLimitsContainerTests: XCTestCase {
                        "the renewed pair must be the one that was persisted and sent")
     }
 
+    func testARefusedRenewalAsksForANewSignInInsteadOfDenyingTheCredit() async throws {
+        let clock = MovableClock(now)
+        let store = InMemoryCredentialStore(credentials: ["ref-a": OAuthCredentials(
+            accessToken: "first-access", refreshToken: "revoked-refresh",
+            expiresAt: now.addingTimeInterval(1800))])
+        let subject = UsageLimitsContainer(
+            directory: directory,
+            credentials: store,
+            transport: Transport([
+                (200, creditApplicable), (200, #"{"credits": [], "available_count": 2}"#),
+                (401, #"{"error":"invalid_grant"}"#),
+            ]),
+            now: { clock.now })
+        try await subject.add(account())
+        _ = try await subject.refresh()
+        clock.advance(by: 3600)
+
+        do {
+            _ = try await subject.redeemResetCredit(accountID: "a")
+            XCTFail("a revoked sign-in cannot spend a credit")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, NotificationEvaluator.signInExpiredMessage)
+        }
+    }
+
     func testAnUnknownAccountCannotSpendAnything() async throws {
         let (subject, _) = container([])
 

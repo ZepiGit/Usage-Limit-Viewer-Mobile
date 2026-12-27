@@ -306,7 +306,7 @@ class DevinProvider(
         if (windows.isEmpty()) {
             throw ProviderException.MalformedPayload("Devin response had no quota windows")
         }
-        return UsageResult(windows = windows)
+        return UsageResult(windows = windows, plan = DevinQuotaParser.parsePlan(payload))
     }
 
     private suspend fun fetchStatusPayload(token: String): JsonObject {

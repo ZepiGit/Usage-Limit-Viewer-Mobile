@@ -396,6 +396,7 @@ class CodexProvider(
         val creditsUnknown = dedicated == null && credits.count == null
         return UsageResult(
             windows = windows,
+            plan = CodexUsageParser.parsePlan(payload),
             resetCredits = credits.credits,
             resetCreditCount = credits.count,
             applicableResetCreditCount = applicable,

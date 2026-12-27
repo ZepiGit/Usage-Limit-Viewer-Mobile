@@ -2,6 +2,8 @@ package com.usagelimits.core.database
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.usagelimits.core.auth.OAuthCredentials
+import com.usagelimits.core.credits.MemoryCredentialStore
 import com.usagelimits.core.model.ProviderId
 import com.usagelimits.core.model.SharedVectors
 import com.usagelimits.core.model.SnapshotStatus
@@ -11,6 +13,9 @@ import com.usagelimits.core.model.UsageTrends
 import com.usagelimits.core.model.UsageWindow
 import com.usagelimits.core.model.WindowCategory
 import com.usagelimits.core.sync.RateLimitCooldown
+import com.usagelimits.core.sync.SyncEngine
+import com.usagelimits.providers.ProviderRegistry
+import com.usagelimits.providers.scriptedHttp
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
@@ -47,6 +52,22 @@ class HistoryStorageTest {
     @After fun close() {
         db.close()
         context.deleteDatabase("usage_limits.db")
+    }
+
+    @Test fun `a sync takes over the plan the provider names and keeps it when none is named`() = runBlocking {
+        val repository = UsageRepository(db.accountDao(), db.usageSnapshotDao())
+        val account = repository.upsertFromLogin(ProviderId.ZAI, "one", null, "Zoe", "Lite", emptyMap())
+        val credentials = MemoryCredentialStore()
+        credentials.save(account.credentialReference, OAuthCredentials("key", null, null, null))
+        suspend fun sync(level: String): String? {
+            val body = """{"code":200,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":12}]$level}}"""
+            val engine = SyncEngine(repository, credentials, ProviderRegistry(scriptedHttp(200 to body)))
+            assertTrue(engine.syncAccount(account).success)
+            return repository.account(account.localId)?.plan
+        }
+
+        assertEquals("Max", sync(""","level":"max""""))
+        assertEquals("Max", sync(""))
     }
 
     @Test fun `one changed reading converts one row and keeps the rest of the live cache`() = runBlocking {
